@@ -3221,8 +3221,9 @@ class MapRegexBuilder(tk.Toplevel):
         self.tree.bind("<Button-1>", self._on_click)
         self.tree.bind("<Button-3>", self._on_rclick)
 
-        btns = ttk.Frame(lf, style="Card.TFrame")
-        btns.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        btn_scroll = HScrollFrame(lf)     # scrolls sideways when the window is narrow
+        btn_scroll.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        btns = btn_scroll.inner
         ttk.Button(btns, text="Avoid selected", command=lambda: self._set_selected("avoid")).pack(side="left")
         ttk.Button(btns, text="Want selected", command=lambda: self._set_selected("want")).pack(side="left", padx=6)
         ttk.Button(btns, text="Clear selected", command=lambda: self._set_selected(None)).pack(side="left")
@@ -3232,8 +3233,8 @@ class MapRegexBuilder(tk.Toplevel):
                         command=self._after_change).pack(side="left")
         ttk.Radiobutton(btns, text="AND (all)", value=True, variable=self.want_and,
                         command=self._after_change).pack(side="left", padx=(6, 0))
-        ttk.Button(btns, text="Read map from clipboard", command=self._read_clipboard).pack(side="right")
-        ttk.Button(btns, text="Import poedb text...", command=self._import_poedb).pack(side="right", padx=(0, 6))
+        ttk.Button(btns, text="Import poedb text...", command=self._import_poedb).pack(side="left", padx=(20, 0))
+        ttk.Button(btns, text="Read map from clipboard", command=self._read_clipboard).pack(side="left", padx=(6, 0))
 
         # ----- right column -----
         right = tk.Frame(root, bg=BG)
