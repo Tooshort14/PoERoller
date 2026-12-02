@@ -265,6 +265,114 @@ def fit_window(win, width, height, min_w=720, min_h=520):
     win.minsize(min(min_w, w), min(min_h, h))
 
 
+class Tooltip:
+    """Small dark popup that appears when the mouse rests on a widget."""
+
+    def __init__(self, widget, text, delay=350):
+        self.w, self.text, self.delay = widget, text, delay
+        self.tip, self.job = None, None
+        widget.bind("<Enter>", self._enter, add="+")
+        widget.bind("<Leave>", self._leave, add="+")
+        widget.bind("<ButtonPress>", self._leave, add="+")
+        widget.bind("<Destroy>", self._leave, add="+")
+
+    def _enter(self, event=None):
+        self._cancel()
+        try:
+            self.job = self.w.after(self.delay, self.show)
+        except Exception:
+            self.job = None
+
+    def _cancel(self):
+        if self.job is not None:
+            try:
+                self.w.after_cancel(self.job)
+            except Exception:
+                pass
+            self.job = None
+
+    def show(self, event=None):
+        self._cancel()
+        if self.tip is not None:
+            return
+        try:
+            tw = tk.Toplevel(self.w)
+            tw.wm_overrideredirect(True)
+            try:
+                tw.attributes("-topmost", True)
+            except Exception:
+                pass
+            outer = tk.Frame(tw, bg=ACCENT)
+            outer.pack()
+            tk.Label(outer, text=self.text, justify="left", wraplength=330, bg=FIELD, fg=TEXT,
+                     font=("Segoe UI", 9), padx=10, pady=7).pack(padx=1, pady=1)
+            tw.update_idletasks()
+            w, h = tw.winfo_reqwidth(), tw.winfo_reqheight()
+            sw, sh = tw.winfo_screenwidth(), tw.winfo_screenheight()
+            x = self.w.winfo_rootx() + 12
+            y = self.w.winfo_rooty() + self.w.winfo_height() + 6
+            if x + w > sw - 8:
+                x = max(8, sw - w - 8)
+            if y + h > sh - 8:
+                y = max(8, self.w.winfo_rooty() - h - 6)
+            tw.wm_geometry(f"+{x}+{y}")
+            self.tip = tw
+        except Exception:
+            self.tip = None
+
+    def _leave(self, event=None):
+        self._cancel()
+        if self.tip is not None:
+            try:
+                self.tip.destroy()
+            except Exception:
+                pass
+            self.tip = None
+
+
+class InfoIcon(tk.Canvas):
+    """A small round (i) badge. Hover it, or click it, to read what the neighbouring option does."""
+
+    def __init__(self, parent, text, bg=CARD):
+        super().__init__(parent, width=17, height=17, bg=bg, highlightthickness=0, cursor="question_arrow")
+        self._oval = self.create_oval(1, 1, 15, 15, outline=MUTED, width=1)
+        self._txt = self.create_text(8, 8, text="i", fill=MUTED, font=("Segoe UI", 8, "bold"))
+        self.tooltip = Tooltip(self, text, delay=150)
+        self.bind("<Enter>", lambda e: self._tint(ACCENT), add="+")
+        self.bind("<Leave>", lambda e: self._tint(MUTED), add="+")
+        self.bind("<Button-1>", lambda e: self.tooltip.show(), add="+")
+
+    def _tint(self, color):
+        try:
+            self.itemconfigure(self._oval, outline=color)
+            self.itemconfigure(self._txt, fill=color)
+        except Exception:
+            pass
+
+
+def _bg_of(widget):
+    try:
+        return widget.cget("bg")
+    except Exception:
+        pass
+    try:
+        return ttk.Style().lookup(widget.cget("style") or "TFrame", "background") or CARD
+    except Exception:
+        return CARD
+
+
+def tipped(parent, cls, tip, **kw):
+    """Make `cls(**kw)` with an info icon beside it. Returns the wrapper frame: pack or grid that.
+    The real widget is on `.w`."""
+    fr = tk.Frame(parent, bg=_bg_of(parent))
+    w = cls(fr, **kw)
+    w.pack(side="left", fill="x", expand=True)
+    InfoIcon(fr, tip, bg=_bg_of(parent)).pack(side="left", padx=(5, 0))
+    Tooltip(w, tip, delay=700)
+    fr.w = w
+    return fr
+
+
 class ScrollFrame(tk.Frame):
     """A frame whose content scrolls vertically when the window is too short for it, instead
     of being cut off. Put widgets in .inner."""
@@ -463,8 +571,8 @@ class HistoryWindow(tk.Toplevel):
         self.detail.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         bar = ttk.Frame(f, style="Card.TFrame")
         bar.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Button(bar, text="Export to text file...", command=self._export).pack(side="left")
-        ttk.Button(bar, text="Clear history", command=self._clear).pack(side="left", padx=6)
+        tipped(bar, ttk.Button, "Saves the whole history to a text file.", text="Export to text file...", command=self._export).pack(side="left")
+        tipped(bar, ttk.Button, "Permanently deletes every recorded run.", text="Clear history", command=self._clear).pack(side="left", padx=6)
         ttk.Button(bar, text="Refresh", command=self.reload).pack(side="left")
         self.reload()
 
@@ -587,15 +695,17 @@ class CraftTab(ttk.Frame):
         # mode
         c0, f0 = app._card(left, "MODE")
         c0.pack(fill="x", pady=(0, 12))
-        ttk.Radiobutton(f0, text="Single item", value="single", variable=self.vars["c_mode"]
+        tipped(f0, ttk.Radiobutton, 'Crafts one item. Put it where the Item position points.', text="Single item", value="single", variable=self.vars["c_mode"]
                         ).grid(row=1, column=0, sticky="w", padx=(0, 16))
-        ttk.Radiobutton(f0, text="Whole inventory", value="inventory", variable=self.vars["c_mode"]
+        tipped(f0, ttk.Radiobutton, 'Works through many items in a row. Drag over the inventory grid to choose which slots to use.', text="Whole inventory", value="inventory", variable=self.vars["c_mode"]
                         ).grid(row=1, column=1, sticky="w")
 
         # positions
         c1, f1 = app._card(left, "SCREEN POSITIONS")
         c1.pack(fill="x", pady=(0, 12))
-        ttk.Label(f1, text="Max", style="Muted.TLabel").grid(row=0, column=6, padx=(10, 0), sticky="e")
+        _mx = ttk.Label(f1, text="Max", style="Muted.TLabel")
+        _mx.grid(row=0, column=6, padx=(10, 0), sticky="e")
+        Tooltip(_mx, "The most of that orb used on ONE item. When reached, that item is given up on and the run moves on.")
         rows = (("Transmutation orb", "c_trans_x", "c_trans_y", "c_max_trans"),
                 ("Alteration orb", "c_alt_x", "c_alt_y", "c_max"),
                 ("Augmentation orb", "c_aug_x", "c_aug_y", "c_max_aug"),
@@ -641,8 +751,8 @@ class CraftTab(ttk.Frame):
         )
         r = 6
         for var, text, note in extras:
-            ttk.Checkbutton(f2, text=text, variable=self.vars[var]
-                            ).grid(row=r, column=0, columnspan=6, sticky="w", pady=(10, 0))
+            tipped(f2, ttk.Checkbutton, EXTRA_TIPS[var], text=text, variable=self.vars[var]
+                   ).grid(row=r, column=0, columnspan=6, sticky="w", pady=(10, 0))
             r += 1
             if note:
                 ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left", text=note
@@ -654,20 +764,23 @@ class CraftTab(ttk.Frame):
         ctl.pack(fill="x")
         self.start_btn = ttk.Button(ctl, text="▶  Start (F9)", style="Start.TButton", command=self.start)
         self.start_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        Tooltip(self.start_btn, 'Starts the run. Click into the game window during the countdown. Hotkey: F9.')
         self.pause_btn = ttk.Button(ctl, text="Pause (F10)", style="Pause.TButton",
                                     command=self.toggle_pause, state="disabled")
         self.pause_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        Tooltip(self.pause_btn, 'Pauses and resumes the run without losing your place. Hotkey: F10.')
         self.stop_btn = ttk.Button(ctl, text="■  Stop (F8)", style="Stop.TButton",
                                    command=app.stop, state="disabled")
         self.stop_btn.pack(side="left", fill="x", expand=True)
+        Tooltip(self.stop_btn, 'Stops the run. Hotkey: F8. Moving the mouse to a screen corner also aborts.')
         diag = tk.Frame(left, bg=BG)
         diag.pack(fill="x", pady=(8, 0))
-        ttk.Button(diag, text="Test positions", command=self.test_positions).pack(
+        tipped(diag, ttk.Button, 'Moves your mouse to each saved position, one at a time, WITHOUT clicking. Use it to check your coordinates are right before a real run.', text="Test positions", command=self.test_positions).pack(
             side="left", fill="x", expand=True, padx=(0, 6))
-        ttk.Button(diag, text="Test read", command=self.test_read).pack(
+        tipped(diag, ttk.Button, 'Copies the item under the Item/Map position and shows whether your regex matches it. Nothing is spent and nothing is clicked.', text="Test read", command=self.test_read).pack(
             side="left", fill="x", expand=True)
-        ttk.Button(left, text="Run history...", command=app.open_history).pack(fill="x", pady=(6, 0))
-        ttk.Checkbutton(left, text="Copy with Ctrl+Alt+C (shows affix names)",
+        tipped(left, ttk.Button, 'Opens a list of every finished run: result, orbs used, time taken and the item that matched.', text="Run history...", command=app.open_history).pack(fill="x", pady=(6, 0))
+        tipped(left, ttk.Checkbutton, "Uses the game's advanced copy so each mod shows its name and prefix/suffix. Required by Smart augment and by name-based regexes. Turn off only if you want plain Ctrl+C text.", text="Copy with Ctrl+Alt+C (shows affix names)",
                         variable=self.vars["c_adv"]).pack(anchor="w", pady=(8, 0))
 
         # target
@@ -688,18 +801,20 @@ class CraftTab(ttk.Frame):
         for text, cmd in (("Save", self._save_preset), ("Save as...", self._save_preset_as),
                           ("Rename", self._rename_preset), ("Delete", self._delete_preset),
                           ("Export...", self._export_preset), ("Import...", self._import_preset)):
-            ttk.Button(pbar.inner, text=text, command=cmd).pack(side="left", padx=(0, 4))
+            tipped(pbar.inner, ttk.Button, PRESET_TIPS[text], text=text, command=cmd
+                   ).pack(side="left", padx=(0, 4))
         top = ttk.Frame(f3, style="Card.TFrame")
         top.grid(row=2, column=0, sticky="ew")
         ttk.Label(top, text="Spam Alterations until the item matches:").pack(side="left")
-        ttk.Button(top, text="Item regex editor...", style="Accent.TButton",
+        tipped(top, ttk.Button, 'Opens a list of every mod for your item type. Click mods to build the target regex without typing.', text="Item regex editor...", style="Accent.TButton",
                    command=self.open_editor).pack(side="right")
         ttk.Entry(f3, textvariable=self.vars["c_regex"], font=("Consolas", 10)).grid(
             row=3, column=0, sticky="ew", pady=(4, 8))
         ttk.Label(f3, text="Then:").grid(row=4, column=0, sticky="w")
         for i, (val, text) in enumerate(CRAFT_ACTIONS):
-            ttk.Radiobutton(f3, text=text, value=val, variable=self.vars["c_action"],
-                            command=self._sync_final).grid(row=5 + i, column=0, sticky="w", pady=1)
+            tipped(f3, ttk.Radiobutton, CRAFT_ACTION_TIPS.get(val, text), text=text, value=val,
+                   variable=self.vars["c_action"], command=self._sync_final
+                   ).grid(row=5 + i, column=0, sticky="w", pady=1)
         n = 5 + len(CRAFT_ACTIONS)
         self.final_lbl = ttk.Label(f3, text="Final regex (optional). After the follow-up, the item "
                                    "must match this or the run goes back to Alterations:",
@@ -772,8 +887,8 @@ class CraftTab(ttk.Frame):
                   ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         sel_row = ttk.Frame(gf, style="Card.TFrame")
         sel_row.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Button(sel_row, text="Select all", command=self._select_all).pack(side="left")
-        ttk.Button(sel_row, text="Clear", command=self._select_none).pack(side="left", padx=6)
+        tipped(sel_row, ttk.Button, 'Selects every inventory slot.', text="Select all", command=self._select_all).pack(side="left")
+        tipped(sel_row, ttk.Button, 'Deselects every inventory slot.', text="Clear", command=self._select_none).pack(side="left", padx=6)
         self.sel_label = ttk.Label(sel_row, text="", style="Muted.TLabel")
         self.sel_label.pack(side="left", padx=(8, 0))
         self._repaint_all()
@@ -1764,9 +1879,9 @@ class App(tk.Tk):
         # mode
         c0, f0 = self._card(left, "MODE")
         c0.pack(fill="x", pady=(0, 12))
-        ttk.Radiobutton(f0, text="Single map", value="single",
+        tipped(f0, ttk.Radiobutton, 'Rolls one map. Put the map in your stash or inventory and set its position under Screen positions.', text="Single map", value="single",
                         variable=self.vars["mode"]).grid(row=1, column=0, sticky="w", padx=(0, 16))
-        ttk.Radiobutton(f0, text="Whole inventory", value="inventory",
+        tipped(f0, ttk.Radiobutton, 'Works through many items in a row. Drag over the inventory grid to choose which slots to use.', text="Whole inventory", value="inventory",
                         variable=self.vars["mode"]).grid(row=1, column=1, sticky="w")
 
         # positions
@@ -1797,10 +1912,10 @@ class App(tk.Tk):
         self._spin_row(f2, 5, "Delay max (s)", "delay_max", 0.05, 3.0, 0.01)
         self._spin_row(f2, 6, "Start countdown (s)", "start_delay", 1, 30, 1)
         self._spin_row(f2, 7, "Max chaos per map", "per_map", 1, 1000, 5)
-        ttk.Checkbutton(f2, text="Keep window on top", variable=self.vars["on_top"],
+        tipped(f2, ttk.Checkbutton, 'Keeps this window above other windows, including a windowed-fullscreen game.', text="Keep window on top", variable=self.vars["on_top"],
                         command=lambda: self.attributes("-topmost", self.vars["on_top"].get())
                         ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Checkbutton(f2, text="Write debug log file", variable=self.vars["debug_log"]
+        tipped(f2, ttk.Checkbutton, 'Writes a detailed log file next to the program. Only needed if you are troubleshooting.', text="Write debug log file", variable=self.vars["debug_log"]
                         ).grid(row=9, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
         # controls
@@ -1808,23 +1923,27 @@ class App(tk.Tk):
         ctl.pack(fill="x")
         self.start_btn = ttk.Button(ctl, text="▶  Start (F9)", style="Start.TButton", command=self.start)
         self.start_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        Tooltip(self.start_btn, 'Starts the run. Click into the game window during the countdown. Hotkey: F9.')
         self.pause_btn = ttk.Button(ctl, text="Pause (F10)", style="Pause.TButton",
                                     command=self.toggle_pause, state="disabled")
         self.pause_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        Tooltip(self.pause_btn, 'Pauses and resumes the run without losing your place. Hotkey: F10.')
         self.stop_btn = ttk.Button(ctl, text="■  Stop (F8)", style="Stop.TButton",
                                    command=self.stop, state="disabled")
         self.stop_btn.pack(side="left", fill="x", expand=True)
+        Tooltip(self.stop_btn, 'Stops the run. Hotkey: F8. Moving the mouse to a screen corner also aborts.')
         diag = tk.Frame(left, bg=BG)
         diag.pack(fill="x", pady=(8, 0))
-        ttk.Button(diag, text="Test positions", command=self.test_positions).pack(
+        tipped(diag, ttk.Button, 'Moves your mouse to each saved position, one at a time, WITHOUT clicking. Use it to check your coordinates are right before a real run.', text="Test positions", command=self.test_positions).pack(
             side="left", fill="x", expand=True, padx=(0, 6))
-        ttk.Button(diag, text="Test read", command=self.test_read).pack(
+        tipped(diag, ttk.Button, 'Copies the item under the Item/Map position and shows whether your regex matches it. Nothing is spent and nothing is clicked.', text="Test read", command=self.test_read).pack(
             side="left", fill="x", expand=True)
         diag2 = tk.Frame(left, bg=BG)
         diag2.pack(fill="x", pady=(6, 0))
-        self.reset_btn = ttk.Button(diag2, text="Reset", command=self.reset_inventory)
-        self.reset_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        ttk.Button(diag2, text="Copy log", command=self.copy_log).pack(
+        _rf = tipped(diag2, ttk.Button, 'Clears the inventory grid colours so you can start a fresh pass.', text="Reset", command=self.reset_inventory)
+        self.reset_btn = _rf.w
+        _rf.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        tipped(diag2, ttk.Button, 'Copies the activity log to your clipboard, handy for bug reports.', text="Copy log", command=self.copy_log).pack(
             side="left", fill="x", expand=True)
 
         # right column
@@ -1846,10 +1965,14 @@ class App(tk.Tk):
                                        values=[n for n, _ in self.presets])
         self.preset_box.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         self.preset_box.bind("<<ComboboxSelected>>", self._on_preset_chosen)
-        ttk.Button(prow, text="Save", width=6, command=self._save_preset).grid(row=0, column=2, padx=(0, 4))
-        ttk.Button(prow, text="Save as...", width=9, command=self._save_preset_as).grid(row=0, column=3, padx=(0, 4))
-        ttk.Button(prow, text="Rename", width=8, command=self._rename_preset).grid(row=0, column=4, padx=(0, 4))
-        ttk.Button(prow, text="Delete", width=7, command=self._delete_preset).grid(row=0, column=5)
+        tipped(prow, ttk.Button, 'Saves the regex into the selected preset (replaces what it had).', text="Save", width=6, command=self._save_preset).grid(row=0, column=2, padx=(0, 4))
+        tipped(prow, ttk.Button, 'Saves the regex as a new named preset.', text="Save as...", width=9, command=self._save_preset_as).grid(row=0, column=3, padx=(0, 4))
+        _rn = ttk.Button(prow, text="Rename", width=8, command=self._rename_preset)
+        _rn.grid(row=0, column=4, padx=(0, 4))
+        Tooltip(_rn, "Renames the selected preset.")
+        _dl = ttk.Button(prow, text="Delete", width=7, command=self._delete_preset)
+        _dl.grid(row=0, column=5)
+        Tooltip(_dl, "Deletes the selected preset.")
         self.regex_text = tk.Text(f3, height=3, wrap="word", bg=FIELD, fg=TEXT,
                                   insertbackground=TEXT, relief="flat", padx=8, pady=6,
                                   font=("Consolas", 10), highlightthickness=1,
@@ -1859,11 +1982,11 @@ class App(tk.Tk):
         self.regex_text.bind("<KeyRelease>", lambda e: self._check_regex())
         self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
         self.regex_status.grid(row=3, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(f3, text="Regex builder...", style="Accent.TButton", command=self.open_builder).grid(
+        tipped(f3, ttk.Button, 'Opens the Map Regex Builder: tick the modifiers you want or want to avoid and it writes the regex for you.', text="Regex builder...", style="Accent.TButton", command=self.open_builder).grid(
             row=3, column=3, sticky="e", pady=(8, 0), padx=(0, 6))
-        ttk.Button(f3, text="Test on clipboard", command=self.test_clipboard).grid(
+        tipped(f3, ttk.Button, 'Checks the item text on your clipboard against the regex above. Hover an item in-game and press Ctrl+C first.', text="Test on clipboard", command=self.test_clipboard).grid(
             row=3, column=4, sticky="e", pady=(8, 0), padx=(0, 6))
-        ttk.Button(f3, text="Save settings", command=self._save_config).grid(
+        tipped(f3, ttk.Button, 'Saves positions and options now. They are also saved automatically when you close the program.', text="Save settings", command=self._save_config).grid(
             row=3, column=5, sticky="e", pady=(8, 0))
         self._check_regex()
 
@@ -1934,9 +2057,9 @@ class App(tk.Tk):
                   ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         sel_row = ttk.Frame(f4b, style="Card.TFrame")
         sel_row.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Button(sel_row, text="Select all", command=self._select_all).pack(side="left")
-        ttk.Button(sel_row, text="Clear", command=self._select_none).pack(side="left", padx=6)
-        ttk.Checkbutton(sel_row, text="Only roll selected slots", variable=self.vars["use_selection"],
+        tipped(sel_row, ttk.Button, 'Selects every inventory slot.', text="Select all", command=self._select_all).pack(side="left")
+        tipped(sel_row, ttk.Button, 'Deselects every inventory slot.', text="Clear", command=self._select_none).pack(side="left", padx=6)
+        tipped(sel_row, ttk.Checkbutton, 'On: only the slots you painted on the grid are rolled. Off: every slot in the inventory area is used.', text="Only roll selected slots", variable=self.vars["use_selection"],
                         command=self._refresh_selection_view).pack(side="left", padx=(6, 0))
         self.sel_label = ttk.Label(sel_row, text="", style="Muted.TLabel")
         self.sel_label.pack(side="left", padx=(8, 0))
@@ -1981,8 +2104,20 @@ class App(tk.Tk):
                    command=lambda: self.pick_position(label, xk, yk)
                    ).grid(row=row, column=5, padx=(10, 0))
 
+    SPIN_TIPS = {
+        "max_rolls": "How many Chaos orbs to spend before pausing for a new batch (single map), or per run.",
+        "stall_limit": "If the item text stops changing this many times in a row, the run stops. It usually means you are out of orbs or the clicks are missing.",
+        "delay_min": "Shortest wait between actions, in seconds. Raise it if the game drops clicks.",
+        "delay_max": "Longest wait between actions, in seconds. Each action waits a random time between min and max.",
+        "start_delay": "Seconds you get after pressing Start to click into the game window.",
+        "per_map": "In inventory mode: most Chaos orbs spent on each map before moving on to the next.",
+    }
+
     def _spin_row(self, parent, row, label, key, lo, hi, step):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=3)
+        tp = self.SPIN_TIPS.get(key)
+        if tp:
+            InfoIcon(parent, tp).grid(row=row, column=1, padx=(6, 0))
         ttk.Spinbox(parent, textvariable=self.vars[key], from_=lo, to=hi, increment=step,
                     width=8).grid(row=row, column=2, columnspan=3, sticky="e", padx=(30, 0))
 
@@ -3832,10 +3967,10 @@ class MapRegexBuilder(tk.Toplevel):
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         ttk.Label(head, text="Map Regex Builder", style="Head.TLabel").pack(side="left")
-        ttk.Button(head, text="Regex cheat sheet", command=self._show_cheatsheet).pack(side="right")
-        ttk.Button(head, text="poedb.tw", command=lambda: webbrowser.open(
+        tipped(head, ttk.Button, 'A short guide to the regex symbols the stash search understands.', text="Regex cheat sheet", command=self._show_cheatsheet).pack(side="right")
+        tipped(head, ttk.Button, 'Opens poedb.tw in your browser (map and modifier reference).', text="poedb.tw", command=lambda: webbrowser.open(
             "https://poedb.tw/us/Maps_top_tier")).pack(side="right", padx=(0, 6))
-        ttk.Button(head, text="poe.re", command=lambda: webbrowser.open(
+        tipped(head, ttk.Button, 'Opens poe.re in your browser (a regex helper site).', text="poe.re", command=lambda: webbrowser.open(
             "https://poe.re/maps")).pack(side="right", padx=(0, 6))
 
         # ----- left: modifier list -----
@@ -3881,17 +4016,17 @@ class MapRegexBuilder(tk.Toplevel):
         btn_scroll = HScrollFrame(lf)     # scrolls sideways when the window is narrow
         btn_scroll.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         btns = btn_scroll.inner
-        ttk.Button(btns, text="Avoid selected", command=lambda: self._set_selected("avoid")).pack(side="left")
-        ttk.Button(btns, text="Want selected", command=lambda: self._set_selected("want")).pack(side="left", padx=6)
-        ttk.Button(btns, text="Clear selected", command=lambda: self._set_selected(None)).pack(side="left")
-        ttk.Button(btns, text="Deselect all", command=self._deselect_all).pack(side="left", padx=(6, 0))
+        tipped(btns, ttk.Button, 'Marks the highlighted modifiers as ones you do NOT want. Maps with them are rejected.', text="Avoid selected", command=lambda: self._set_selected("avoid")).pack(side="left")
+        tipped(btns, ttk.Button, 'Marks the highlighted modifiers as ones you want. You can also Ctrl+click a row.', text="Want selected", command=lambda: self._set_selected("want")).pack(side="left", padx=6)
+        tipped(btns, ttk.Button, 'Removes the want/avoid mark from the highlighted modifiers.', text="Clear selected", command=lambda: self._set_selected(None)).pack(side="left")
+        tipped(btns, ttk.Button, 'Clears all selected modifiers in the list.', text="Deselect all", command=self._deselect_all).pack(side="left", padx=(6, 0))
         ttk.Label(btns, text="Wanted:", style="Muted.TLabel").pack(side="left", padx=(14, 4))
-        ttk.Radiobutton(btns, text="OR (any)", value=False, variable=self.want_and,
+        tipped(btns, ttk.Radiobutton, 'A map is a match if it has ANY ONE of your wanted modifiers.', text="OR (any)", value=False, variable=self.want_and,
                         command=self._after_change).pack(side="left")
-        ttk.Radiobutton(btns, text="AND (all)", value=True, variable=self.want_and,
+        tipped(btns, ttk.Radiobutton, 'A map is a match only if it has ALL of your wanted modifiers.', text="AND (all)", value=True, variable=self.want_and,
                         command=self._after_change).pack(side="left", padx=(6, 0))
-        ttk.Button(btns, text="Import poedb text...", command=self._import_poedb).pack(side="left", padx=(20, 0))
-        ttk.Button(btns, text="Read map from clipboard", command=self._read_clipboard).pack(side="left", padx=(6, 0))
+        tipped(btns, ttk.Button, 'Paste modifier text copied from poedb.tw to add new modifiers to the list.', text="Import poedb text...", command=self._import_poedb).pack(side="left", padx=(20, 0))
+        tipped(btns, ttk.Button, 'Reads a map you copied in-game (Ctrl+C) and shows which of its modifiers are in the list.', text="Read map from clipboard", command=self._read_clipboard).pack(side="left", padx=(6, 0))
 
         # ----- right column -----
         right = tk.Frame(root, bg=BG)
@@ -3913,10 +4048,10 @@ class MapRegexBuilder(tk.Toplevel):
             ttk.Label(nf, text="%", style="Muted.TLabel").grid(row=r, column=2, sticky="w")
             ttk.Label(nf, text=info, style="Muted.TLabel", wraplength=240, justify="left"
                       ).grid(row=r, column=3, sticky="w", padx=(10, 0))
-        ttk.Checkbutton(nf, text="Round minimums down to the nearest 10 (shorter regex)",
+        tipped(nf, ttk.Checkbutton, 'Rounds your minimum percentages down to a multiple of 10 so the regex gets shorter. Slightly less precise.', text="Round minimums down to the nearest 10 (shorter regex)",
                         variable=self.opt10, command=self._after_change
                         ).grid(row=len(STAT_LABELS) + 1, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        ttk.Checkbutton(nf, text="Use short 4-character pieces (fits the stash box, but may match map names)",
+        tipped(nf, ttk.Checkbutton, 'Uses very short name fragments so the regex fits the stash search box. They can occasionally match the wrong map.', text="Use short 4-character pieces (fits the stash box, but may match map names)",
                         variable=self.short_pieces, command=self._toggle_short
                         ).grid(row=len(STAT_LABELS) + 4, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
@@ -3928,10 +4063,10 @@ class MapRegexBuilder(tk.Toplevel):
         self.count_lbl.grid(row=2, column=0, sticky="w", pady=(6, 0))
         ob = ttk.Frame(of, style="Card.TFrame")
         ob.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        ttk.Button(ob, text="Copy", command=self._copy).pack(side="left")
-        ttk.Button(ob, text="Use in roller", command=self._use).pack(side="left", padx=6)
-        ttk.Button(ob, text="Save as preset...", command=self._save_preset).pack(side="left")
-        ttk.Button(ob, text="Clear all", command=self._clear_all).pack(side="right")
+        tipped(ob, ttk.Button, 'Copies the regex to your clipboard.', text="Copy", command=self._copy).pack(side="left")
+        tipped(ob, ttk.Button, 'Sends this regex to the Map chaos tab so you can start rolling.', text="Use in roller", command=self._use).pack(side="left", padx=6)
+        tipped(ob, ttk.Button, 'Saves this regex under a name so you can load it later from the Map chaos tab.', text="Save as preset...", command=self._save_preset).pack(side="left")
+        tipped(ob, ttk.Button, 'Resets every want/avoid mark and the regex.', text="Clear all", command=self._clear_all).pack(side="right")
 
         bc, bf = builder_card(right, "BREAKDOWN")
         bc.grid(row=3, column=0, sticky="nsew")
@@ -4588,20 +4723,20 @@ class CraftRegexEditor(tk.Toplevel):
         self.ench_box.bind("<<ComboboxSelected>>", self._on_enchant)
         tier_box = ttk.Frame(bar, style="Card.TFrame")
         tier_box.grid(row=0, column=3, padx=(4, 0))
-        ttk.Checkbutton(tier_box, text="Close window after Use as target / final regex",
+        tipped(tier_box, ttk.Checkbutton, 'Closes this editor automatically once you press Use as target / final regex, so you can go straight to crafting.', text="Close window after Use as target / final regex",
                         variable=app_vars["c_close_editor"]).grid(row=0, column=0, sticky="w",
                                                                   pady=(0, 4))
         tiers_row = ttk.Frame(tier_box, style="Card.TFrame")
         tiers_row.grid(row=1, column=0, sticky="w")
-        ttk.Radiobutton(tiers_row, text="T1 only", value=1, variable=self.tiers,
+        tipped(tiers_row, ttk.Radiobutton, 'Lists only the best tier of each mod.', text="T1 only", value=1, variable=self.tiers,
                         command=self._refresh).pack(side="left")
-        ttk.Radiobutton(tiers_row, text="T1 + T2", value=2, variable=self.tiers,
+        tipped(tiers_row, ttk.Radiobutton, 'Lists the best two tiers of each mod and matches either.', text="T1 + T2", value=2, variable=self.tiers,
                         command=self._refresh).pack(side="left", padx=(14, 0))
         pool_wrap = ttk.Frame(sf, style="Card.TFrame")
         pool_wrap.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 6))
-        ttk.Button(pool_wrap, text="Select all", command=lambda: self._all_pools(True)
+        tipped(pool_wrap, ttk.Button, 'Ticks every item-type filter so all mods are listed.', text="Select all", command=lambda: self._all_pools(True)
                    ).pack(side="left", padx=(0, 4))
-        ttk.Button(pool_wrap, text="Deselect all", command=lambda: self._all_pools(False)
+        tipped(pool_wrap, ttk.Button, 'Unticks every item-type filter.', text="Deselect all", command=lambda: self._all_pools(False)
                    ).pack(side="left", padx=(0, 10))
         self.pool_scroll = HScrollFrame(pool_wrap)
         self.pool_scroll.pack(side="left", fill="x", expand=True)
@@ -4632,15 +4767,15 @@ class CraftRegexEditor(tk.Toplevel):
         opts = ttk.Frame(rf, style="Card.TFrame")
         opts.grid(row=1, column=0, sticky="w")
         ttk.Label(opts, text="Wanted stats:", style="Muted.TLabel").pack(side="left", padx=(0, 8))
-        ttk.Radiobutton(opts, text="OR  (any one of them)", value="any", variable=self.mode,
+        tipped(opts, ttk.Radiobutton, 'The item matches if it has ANY ONE of the selected stats.', text="OR  (any one of them)", value="any", variable=self.mode,
                         command=self._regen).pack(side="left")
-        ttk.Radiobutton(opts, text="AND  (all of them)", value="all", variable=self.mode,
+        tipped(opts, ttk.Radiobutton, 'The item matches only if it has ALL of the selected stats.', text="AND  (all of them)", value="all", variable=self.mode,
                         command=self._regen).pack(side="left", padx=(8, 16))
-        ttk.Checkbutton(opts, text="Shorten names", variable=self.short,
+        tipped(opts, ttk.Checkbutton, 'Uses the shortest unique piece of each mod name, keeping the regex short.', text="Shorten names", variable=self.short,
                         command=self._regen).pack(side="left")
         self.count_lbl = ttk.Label(opts, text="0 / 250", style="Muted.TLabel")
         self.count_lbl.pack(side="left", padx=(16, 0))
-        ttk.Button(opts, text="Clear", command=self._clear).pack(side="left", padx=(16, 0))
+        tipped(opts, ttk.Button, 'Clears the selected stats and the regex.', text="Clear", command=self._clear).pack(side="left", padx=(16, 0))
         self.rx_box = tk.Text(rf, height=3, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
                               font=("Consolas", 10), padx=8, pady=6, highlightthickness=1,
                               highlightbackground=BORDER)
@@ -4649,11 +4784,11 @@ class CraftRegexEditor(tk.Toplevel):
         self.note.grid(row=3, column=0, sticky="w")
         btns = ttk.Frame(rf, style="Card.TFrame")
         btns.grid(row=4, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(btns, text="Use as target regex", style="Accent.TButton", command=lambda: self._send("c_regex")
+        tipped(btns, ttk.Button, 'Sends the regex to the crafting tab as the TARGET: Alterations are spammed until the item matches.', text="Use as target regex", style="Accent.TButton", command=lambda: self._send("c_regex")
                    ).pack(side="left")
-        ttk.Button(btns, text="Use as final regex", style="Accent.TButton", command=lambda: self._send("c_final_regex")
+        tipped(btns, ttk.Button, 'Sends the regex to the crafting tab as the FINAL check used after Augment or Annul.', text="Use as final regex", style="Accent.TButton", command=lambda: self._send("c_final_regex")
                    ).pack(side="left", padx=6)
-        ttk.Button(btns, text="Copy", command=self._copy).pack(side="left")
+        tipped(btns, ttk.Button, 'Copies the regex to your clipboard.', text="Copy", command=self._copy).pack(side="left")
 
     # ---------- data ----------
     def _rows(self):
