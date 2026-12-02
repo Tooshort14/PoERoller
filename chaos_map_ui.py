@@ -3747,7 +3747,10 @@ class CraftRegexEditor(tk.Toplevel):
     def _rows(self):
         rows = self.by_class[self.cls]
         if self.enchant:
-            rows = [r for r in rows if r[1] == self.enchant]
+            # notables belong to one enchant; the other stats (small passives, suffixes and
+            # so on) are marked "All" or left blank and apply to every enchant
+            rows = [r for r in rows
+                    if r[1] in ("", "All") or self.enchant in r[1].split("; ")]
         return rows
 
     def _load_class(self, cls, enchant=""):
