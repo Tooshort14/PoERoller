@@ -76,7 +76,7 @@ DEFAULTS = {
     "c_item_x": 900, "c_item_y": 500,
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True,
-    "focus_guard": True, "alert_on": True, "c_price_alt": "", "c_price_aug": "",
+    "focus_guard": True, "alert_on": True, "c_price_alt": "", "c_price_aug": "", "c_price_mode": "per",
 }
 
 # ---- colors ----
@@ -5049,13 +5049,20 @@ class CraftOddsWindow(tk.Toplevel):
         prices = ttk.Frame(f2, style="Card.TFrame")
         prices.grid(row=5, column=0, sticky="ew", pady=(0, 6))
         v = editor.app.vars
-        ttk.Label(prices, text="Your prices, in chaos:", style="Muted.TLabel").grid(
-            row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(prices, text="Your prices:", style="Muted.TLabel").grid(
+            row=0, column=0, sticky="w")
+        mrow = ttk.Frame(prices, style="Card.TFrame")
+        mrow.grid(row=0, column=1, columnspan=3, sticky="w")
+        tipped(mrow, ttk.Radiobutton, "Type how many Alterations / Augments you get for 1 Chaos Orb, "
+               "like the in-game Currency Exchange shows (for example 5 : 1).",
+               text="orbs per chaos", value="per", variable=v["c_price_mode"]).pack(side="left")
+        tipped(mrow, ttk.Radiobutton, "Type what ONE orb costs, in chaos (for example 0.2).",
+               text="chaos each", value="each", variable=v["c_price_mode"]).pack(side="left", padx=(8, 0))
         ttk.Label(prices, text="Alteration").grid(row=1, column=0, sticky="w", pady=2)
         ttk.Entry(prices, textvariable=v["c_price_alt"], width=7).grid(row=1, column=1, padx=(6, 14))
         ttk.Label(prices, text="Augment").grid(row=1, column=2, sticky="w")
         ttk.Entry(prices, textvariable=v["c_price_aug"], width=7).grid(row=1, column=3, padx=(6, 0))
-        for k in ("c_price_alt", "c_price_aug"):
+        for k in ("c_price_alt", "c_price_aug", "c_price_mode"):
             v[k].trace_add("write", lambda *a: self._price_changed())
         self.cost = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 10),
                              anchor="w", justify="left", wraplength=300)
@@ -5097,8 +5104,12 @@ class CraftOddsWindow(tk.Toplevel):
         self._pjob = self.after(300, self.update_view)
 
     def _price(self, key):
+        """Chaos cost of ONE orb, from what was typed (orbs per chaos, or chaos each)."""
         try:
-            return float(str(self.editor.app.vars[key].get()).replace(",", ".").strip())
+            val = float(str(self.editor.app.vars[key].get()).replace(",", ".").strip())
+            if str(self.editor.app.vars["c_price_mode"].get()) == "per":
+                return 1.0 / val if val > 0 else None
+            return val if val >= 0 else None
         except Exception:
             return None
 
@@ -5161,7 +5172,7 @@ class CraftOddsWindow(tk.Toplevel):
                 self.cost.config(text=f"Expected cost with Alterations only: about {avg:,.1f} chaos "
                                       f"(budget {safe:,.1f} to be 90% sure)", fg=ACCENT)
         else:
-            self.cost.config(text="Type your Alteration price above to see the cost in chaos.",
+            self.cost.config(text="Type your Alteration price above to see the cost in chaos (Augment too, for Smart augment).",
                              fg=MUTED)
         notes = ["An estimate from the game's mod weights. It assumes an Alteration gives one or two "
                  "mods equally often, and counts only the tiers you chose (T1 only / T1 + T2)."]
