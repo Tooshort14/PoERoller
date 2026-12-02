@@ -3035,6 +3035,11 @@ class MapRegexBuilder(tk.Toplevel):
         ttk.Button(btns, text="Avoid selected", command=lambda: self._set_selected("avoid")).pack(side="left")
         ttk.Button(btns, text="Want selected", command=lambda: self._set_selected("want")).pack(side="left", padx=6)
         ttk.Button(btns, text="Clear selected", command=lambda: self._set_selected(None)).pack(side="left")
+        ttk.Label(btns, text="Wanted:", style="Muted.TLabel").pack(side="left", padx=(14, 4))
+        ttk.Radiobutton(btns, text="OR (any)", value=False, variable=self.want_and,
+                        command=self._after_change).pack(side="left")
+        ttk.Radiobutton(btns, text="AND (all)", value=True, variable=self.want_and,
+                        command=self._after_change).pack(side="left", padx=(6, 0))
         ttk.Button(btns, text="Read map from clipboard", command=self._read_clipboard).pack(side="right")
         ttk.Button(btns, text="Import poedb text...", command=self._import_poedb).pack(side="right", padx=(0, 6))
 
@@ -3061,12 +3066,6 @@ class MapRegexBuilder(tk.Toplevel):
         ttk.Checkbutton(nf, text="Round minimums down to the nearest 10 (shorter regex)",
                         variable=self.opt10, command=self._after_change
                         ).grid(row=len(STAT_LABELS) + 1, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        ttk.Radiobutton(nf, text="Wanted mods: any one of them (OR)", value=False,
-                        variable=self.want_and, command=self._after_change
-                        ).grid(row=len(STAT_LABELS) + 2, column=0, columnspan=4, sticky="w", pady=(4, 0))
-        ttk.Radiobutton(nf, text="Wanted mods: all of them (AND)", value=True,
-                        variable=self.want_and, command=self._after_change
-                        ).grid(row=len(STAT_LABELS) + 3, column=0, columnspan=4, sticky="w")
         ttk.Checkbutton(nf, text="Use short 4-character pieces (fits the stash box, but may match map names)",
                         variable=self.short_pieces, command=self._toggle_short
                         ).grid(row=len(STAT_LABELS) + 4, column=0, columnspan=4, sticky="w", pady=(4, 0))
@@ -3536,7 +3535,7 @@ def craft_row_key(r):
 
 def craft_term_of(t):
     """The text a regex searches for: the affix name, or the notable for cluster enchants."""
-    m = re.match(r"Added Passive Skill is (.+)$", t[0])
+    m = re.search(r"Added Passive Skill is (.+)$", t[0])
     return m.group(1) if m else (t[2] if len(t) > 2 else "")
 
 
@@ -3720,9 +3719,10 @@ class CraftRegexEditor(tk.Toplevel):
         rf.columnconfigure(0, weight=1)
         opts = ttk.Frame(rf, style="Card.TFrame")
         opts.grid(row=1, column=0, sticky="w")
-        ttk.Radiobutton(opts, text="Any selected", value="any", variable=self.mode,
+        ttk.Label(opts, text="Wanted stats:", style="Muted.TLabel").pack(side="left", padx=(0, 8))
+        ttk.Radiobutton(opts, text="OR  (any one of them)", value="any", variable=self.mode,
                         command=self._regen).pack(side="left")
-        ttk.Radiobutton(opts, text="All selected", value="all", variable=self.mode,
+        ttk.Radiobutton(opts, text="AND  (all of them)", value="all", variable=self.mode,
                         command=self._regen).pack(side="left", padx=(8, 16))
         ttk.Checkbutton(opts, text="Shorten names", variable=self.short,
                         command=self._regen).pack(side="left")
