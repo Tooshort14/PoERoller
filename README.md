@@ -1,0 +1,113 @@
+# PoE Map Chaos Roller
+
+A Windows desktop tool for **Path of Exile 1** that rolls rare maps with Chaos Orbs until each one
+matches the regex you choose. It works through a whole inventory at a time, with a pause button, a
+built-in map regex builder, and a modifier reference.
+
+> **Status: experimental.** The logic is covered by simulated tests, but behaviour in the live game can
+> differ with your screen, UI scale and connection. Start with a few maps.
+
+> **Read this first.** Automating gameplay goes against Grinding Gear Games' rules and can get an
+> account banned. This project is provided as is, for you to use at your own risk. It is not affiliated
+> with or endorsed by Grinding Gear Games. *Path of Exile* is a trademark of Grinding Gear Games.
+
+## Features
+
+- **Whole-inventory rolling.** Pick the first and last inventory slots, drag over the cells that hold
+  maps, and it rolls each one in turn. Maps that already match are kept without spending a Chaos Orb.
+- **Pause and resume** (F10) from the exact tile it stopped on, shown in purple. F8 stops, F9 starts,
+  and moving the mouse into a screen corner aborts instantly.
+- **Hold-Shift mode** keeps the orb on the cursor, with automatic recovery if the orb drops.
+- **Regex support** that matches the stash search style: quoted terms are ANDed, `|` is OR, and a
+  leading `!` means the map must *not* match.
+- **Saved regexes** with names, a dropdown, and unsaved-change warnings.
+- **Map Regex Builder** (second window): choose modifiers to avoid or want, set stat minimums, and get
+  a ready regex with a plain-English breakdown, a character counter against the 250-character stash
+  limit, and a self-test. It lists 134 modifiers from poedb.tw with their drop bonuses, plus danger
+  ratings and short descriptions.
+- **Read map from clipboard** teaches the builder modifiers it does not know, and **Import poedb text**
+  adds whole poedb tables.
+- **Diagnostics:** Test positions, Test read, a debug log, and a Copy log button.
+
+## Quick start
+
+1. Download the latest zip from the **Releases** page and unzip it.
+2. Double-click `Start_MapChaosRoller.bat`.
+   On the first launch it finds Python, or offers to download it from python.org, and sets up its
+   libraries. This needs an internet connection and takes a minute or two. After that it opens
+   straight away.
+3. In Path of Exile use **Windowed Fullscreen**, open your stash and put your maps in your inventory.
+4. In the program:
+   1. **Pick** the chaos orb position (hover your stack in the game until the countdown ends).
+   2. **Pick** *First slot* (top-left inventory cell) and *Last slot* (bottom-right cell of the full
+      inventory).
+   3. Drag over the inventory grid to select the slots that hold maps.
+   4. Set a regex, either by typing one or with **Regex builder...**.
+   5. Try **Test positions** and **Test read**, then press **Start (F9)**.
+
+Windows may show "Windows protected your PC" for downloaded scripts. Click **More info**, then
+**Run anyway**.
+
+## Offline version (no library downloads)
+
+On a computer with working internet, double-click `make_offline_bundle.bat`. It collects the libraries
+and makes `MapChaosRoller-offline.zip`. Whoever receives that zip does not need to download any
+libraries; the launcher installs them from the included `wheels` folder. Build it with Python 3.12 for
+the best match, because that is the version the launcher installs. If the other computer has no Python
+at all, the launcher still downloads it from python.org.
+
+## Building a single .exe
+
+If you would rather send one file that needs no Python on the other computer:
+
+1. Install Python 3 on the computer that builds it.
+2. Double-click `build_exe.bat`.
+3. Send `dist\MapChaosRoller.exe`.
+
+Settings and logs are stored in `%APPDATA%\MapChaosRoller` for the `.exe`, and next to
+`chaos_map_ui.py` when run as a script. Antivirus programs sometimes flag packaged Python programs
+that control the mouse. Scanning the file at virustotal.com first is a good idea.
+
+## Running from source
+
+```
+pip install -r requirements.txt
+python chaos_map_ui.py
+```
+
+Requires Python 3.9 or newer on Windows, with tkinter (included in the standard installer).
+
+## How the matching works
+
+The program presses Ctrl+C over each map, reads the copied item text, and tests it against your regex.
+Lines the stash search never sees (advanced `{ Prefix Modifier ... }` headers and parenthesised
+reminder text) are ignored when matching. Delays below roughly 0.08 to 0.12 seconds are raised
+automatically, because the game needs time to register the cursor before a copy returns the right item.
+
+## Data and credits
+
+Modifier names, values and drop bonuses in the builder are game data taken from
+[poedb.tw](https://poedb.tw). The descriptions and danger ratings are original and are only opinions.
+The builder's layout is modelled on [poe.re](https://poe.re/maps). Modifier text changes between
+leagues, so check anything important in the game. A small number of entries are marked as not
+confirmed against poedb.
+
+## Troubleshooting
+
+- **Nothing happens or it only moves the mouse:** run **Test positions** to see where the cursor goes,
+  and check that *Last slot* is the true bottom-right cell. Slot spacing that looks uneven triggers a
+  warning when you press Start.
+- **Reads come back empty:** run **Test read** over a map. If the clipboard is empty, the position or
+  the game window focus is wrong.
+- **The orb keeps dropping in Shift mode:** the program switches to picking up a new orb for each roll
+  after a few drops. You can also untick *Hold Shift*.
+- **"The program's libraries could not be downloaded":** the computer could not reach pypi.org, which
+  is where Python libraries come from. Turn off any VPN, try another network (a phone hotspot works),
+  or pause the antivirus web/HTTPS protection for a few minutes, then open the launcher again. It carries
+  on where it stopped. If it still fails, use the offline version below or the single `.exe`.
+- **Anything else:** click **Copy log** and include the text when you report a problem. Errors are also
+  written to `chaos_map_crash.log`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
