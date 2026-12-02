@@ -74,7 +74,7 @@ DEFAULTS = {
     "c_regal_x": 300, "c_regal_y": 300, "c_annul_x": 350, "c_annul_y": 300,
     "c_scour_x": 400, "c_scour_y": 300, "c_exalt_x": 450, "c_exalt_y": 300,
     "c_item_x": 900, "c_item_y": 500,
-    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_smart": True, "c_target_class": "", "c_close_editor": False,
+    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": False,
     "focus_guard": True, "alert_on": True, "c_price_alt": "", "c_price_aug": "",
 }
@@ -273,10 +273,14 @@ CRAFT_ACTION_TIPS = {
     "regal_exalt": "Regal the item, then add one more mod with an Exalted orb.",
     "annul": "Use an Annulment orb once and check the result against the final regex.",
     "annul_to": "Annul up to twice until the item matches the final regex. If the wanted mod is lost, it goes back to Alterations.",
+    "regal_check": "For crafting a whole item: once the two stats match, Regal it, then check the final regex (all your stats). If it misses, Scour the item, Transmute it and start the Alterations again. Stops when the final regex matches or the Scouring Max is reached.",
+    "regal_exalt_check": "Like the Regal option, but also adds an Exalted orb before checking the final regex. Use this to chase a third stat: Alteration/Augment for two stats, then Regal + Exalt for the last. Misses are Scoured and restarted until the final regex matches or the Scouring Max is reached.",
     "scour": "Keeps the match, then Scours the item back to Normal, Transmutes it and spams Alterations again. Repeats until the Scouring Max is reached (then it moves to the next item) or you press Stop.",
 }
 EXTRA_TIPS = {
     "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
+    "c_smart_pair": "For a target of two or more stats (for example a prefix AND a suffix): an Augmentation orb is used only when the item shows one of your stats and the open slot is where the other lives.",
+    "c_smart_open": "For a target of a single stat: an Augmentation orb is used when the item has one mod and the open slot is the side your stat lives on (prefix or suffix).",
     "c_prep": "A Normal item gets a Transmutation orb. A Rare item is Scoured first, then Transmuted. Off = anything that isn't Magic is skipped.",
     "focus_guard": "Pauses automatically when Path of Exile is not the active window so clicks never land in another program. Untick if your game window has a different title.",
     "alert_on": "Plays a sound and flashes the taskbar icon when a run finishes, so you can look away while it works.",
@@ -502,7 +506,18 @@ CRAFT_ACTIONS = (
     ("annul", "Use an Annulment orb, then check"),
     ("annul_to", "Annul only to this regex (Annul until the final regex matches)"),
     ("scour", "Use a Scouring orb, then Transmute and start over"),
+    ("regal_check", "Regal, then check the final regex (miss = Scour and start over)"),
+    ("regal_exalt_check", "Regal + Exalt, then check the final regex (miss = Scour and start over)"),
 )
+# how the "Then:" list is laid out: (caption, actions)
+CRAFT_ACTION_GROUPS = (
+    ("Finish here", ("stop", "regal", "regal_exalt")),
+    ("Add a mod, then check the final regex  (miss = back to Alterations)", ("augment", "annul", "annul_to")),
+    ("Full craft  (miss = Scour, Transmute and start over)", ("regal_check", "regal_exalt_check")),
+    ("Keep every hit", ("scour",)),
+)
+CRAFT_FINAL_ACTIONS = ("augment", "annul", "annul_to", "regal_check", "regal_exalt_check")
+CRAFT_RESTART_ACTIONS = ("scour", "regal_check", "regal_exalt_check")
 CRAFT_ORB_LABEL = {"trans": "Transmutation", "alt": "Alteration", "augment": "Augmentation",
                    "regal": "Regal", "annul": "Annulment", "scour": "Scouring", "exalt": "Exalted"}
 CRAFT_COUNT_KEYS = ("trans", "alt", "augment", "regal", "annul", "scour", "exalt")
@@ -513,7 +528,8 @@ CRAFT_OUTCOME = {   # code -> (status label, colour, grid cell state)
     "ended": ("ENDED", RED, "gaveup"), "stopped": ("STOPPED", MUTED, "pending"),
 }
 CRAFT_PRESET_KEYS = {"regex": str, "final": str, "action": str, "target_class": str,
-                     "smart": bool, "prep": bool, "adv": bool, "max": dict}
+                     "smart": bool, "smart_pair": bool, "smart_open": bool, "prep": bool, "adv": bool,
+                     "max": dict}
 CRAFT_MAX_VARS = {"alt": "c_max", "augment": "c_max_aug", "regal": "c_max_regal",
                   "scour": "c_max_scour", "exalt": "c_max_exalt", "annul": "c_max_annul",
                   "trans": "c_max_trans"}
@@ -765,8 +781,10 @@ class CraftTab(ttk.Frame):
                   ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
         extras = (
             ("c_smart", "Smart augment",
-             "When the item has one mod and the empty slot is on the side your wanted stat lives "
-             "on (prefix or suffix), use an Augmentation orb before rolling again. Needs Ctrl+Alt+C copy."),
+             "Uses an Augmentation orb on a one-mod item when the open slot could finish it. "
+             "Needs Ctrl+Alt+C copy. Choose when:"),
+            ("c_smart_pair", "   When one of my prefix + suffix stats is showing", ""),
+            ("c_smart_open", "   When my one wanted stat is on the open side", ""),
             ("c_prep", "Prepare the item",
              "A Normal item gets a Transmutation orb. A Rare item is Scoured first, then "
              "Transmuted. Off = only Magic items are crafted."),
@@ -776,8 +794,10 @@ class CraftTab(ttk.Frame):
         )
         r = 6
         for var, text, note in extras:
-            tipped(f2, ttk.Checkbutton, EXTRA_TIPS[var], text=text, variable=self.vars[var]
-                   ).grid(row=r, column=0, columnspan=6, sticky="w", pady=(10, 0))
+            tipped(f2, ttk.Checkbutton, EXTRA_TIPS[var], text=text.strip(), variable=self.vars[var]
+                   ).grid(row=r, column=0, columnspan=6, sticky="w",
+                          padx=(22, 0) if text.startswith(" ") else 0,
+                          pady=(2, 0) if text.startswith(" ") else (10, 0))
             r += 1
             if note:
                 ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left", text=note
@@ -836,14 +856,18 @@ class CraftTab(ttk.Frame):
         ttk.Entry(f3, textvariable=self.vars["c_regex"], font=("Consolas", 10)).grid(
             row=3, column=0, sticky="ew", pady=(4, 8))
         ttk.Label(f3, text="Then:").grid(row=4, column=0, sticky="w")
-        for i, (val, text) in enumerate(CRAFT_ACTIONS):
-            tipped(f3, ttk.Radiobutton, CRAFT_ACTION_TIPS.get(val, text), text=text, value=val,
-                   variable=self.vars["c_action"], command=self._sync_final
-                   ).grid(row=5 + i, column=0, sticky="w", pady=1)
-        n = 5 + len(CRAFT_ACTIONS)
-        self.final_lbl = ttk.Label(f3, text="Final regex (optional). After the follow-up, the item "
-                                   "must match this or the run goes back to Alterations:",
-                                   style="Muted.TLabel", wraplength=560, justify="left")
+        texts = dict(CRAFT_ACTIONS)
+        n = 5
+        for caption, vals in CRAFT_ACTION_GROUPS:
+            ttk.Label(f3, text=caption, style="Muted.TLabel").grid(row=n, column=0, sticky="w",
+                                                                  pady=(8, 0))
+            n += 1
+            for val in vals:
+                tipped(f3, ttk.Radiobutton, CRAFT_ACTION_TIPS.get(val, texts[val]), text=texts[val],
+                       value=val, variable=self.vars["c_action"], command=self._sync_final
+                       ).grid(row=n, column=0, sticky="w", padx=(14, 0), pady=1)
+                n += 1
+        self.final_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=560, justify="left")
         self.final_lbl.grid(row=n, column=0, sticky="w", pady=(10, 0))
         f3.bind("<Configure>", lambda e: self.final_lbl.config(wraplength=max(e.width - 40, 200)))
         self.final_entry = ttk.Entry(f3, textvariable=self.vars["c_final_regex"],
@@ -969,8 +993,19 @@ class CraftTab(ttk.Frame):
         self.editor = CraftRegexEditor(self.app, self)
 
     def _sync_final(self):
-        state = "normal" if self.vars["c_action"].get() in ("augment", "annul", "annul_to") else "disabled"
+        act = self.vars["c_action"].get()
+        state = "normal" if act in CRAFT_FINAL_ACTIONS else "disabled"
         self.final_entry.config(state=state)
+        if act in ("regal_check", "regal_exalt_check"):
+            txt = ("Final regex (required): every stat you want on the finished item. After the "
+                   "Regal" + (" and Exalted orb" if act == "regal_exalt_check" else "") +
+                   ", the item must match this. If it does not, it is Scoured and the run starts over:")
+        elif act in CRAFT_FINAL_ACTIONS:
+            txt = ("Final regex (optional). After the follow-up, the item must match this or the "
+                   "run goes back to Alterations:")
+        else:
+            txt = "Final regex (only used by the options that check it):"
+        self.final_lbl.config(text=txt)
 
     def _check(self):
         try:
@@ -1054,6 +1089,7 @@ class CraftTab(ttk.Frame):
         return {"regex": v["c_regex"].get(), "final": v["c_final_regex"].get(),
                 "action": v["c_action"].get(), "target_class": v["c_target_class"].get(),
                 "smart": bool(v["c_smart"].get()), "prep": bool(v["c_prep"].get()),
+                "smart_pair": bool(v["c_smart_pair"].get()), "smart_open": bool(v["c_smart_open"].get()),
                 "adv": bool(v["c_adv"].get()),
                 "max": {k: int(v[name].get()) for k, name in CRAFT_MAX_VARS.items()}}
 
@@ -1065,6 +1101,8 @@ class CraftTab(ttk.Frame):
             v["c_action"].set(p["action"])
         v["c_target_class"].set(p.get("target_class", ""))
         v["c_smart"].set(bool(p.get("smart", False)))
+        v["c_smart_pair"].set(bool(p.get("smart_pair", True)))
+        v["c_smart_open"].set(bool(p.get("smart_open", True)))
         v["c_prep"].set(bool(p.get("prep", False)))
         v["c_adv"].set(bool(p.get("adv", True)))
         for k, name in CRAFT_MAX_VARS.items():
@@ -1326,6 +1364,8 @@ class CraftTab(ttk.Frame):
                 "countdown": int(self.vars["start_delay"].get()),
                 "adv": bool(self.vars["c_adv"].get()),
                 "smart": bool(self.vars["c_smart"].get()),
+                "smart_pair": bool(self.vars["c_smart_pair"].get()),
+                "smart_open": bool(self.vars["c_smart_open"].get()),
                 "prep": bool(self.vars["c_prep"].get()),
                 "focus": bool(self.vars["focus_guard"].get()),
                 "target_class": self.vars["c_target_class"].get(),
@@ -1337,11 +1377,12 @@ class CraftTab(ttk.Frame):
             return
         terms, _ = parse_terms(self.vars["c_regex"].get(), craft_match_text)
         final, _ = parse_terms(self.vars["c_final_regex"].get(), craft_match_text)
-        if cfg["action"] not in ("augment", "annul", "annul_to"):
+        if cfg["action"] not in CRAFT_FINAL_ACTIONS:
             final = []
-        if cfg["action"] == "annul_to" and not final:
-            messagebox.showinfo("Annul only to this regex",
-                                "Enter the final regex the item should end up matching.")
+        if cfg["action"] in ("annul_to", "regal_check", "regal_exalt_check") and not final:
+            messagebox.showinfo("Final regex",
+                                "Enter the final regex the finished item should match "
+                                "(all the stats you want).")
             return
         app.stop_event.clear()
         app.pause_event.clear()
@@ -1513,12 +1554,17 @@ class CraftTab(ttk.Frame):
             open_side = "S" if sides[0] == "P" else "P"
             if any(t.neg and not t.search(text) for t in terms):
                 return False          # an avoided stat is already on the item
-            unsat = [t for t in terms if not t.neg and not t.search(text)]
+            pos = [t for t in terms if not t.neg]
+            unsat = [t for t in pos if not t.search(text)]
             if len(unsat) != 1:
                 return False          # nothing missing, or more than one orb could fix
-            return open_side in smart["sides"].get(id(unsat[0]), set())
+            if open_side not in smart["sides"].get(id(unsat[0]), set()):
+                return False
+            # several stats wanted: the lone mod must already be one of them ("pair" rule);
+            # a single stat wanted: its side is the open one ("open" rule)
+            return bool(cfg.get("smart_pair", True)) if len(pos) >= 2 else bool(cfg.get("smart_open", True))
 
-        prep_on = bool(cfg.get("prep")) or cfg["action"] == "scour"
+        prep_on = bool(cfg.get("prep")) or cfg["action"] in CRAFT_RESTART_ACTIONS
         hits = [0]
 
         def craft_one(pos, label, cell, single):
@@ -1579,6 +1625,33 @@ class CraftTab(ttk.Frame):
                                                  f"({cfg['max']['scour']}) reached.")
                             put("status", "SCOURING", ACCENT,
                                 f"{label}: hit #{hits[0]}. Scouring, then starting over.")
+                            use("scour")
+                            for k_ in cur["ic"]:
+                                if k_ != "scour":
+                                    cur["ic"][k_] = 0
+                            last, stalls = None, 0
+                            continue
+                        if act in ("regal_check", "regal_exalt_check"):
+                            put("status", "REGAL", ACCENT,
+                                f"{label}: target hit after {cur['ic']['alt']} Alterations. "
+                                f"Using a Regal orb" + (" and an Exalted orb." if act == "regal_exalt_check" else "."))
+                            use("regal")
+                            if act == "regal_exalt_check":
+                                use("exalt")
+                            after = read()
+                            if not after:
+                                return "empty", "Clipboard empty after the Regal orb."
+                            put("item", after)
+                            hits[0] += 1
+                            if match_all(final, after):
+                                matched.append((label, after))
+                                return "match", (f"{label}: all stats landed on attempt {hits[0]} "
+                                                 f"({counts['alt']} Alterations, {counts['augment']} "
+                                                 f"Augments in total).")
+                            put("log", f"Attempt {hits[0]}: final regex missed. Scouring and starting over.",
+                                MUTED)
+                            put("status", "SCOURING", ACCENT,
+                                f"{label}: attempt {hits[0]} missed. Scouring, then starting over.")
                             use("scour")
                             for k_ in cur["ic"]:
                                 if k_ != "scour":
