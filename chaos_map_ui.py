@@ -1004,12 +1004,7 @@ class CraftTab(ttk.Frame):
 
     def _sync_final(self):
         act = self.vars["c_action"].get()
-        state = "normal" if act in CRAFT_FINAL_ACTIONS else "disabled"
-        self.final_entry.config(state=state)
-        try:
-            self.clear_final_btn.w.config(state=state)
-        except Exception:
-            pass
+        # the box stays editable whatever is chosen, so it can always be cleared or prepared
         if act in ("regal_check", "regal_exalt_check"):
             txt = ("Final regex (required): every stat you want on the finished item. After the "
                    "Regal" + (" and Exalted orb" if act == "regal_exalt_check" else "") +
@@ -1018,7 +1013,7 @@ class CraftTab(ttk.Frame):
             txt = ("Final regex (optional). After the follow-up, the item must match this or the "
                    "run goes back to Alterations:")
         else:
-            txt = "Final regex (only used by the options that check it):"
+            txt = "Final regex (not used by the option chosen above, but you can still edit or clear it):"
         self.final_lbl.config(text=txt)
 
     def _check(self):
