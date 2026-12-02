@@ -3841,8 +3841,14 @@ class CraftRegexEditor(tk.Toplevel):
                         command=self._refresh).pack(side="left")
         ttk.Radiobutton(tiers_row, text="T1 + T2", value=2, variable=self.tiers,
                         command=self._refresh).pack(side="left", padx=(14, 0))
-        self.pool_scroll = HScrollFrame(sf)
-        self.pool_scroll.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        pool_wrap = ttk.Frame(sf, style="Card.TFrame")
+        pool_wrap.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        ttk.Button(pool_wrap, text="Select all", command=lambda: self._all_pools(True)
+                   ).pack(side="left", padx=(0, 4))
+        ttk.Button(pool_wrap, text="Deselect all", command=lambda: self._all_pools(False)
+                   ).pack(side="left", padx=(0, 10))
+        self.pool_scroll = HScrollFrame(pool_wrap)
+        self.pool_scroll.pack(side="left", fill="x", expand=True)
         self.pool_row = self.pool_scroll.inner
 
         self.tree = ttk.Treeview(sf, columns=("state", "pool", "name", "t1", "t2", "mod"),
@@ -3951,6 +3957,11 @@ class CraftRegexEditor(tk.Toplevel):
     def _on_enchant(self, event=None):
         self.enchant = self.ench_var.get()
         self._refresh()
+
+    def _all_pools(self, on):
+        for v in self.pool_vars.values():
+            v.set(on)
+        self._on_pool()
 
     def _on_pool(self):
         self.off_pools = {p for p, v in self.pool_vars.items() if not v.get()} | \
