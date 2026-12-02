@@ -72,7 +72,7 @@ DEFAULTS = {
     "c_regal_x": 300, "c_regal_y": 300, "c_annul_x": 350, "c_annul_y": 300,
     "c_scour_x": 400, "c_scour_y": 300, "c_exalt_x": 450, "c_exalt_y": 300,
     "c_item_x": 900, "c_item_y": 500,
-    "c_max": 500, "c_action": "stop", "c_regex": "", "c_final_regex": "",
+    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "",
 }
 
 # ---- colors ----
@@ -227,6 +227,7 @@ CRAFT_ACTIONS = (
     ("regal", "Use a Regal orb, then stop"),
     ("regal_exalt", "Use a Regal orb, then an Exalted orb, then stop"),
     ("annul", "Use an Annulment orb, then check"),
+    ("annul_to", "Annul only to this regex (Annul until the final regex matches)"),
     ("scour", "Use a Scouring orb, then stop"),
 )
 CRAFT_ORB_LABEL = {"alt": "Alteration", "augment": "Augmentation", "regal": "Regal",
@@ -269,25 +270,27 @@ class CraftTab(ttk.Frame):
         # positions
         c1, f1 = app._card(left, "SCREEN POSITIONS")
         c1.pack(fill="x", pady=(0, 12))
-        rows = (("Alteration orb", "c_alt"), ("Augmentation orb", "c_aug"),
-                ("Regal orb", "c_regal"), ("Scouring orb", "c_scour"),
-                ("Exalted orb", "c_exalt"), ("Annulment orb", "c_annul"), ("Item", "c_item"))
-        for i, (label, key) in enumerate(rows, start=1):
+        ttk.Label(f1, text="Max", style="Muted.TLabel").grid(row=0, column=6, padx=(10, 0), sticky="e")
+        rows = (("Alteration orb", "c_alt", "c_max"), ("Augmentation orb", "c_aug", "c_max_aug"),
+                ("Regal orb", "c_regal", "c_max_regal"), ("Scouring orb", "c_scour", "c_max_scour"),
+                ("Exalted orb", "c_exalt", "c_max_exalt"), ("Annulment orb", "c_annul", "c_max_annul"),
+                ("Item", "c_item", None))
+        for i, (label, key, mx) in enumerate(rows, start=1):
             self._pos_row(f1, i, label, key + "_x", key + "_y")
+            if mx:
+                ttk.Spinbox(f1, textvariable=self.vars[mx], from_=1, to=100000, increment=5,
+                            width=6).grid(row=i, column=6, padx=(10, 0))
         self.pos_hint = ttk.Label(
             f1, style="Muted.TLabel", wraplength=250, justify="left",
-            text="Click Pick, then hover the target in-game. Only the orbs you use need to be set.")
-        self.pos_hint.grid(row=8, column=0, columnspan=6, sticky="w", pady=(8, 0))
+            text="Click Pick, then hover the target in-game. Only the orbs you use need to be set. Max = the most of that orb one run may use.")
+        self.pos_hint.grid(row=8, column=0, columnspan=7, sticky="w", pady=(8, 0))
 
         # settings
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
-        ttk.Label(f2, text="Max alterations").grid(row=1, column=0, sticky="w", pady=3)
-        ttk.Spinbox(f2, textvariable=self.vars["c_max"], from_=1, to=100000, increment=50,
-                    width=8).grid(row=1, column=2, columnspan=3, sticky="e", padx=(30, 0))
         ttk.Label(f2, style="Muted.TLabel", wraplength=250, justify="left",
                   text="Delays, stall limit and countdown are shared with the Map Chaos tab."
-                  ).grid(row=2, column=0, columnspan=6, sticky="w", pady=(6, 0))
+                  ).grid(row=1, column=0, columnspan=6, sticky="w", pady=(6, 0))
 
         # controls
         ctl = tk.Frame(left, bg=BG)
@@ -377,7 +380,7 @@ class CraftTab(ttk.Frame):
             self.pos_hint.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
 
     def _sync_final(self):
-        state = "normal" if self.vars["c_action"].get() in ("augment", "annul") else "disabled"
+        state = "normal" if self.vars["c_action"].get() in ("augment", "annul", "annul_to") else "disabled"
         self.final_entry.config(state=state)
 
     def _check(self):
@@ -457,6 +460,11 @@ class CraftTab(ttk.Frame):
                          "regal": self._pos("c_regal"), "annul": self._pos("c_annul"),
                          "scour": self._pos("c_scour"), "exalt": self._pos("c_exalt")},
                 "max_alt": int(self.vars["c_max"].get()),
+                "max": {"alt": int(self.vars["c_max"].get()), "augment": int(self.vars["c_max_aug"].get()),
+                        "regal": int(self.vars["c_max_regal"].get()),
+                        "scour": int(self.vars["c_max_scour"].get()),
+                        "exalt": int(self.vars["c_max_exalt"].get()),
+                        "annul": int(self.vars["c_max_annul"].get())},
                 "action": self.vars["c_action"].get(),
                 "stall": int(self.vars["stall_limit"].get()),
                 "dmin": float(self.vars["delay_min"].get()),
@@ -468,8 +476,12 @@ class CraftTab(ttk.Frame):
             return
         terms, _ = parse_terms(self.vars["c_regex"].get())
         final, _ = parse_terms(self.vars["c_final_regex"].get())
-        if cfg["action"] not in ("augment", "annul"):
+        if cfg["action"] not in ("augment", "annul", "annul_to"):
             final = []
+        if cfg["action"] == "annul_to" and not final:
+            messagebox.showinfo("Annul only to this regex",
+                                "Enter the final regex the item should end up matching.")
+            return
         app.stop_event.clear()
         app.pause_event.clear()
         app.run_active = False
@@ -555,7 +567,12 @@ class CraftTab(ttk.Frame):
                     break
             return text
 
+        class LimitHit(Exception):
+            pass
+
         def use(orb):
+            if counts[orb] >= cfg["max"][orb]:
+                raise LimitHit(orb)
             move(cfg["orbs"][orb]); wait()
             pyautogui.click(button="right"); wait()
             move(item); wait()
@@ -625,33 +642,69 @@ class CraftTab(ttk.Frame):
                                f"{CRAFT_ORB_LABEL[orb]} orb"
                                f"{' and Exalted orb' if act == 'regal_exalt' else ''} used.")
                         return
-                    put("status", CRAFT_ORB_LABEL[act].upper(), ACCENT,
-                        f"Target hit. Using an {CRAFT_ORB_LABEL[act]} orb.")
-                    use(act)
-                    after = read()
-                    if not after:
-                        finish("EMPTY", RED, "Clipboard empty after the follow-up orb.")
-                        return
-                    put("item", after)
-                    if after == text:
-                        put("log", f"The {CRAFT_ORB_LABEL[act]} orb changed nothing "
-                                   f"(no open affix, or the click missed).", ACCENT)
-                    if final and not match_all(final, after):
-                        put("log", "Final regex not matched. Back to Alterations.", MUTED)
-                        text = after
-                        last, stalls = None, 0
+                    if act == "annul_to":
+                        # Annul until the final regex matches. A magic item has at most two
+                        # mods, so two annuls is the most that can ever help.
+                        done_ok, lost = False, False
+                        for _ in range(2):
+                            paused()
+                            if app.stop_event.is_set():
+                                finish("STOPPED", MUTED, "Stopped.")
+                                return
+                            put("status", "ANNULLING", ACCENT,
+                                "Target hit. Annulling until the final regex matches.")
+                            use("annul")
+                            after = read()
+                            if not after:
+                                finish("EMPTY", RED, "Clipboard empty after the Annulment orb.")
+                                return
+                            put("item", after)
+                            if match_all(final, after):
+                                done_ok = True
+                                break
+                            if not match_all(terms, after):
+                                lost = True
+                                break
+                        if done_ok:
+                            finish("MATCH", GREEN,
+                                   f"Done after {counts['alt']} Alterations and "
+                                   f"{counts['annul']} Annulment orbs.")
+                            return
+                        put("log", "Annulled the wanted mod away. Back to Alterations."
+                            if lost else "Final regex still not matched. Back to Alterations.",
+                            MUTED)
+                        text, last, stalls = after, None, 0
                         if "Rarity: Magic" not in after:
                             finish("ENDED", RED, "The item is no longer magic.")
                             return
-                        if match_all(terms, after) and act == "augment":
-                            # already carries the target and cannot take more: reroll it
-                            pass
-                        # fall through to the Alteration below
                     else:
-                        finish("MATCH", GREEN,
-                               f"Done after {counts['alt']} Alterations and 1 "
-                               f"{CRAFT_ORB_LABEL[act]} orb.")
-                        return
+                        put("status", CRAFT_ORB_LABEL[act].upper(), ACCENT,
+                            f"Target hit. Using an {CRAFT_ORB_LABEL[act]} orb.")
+                        use(act)
+                        after = read()
+                        if not after:
+                            finish("EMPTY", RED, "Clipboard empty after the follow-up orb.")
+                            return
+                        put("item", after)
+                        if after == text:
+                            put("log", f"The {CRAFT_ORB_LABEL[act]} orb changed nothing "
+                                       f"(no open affix, or the click missed).", ACCENT)
+                        if final and not match_all(final, after):
+                            put("log", "Final regex not matched. Back to Alterations.", MUTED)
+                            text = after
+                            last, stalls = None, 0
+                            if "Rarity: Magic" not in after:
+                                finish("ENDED", RED, "The item is no longer magic.")
+                                return
+                            if match_all(terms, after) and act == "augment":
+                                # already carries the target and cannot take more: reroll it
+                                pass
+                            # fall through to the Alteration below
+                        else:
+                            finish("MATCH", GREEN,
+                                   f"Done after {counts['alt']} Alterations and 1 "
+                                   f"{CRAFT_ORB_LABEL[act]} orb.")
+                            return
 
                 if counts["alt"] >= cfg["max_alt"]:
                     finish("LIMIT", ACCENT, f"Reached the {cfg['max_alt']} Alteration limit.")
@@ -665,6 +718,10 @@ class CraftTab(ttk.Frame):
                 put("status", "ALTERING", GREEN,
                     f"Alterations used {counts['alt']} of {cfg['max_alt']}")
                 use("alt")
+        except LimitHit as e:
+            o = str(e)
+            finish("LIMIT", ACCENT, f"Reached the max of {cfg['max'][o]} "
+                                    f"{CRAFT_ORB_LABEL[o]} orbs.")
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
