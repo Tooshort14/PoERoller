@@ -68,6 +68,11 @@ DEFAULTS = {
     "per_map": 60,
     "debug_log": True,
     "use_selection": True,
+    "c_alt_x": 200, "c_alt_y": 300, "c_aug_x": 250, "c_aug_y": 300,
+    "c_regal_x": 300, "c_regal_y": 300, "c_annul_x": 350, "c_annul_y": 300,
+    "c_scour_x": 400, "c_scour_y": 300, "c_exalt_x": 450, "c_exalt_y": 300,
+    "c_item_x": 900, "c_item_y": 500,
+    "c_max": 500, "c_action": "stop", "c_regex": "", "c_final_regex": "",
 }
 
 # ---- colors ----
@@ -213,6 +218,459 @@ del "%~f0"
     subprocess.Popen(["cmd", "/c", bat], env=env, creationflags=flags, close_fds=True)
 
 
+# =====================================================================
+#  CRAFTING TAB  (alteration spam, then an optional follow-up orb)
+# =====================================================================
+CRAFT_ACTIONS = (
+    ("stop", "Stop here (leave the item as it is)"),
+    ("augment", "Use an Augmentation orb, then check"),
+    ("regal", "Use a Regal orb, then stop"),
+    ("regal_exalt", "Use a Regal orb, then an Exalted orb, then stop"),
+    ("annul", "Use an Annulment orb, then check"),
+    ("scour", "Use a Scouring orb, then stop"),
+)
+CRAFT_ORB_LABEL = {"alt": "Alteration", "augment": "Augmentation", "regal": "Regal",
+                   "annul": "Annulment", "scour": "Scouring", "exalt": "Exalted"}
+
+
+class CraftTab(ttk.Frame):
+    """Spams Alteration orbs on one magic item until the target regex matches. Then it either
+    stops or applies one follow-up orb (Augmentation, Regal or Annulment).
+
+    With Augmentation or Annulment you can add a *final regex*. If the item matches it after
+    the follow-up the run succeeds, otherwise it goes back to spamming Alterations. A Regal
+    makes the item rare, so it always ends the run."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="Card.TFrame")
+        self.app = app
+        self.vars = app.vars
+        self.worker = None
+        self.pause_btn_state = False
+        self.counts = {"alt": 0, "augment": 0, "regal": 0, "annul": 0, "scour": 0, "exalt": 0}
+        self._build()
+
+    # ---------- UI ----------
+    def _build(self):
+        app = self.app
+        self.configure(style="TFrame")
+        root = tk.Frame(self, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=14)
+        root.columnconfigure(1, weight=1)
+        root.rowconfigure(0, weight=1)
+
+        left = tk.Frame(root, bg=BG)
+        left.grid(row=0, column=0, sticky="ns", padx=(0, 14))
+        right = tk.Frame(root, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(3, weight=1)
+
+        # positions
+        c1, f1 = app._card(left, "SCREEN POSITIONS")
+        c1.pack(fill="x", pady=(0, 12))
+        rows = (("Alteration orb", "c_alt"), ("Augmentation orb", "c_aug"),
+                ("Regal orb", "c_regal"), ("Scouring orb", "c_scour"),
+                ("Exalted orb", "c_exalt"), ("Annulment orb", "c_annul"), ("Item", "c_item"))
+        for i, (label, key) in enumerate(rows, start=1):
+            self._pos_row(f1, i, label, key + "_x", key + "_y")
+        self.pos_hint = ttk.Label(
+            f1, style="Muted.TLabel", wraplength=250, justify="left",
+            text="Click Pick, then hover the target in-game. Only the orbs you use need to be set.")
+        self.pos_hint.grid(row=8, column=0, columnspan=6, sticky="w", pady=(8, 0))
+
+        # settings
+        c2, f2 = app._card(left, "SETTINGS")
+        c2.pack(fill="x", pady=(0, 12))
+        ttk.Label(f2, text="Max alterations").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Spinbox(f2, textvariable=self.vars["c_max"], from_=1, to=100000, increment=50,
+                    width=8).grid(row=1, column=2, columnspan=3, sticky="e", padx=(30, 0))
+        ttk.Label(f2, style="Muted.TLabel", wraplength=250, justify="left",
+                  text="Delays, stall limit and countdown are shared with the Map Chaos tab."
+                  ).grid(row=2, column=0, columnspan=6, sticky="w", pady=(6, 0))
+
+        # controls
+        ctl = tk.Frame(left, bg=BG)
+        ctl.pack(fill="x")
+        self.start_btn = ttk.Button(ctl, text="▶  Start (F9)", style="Start.TButton", command=self.start)
+        self.start_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.pause_btn = ttk.Button(ctl, text="Pause (F10)", style="Pause.TButton",
+                                    command=self.toggle_pause, state="disabled")
+        self.pause_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.stop_btn = ttk.Button(ctl, text="■  Stop (F8)", style="Stop.TButton",
+                                   command=app.stop, state="disabled")
+        self.stop_btn.pack(side="left", fill="x", expand=True)
+        ttk.Button(left, text="Test read", command=self.test_read).pack(fill="x", pady=(8, 0))
+
+        # target
+        c3, f3 = app._card(right, "TARGET  (every quoted term must match)")
+        c3.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        f3.columnconfigure(0, weight=1)
+        ttk.Label(f3, text="Spam Alterations until the item matches:").grid(
+            row=1, column=0, sticky="w")
+        ttk.Entry(f3, textvariable=self.vars["c_regex"], font=("Consolas", 10)).grid(
+            row=2, column=0, sticky="ew", pady=(4, 8))
+        ttk.Label(f3, text="Then:").grid(row=3, column=0, sticky="w")
+        for i, (val, text) in enumerate(CRAFT_ACTIONS):
+            ttk.Radiobutton(f3, text=text, value=val, variable=self.vars["c_action"],
+                            command=self._sync_final).grid(row=4 + i, column=0, sticky="w", pady=1)
+        self.final_lbl = ttk.Label(f3, text="Final regex (optional). After the follow-up, the item "
+                                   "must match this or the run goes back to Alterations:",
+                                   style="Muted.TLabel", wraplength=560, justify="left")
+        self.final_lbl.grid(row=8, column=0, sticky="w", pady=(10, 0))
+        self.final_entry = ttk.Entry(f3, textvariable=self.vars["c_final_regex"],
+                                     font=("Consolas", 10))
+        self.final_entry.grid(row=9, column=0, sticky="ew", pady=(4, 0))
+        self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
+        self.regex_status.grid(row=10, column=0, sticky="w", pady=(8, 0))
+        for k in ("c_regex", "c_final_regex"):
+            self.vars[k].trace_add("write", lambda *a: self._check())
+        self._sync_final()
+        self._check()
+
+        # status
+        c4, f4 = app._card(right, "LIVE STATUS")
+        c4.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        for i in range(6):
+            f4.columnconfigure(i, weight=1)
+        self.status_lbl = tk.Label(f4, text="IDLE", bg=CARD, fg=MUTED,
+                                   font=("Segoe UI Semibold", 20), anchor="w")
+        self.status_lbl.grid(row=1, column=0, columnspan=6, sticky="w")
+        self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=560)
+        self.detail_lbl.grid(row=2, column=0, columnspan=6, sticky="w", pady=(0, 8))
+        self.stat = {}
+        for i, (k, label) in enumerate((("alt", "Alterations"), ("augment", "Augments"),
+                                        ("regal", "Regals"), ("annul", "Annuls"),
+                                        ("scour", "Scours"), ("exalt", "Exalts"))):
+            self.stat[k] = app._stat(f4, 3, i, label)
+
+        # item + log
+        c5, f5 = app._card(right, "LAST ITEM  /  LOG")
+        c5.grid(row=3, column=0, sticky="nsew")
+        f5.columnconfigure(0, weight=1)
+        f5.columnconfigure(1, weight=1)
+        f5.rowconfigure(1, weight=1)
+        self.item_box = app._textbox(f5, 1, 0)
+        self.log_box = app._textbox(f5, 1, 1)
+        for tag, col in (("muted", MUTED), ("green", GREEN), ("red", RED),
+                         ("gold", ACCENT), ("blue", BLUE)):
+            self.log_box.tag_config(tag, foreground=col)
+
+    def _pos_row(self, parent, row, label, xk, yk):
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=3)
+        ttk.Label(parent, text="X", style="Muted.TLabel").grid(row=row, column=1, padx=(10, 2))
+        ttk.Entry(parent, textvariable=self.vars[xk], width=6).grid(row=row, column=2)
+        ttk.Label(parent, text="Y", style="Muted.TLabel").grid(row=row, column=3, padx=(8, 2))
+        ttk.Entry(parent, textvariable=self.vars[yk], width=6).grid(row=row, column=4)
+        ttk.Button(parent, text="Pick", width=6,
+                   command=lambda: self._pick(label, xk, yk)).grid(row=row, column=5, padx=(10, 0))
+
+    def _pick(self, label, xk, yk, n=3):
+        if n > 0:
+            self.pos_hint.config(text=f"Hover the {label.lower()} in-game... capturing in {n}",
+                                 foreground=ACCENT)
+            self.after(1000, lambda: self._pick(label, xk, yk, n - 1))
+        else:
+            x, y = pyautogui.position()
+            self.vars[xk].set(x)
+            self.vars[yk].set(y)
+            self.pos_hint.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
+
+    def _sync_final(self):
+        state = "normal" if self.vars["c_action"].get() in ("augment", "annul") else "disabled"
+        self.final_entry.config(state=state)
+
+    def _check(self):
+        try:
+            _, raw = parse_terms(self.vars["c_regex"].get())
+            if not raw:
+                self.regex_status.config(text="No target regex entered", foreground=RED)
+                return False
+            parse_terms(self.vars["c_final_regex"].get())
+            self.regex_status.config(text=f"{len(raw)} target term(s) parsed, valid",
+                                     foreground=GREEN)
+            return True
+        except re.error as e:
+            self.regex_status.config(text=f"Invalid regex: {e}", foreground=RED)
+            return False
+
+    # ---------- helpers ----------
+    def _log(self, msg, color=TEXT):
+        tag = {MUTED: "muted", GREEN: "green", RED: "red", ACCENT: "gold", BLUE: "blue"}.get(color)
+        self.log_box.config(state="normal")
+        self.log_box.insert("end", time.strftime("%H:%M:%S ") + msg + "\n", tag)
+        self.log_box.see("end")
+        self.log_box.config(state="disabled")
+
+    def _set_item(self, text):
+        self.item_box.config(state="normal")
+        self.item_box.delete("1.0", "end")
+        self.item_box.insert("1.0", text)
+        self.item_box.config(state="disabled")
+
+    def _set_status(self, label, color, detail=""):
+        self.status_lbl.config(text=label, fg=color)
+        self.detail_lbl.config(text=detail)
+
+    def _show_counts(self, counts):
+        for k, v in counts.items():
+            self.stat[k].config(text=str(v))
+
+    def _pos(self, key):
+        return (int(self.vars[key + "_x"].get()), int(self.vars[key + "_y"].get()))
+
+    def busy(self):
+        return bool(self.worker and self.worker.is_alive())
+
+    # ---------- test ----------
+    def test_read(self):
+        if not self._check():
+            return
+        if self.busy():
+            return
+        terms, raw = parse_terms(self.vars["c_regex"].get())
+        item = self._pos("c_item")
+        self._log("Test read in 3 seconds. Click into the game window...", BLUE)
+
+        def work():
+            for _ in range(3):
+                time.sleep(1)
+            pyperclip.copy("")
+            pyautogui.moveTo(item[0], item[1], duration=0.1)
+            time.sleep(0.3)
+            pyautogui.hotkey("ctrl", "c")
+            time.sleep(0.4)
+            self.app.q.put(("craft", "testread", pyperclip.paste(), terms, raw))
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- run control ----------
+    def start(self):
+        app = self.app
+        if self.busy() or (app.worker and app.worker.is_alive()):
+            return
+        if not self._check():
+            return
+        try:
+            cfg = {
+                "item": self._pos("c_item"),
+                "orbs": {"alt": self._pos("c_alt"), "augment": self._pos("c_aug"),
+                         "regal": self._pos("c_regal"), "annul": self._pos("c_annul"),
+                         "scour": self._pos("c_scour"), "exalt": self._pos("c_exalt")},
+                "max_alt": int(self.vars["c_max"].get()),
+                "action": self.vars["c_action"].get(),
+                "stall": int(self.vars["stall_limit"].get()),
+                "dmin": float(self.vars["delay_min"].get()),
+                "dmax": float(self.vars["delay_max"].get()),
+                "countdown": int(self.vars["start_delay"].get()),
+            }
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Settings", "One of the numeric settings is invalid.")
+            return
+        terms, _ = parse_terms(self.vars["c_regex"].get())
+        final, _ = parse_terms(self.vars["c_final_regex"].get())
+        if cfg["action"] not in ("augment", "annul"):
+            final = []
+        app.stop_event.clear()
+        app.pause_event.clear()
+        app.run_active = False
+        self.counts = {"alt": 0, "augment": 0, "regal": 0, "annul": 0, "scour": 0, "exalt": 0}
+        self._show_counts(self.counts)
+        self.start_btn.config(state="disabled")
+        self.stop_btn.config(state="normal")
+        self.pause_btn.config(state="normal", text="Pause (F10)")
+        self._log(f"Starting: Alterations until the target matches, then "
+                  f"{dict(CRAFT_ACTIONS)[cfg['action']].lower()}.", BLUE)
+        self.worker = threading.Thread(target=self._run, args=(terms, final, cfg), daemon=True)
+        self.worker.start()
+
+    def toggle_pause(self):
+        if not self.busy():
+            return
+        ev = self.app.pause_event
+        if ev.is_set():
+            ev.clear()
+            self.pause_btn.config(text="Pause (F10)")
+        else:
+            ev.set()
+            self.pause_btn.config(text="Resume (F10)")
+
+    def handle(self, msg):
+        kind = msg[0]
+        if kind == "status":
+            self._set_status(msg[1], msg[2], msg[3])
+        elif kind == "counts":
+            self.counts = msg[1]
+            self._show_counts(msg[1])
+        elif kind == "item":
+            self._set_item(msg[1])
+        elif kind == "log":
+            self._log(msg[1], msg[2])
+        elif kind == "testread":
+            _, text, terms, raw = msg
+            if not text.strip():
+                self._log("Nothing copied. Is the game focused and the item under the Item position?", RED)
+                return
+            self._set_item(text)
+            results = [bool(t.search(text)) for t in terms]
+            for r, ok in zip(raw, results):
+                self._log(f"  {'PASS' if ok else 'FAIL'}  {r}", GREEN if ok else RED)
+            self._log("=> MATCH" if all(results) else "=> no match",
+                      ACCENT if all(results) else MUTED)
+        elif kind == "done":
+            self._set_status(msg[2], msg[3], msg[1])
+            self._log(msg[1], msg[3])
+            self.start_btn.config(state="normal")
+            self.stop_btn.config(state="disabled")
+            self.pause_btn.config(state="disabled", text="Pause (F10)")
+            self.app.pause_event.clear()
+
+    # ---------- worker ----------
+    def _run(self, terms, final, cfg):
+        app, q = self.app, self.app.q
+        dmin, dmax = cfg["dmin"], cfg["dmax"]
+        counts = self.counts
+        item = cfg["item"]
+
+        def put(*m):
+            q.put(("craft",) + m)
+
+        def wait():
+            app._sleep(random.uniform(dmin, dmax))
+
+        def move(pos):
+            pyautogui.moveTo(pos[0] + random.randint(-3, 3), pos[1] + random.randint(-3, 3),
+                             duration=random.uniform(0.05, 0.12))
+
+        def read():
+            pyperclip.copy("")
+            move(item)
+            app._sleep(max(0.1, random.uniform(dmin, dmax)))
+            pyautogui.hotkey("ctrl", "c")
+            text = ""
+            end = time.time() + 0.6
+            while time.time() < end and not app.stop_event.is_set():
+                app._sleep(0.03)
+                text = pyperclip.paste()
+                if text:
+                    break
+            return text
+
+        def use(orb):
+            move(cfg["orbs"][orb]); wait()
+            pyautogui.click(button="right"); wait()
+            move(item); wait()
+            pyautogui.click(button="left"); wait()
+            counts[orb] += 1
+            put("counts", dict(counts))
+
+        def paused():
+            if not app.pause_event.is_set():
+                return
+            put("status", "PAUSED", ACCENT, "Paused. Press F10 or Resume to continue.")
+            while app.pause_event.is_set() and not app.stop_event.is_set():
+                time.sleep(0.05)
+
+        def match_all(ts, text):
+            return all(t.search(text) for t in ts)
+
+        def finish(label, color, detail):
+            put("done", detail, label, color)
+
+        try:
+            for s in range(cfg["countdown"], 0, -1):
+                if app.stop_event.is_set():
+                    finish("STOPPED", MUTED, "Stopped before start.")
+                    return
+                put("status", "STARTING", ACCENT, f"Click into the game window... {s}")
+                app._sleep(1)
+            if app.pause_event.is_set():
+                paused()
+            last, stalls = None, 0
+            while True:
+                paused()
+                if app.stop_event.is_set():
+                    finish("STOPPED", MUTED, "Stopped.")
+                    return
+                text = read()
+                if not text:
+                    finish("EMPTY", RED, "Clipboard empty. Is the game focused and the item "
+                                         "under the Item position?")
+                    return
+                put("item", text)
+                if "Rarity: Magic" not in text:
+                    rarity = next((l.split(":", 1)[1].strip() for l in text.splitlines()
+                                   if l.startswith("Rarity:")), "unknown")
+                    finish("WRONG ITEM", RED,
+                           f"The item is {rarity}, not Magic. Alterations only work on magic items.")
+                    return
+
+                if match_all(terms, text):
+                    put("log", "Target matched.", GREEN)
+                    act = cfg["action"]
+                    if act == "stop":
+                        finish("MATCH", GREEN, f"Target hit after {counts['alt']} Alterations.")
+                        return
+                    if act in ("regal", "regal_exalt", "scour"):
+                        orb = "scour" if act == "scour" else "regal"
+                        put("status", CRAFT_ORB_LABEL[orb].upper(), ACCENT,
+                            f"Target hit. Using a {CRAFT_ORB_LABEL[orb]} orb.")
+                        use(orb)
+                        if act == "regal_exalt":
+                            use("exalt")
+                        after = read()
+                        if after:
+                            put("item", after)
+                        finish("DONE", GREEN,
+                               f"Target hit after {counts['alt']} Alterations. "
+                               f"{CRAFT_ORB_LABEL[orb]} orb"
+                               f"{' and Exalted orb' if act == 'regal_exalt' else ''} used.")
+                        return
+                    put("status", CRAFT_ORB_LABEL[act].upper(), ACCENT,
+                        f"Target hit. Using an {CRAFT_ORB_LABEL[act]} orb.")
+                    use(act)
+                    after = read()
+                    if not after:
+                        finish("EMPTY", RED, "Clipboard empty after the follow-up orb.")
+                        return
+                    put("item", after)
+                    if after == text:
+                        put("log", f"The {CRAFT_ORB_LABEL[act]} orb changed nothing "
+                                   f"(no open affix, or the click missed).", ACCENT)
+                    if final and not match_all(final, after):
+                        put("log", "Final regex not matched. Back to Alterations.", MUTED)
+                        text = after
+                        last, stalls = None, 0
+                        if "Rarity: Magic" not in after:
+                            finish("ENDED", RED, "The item is no longer magic.")
+                            return
+                        if match_all(terms, after) and act == "augment":
+                            # already carries the target and cannot take more: reroll it
+                            pass
+                        # fall through to the Alteration below
+                    else:
+                        finish("MATCH", GREEN,
+                               f"Done after {counts['alt']} Alterations and 1 "
+                               f"{CRAFT_ORB_LABEL[act]} orb.")
+                        return
+
+                if counts["alt"] >= cfg["max_alt"]:
+                    finish("LIMIT", ACCENT, f"Reached the {cfg['max_alt']} Alteration limit.")
+                    return
+                stalls = stalls + 1 if text == last else 0
+                last = text
+                if stalls >= cfg["stall"]:
+                    finish("STALLED", RED, "Item not changing. Out of Alteration orbs or "
+                                           "clicks missing. Check your cursor.")
+                    return
+                put("status", "ALTERING", GREEN,
+                    f"Alterations used {counts['alt']} of {cfg['max_alt']}")
+                use("alt")
+        except pyautogui.FailSafeException:
+            finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
+        except Exception as e:
+            finish("ERROR", RED, f"Error: {e}")
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -258,6 +716,11 @@ class App(tk.Tk):
                     bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER,
                     font=("Segoe UI", 10))
         s.configure("Card.TFrame", background=CARD)
+        s.configure("TFrame", background=BG)
+        s.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(12, 8, 0, 0))
+        s.configure("TNotebook.Tab", background=CARD, foreground=MUTED, padding=(14, 7),
+                    font=("Segoe UI Semibold", 10), borderwidth=0)
+        s.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", ACCENT)])
         s.configure("TLabel", background=CARD, foreground=TEXT)
         s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=("Segoe UI", 9))
         s.configure("Title.TLabel", background=CARD, foreground=ACCENT,
@@ -373,7 +836,13 @@ class App(tk.Tk):
         return outer, inner
 
     def _build_ui(self):
-        root = tk.Frame(self, bg=BG)
+        self.tabs = ttk.Notebook(self)
+        self.tabs.pack(fill="both", expand=True)
+        map_tab = tk.Frame(self.tabs, bg=BG)
+        self.tabs.add(map_tab, text="  Map chaos  ")
+        self.craft = CraftTab(self.tabs, self)
+        self.tabs.add(self.craft, text="  Alteration crafting  ")
+        root = tk.Frame(map_tab, bg=BG)
         root.pack(fill="both", expand=True, padx=18, pady=16)
         root.columnconfigure(0, weight=0)
         root.columnconfigure(1, weight=1)
@@ -1441,7 +1910,9 @@ class App(tk.Tk):
             while True:
                 msg = self.q.get_nowait()
                 kind = msg[0]
-                if kind == "update_found":
+                if kind == "craft":
+                    self.craft.handle(msg[1:])
+                elif kind == "update_found":
                     self._show_update(msg[1])
                 elif kind == "update_progress":
                     self.update_label.config(text=f"Downloading update... {msg[1]}%")
