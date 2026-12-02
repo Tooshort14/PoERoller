@@ -72,7 +72,7 @@ DEFAULTS = {
     "c_regal_x": 300, "c_regal_y": 300, "c_annul_x": 350, "c_annul_y": 300,
     "c_scour_x": 400, "c_scour_y": 300, "c_exalt_x": 450, "c_exalt_y": 300,
     "c_item_x": 900, "c_item_y": 500,
-    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_close_editor": False,
+    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_smart": False, "c_target_class": "", "c_close_editor": False,
 }
 
 # ---- colors ----
@@ -441,6 +441,13 @@ class CraftTab(ttk.Frame):
         ttk.Label(f2, style="Muted.TLabel", wraplength=250, justify="left",
                   text="These four are shared with the Map Chaos tab."
                   ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(f2, text="Smart augment", variable=self.vars["c_smart"]
+                        ).grid(row=6, column=0, columnspan=6, sticky="w", pady=(10, 0))
+        ttk.Label(f2, style="Muted.TLabel", wraplength=250, justify="left",
+                  text="When the item has one mod and the empty slot is on the side your "
+                       "wanted stat lives on (prefix or suffix), use an Augmentation orb "
+                       "before rolling again. Needs Ctrl+Alt+C copy."
+                  ).grid(row=7, column=0, columnspan=6, sticky="w")
 
         # controls
         ctl = tk.Frame(left, bg=BG)
@@ -638,6 +645,8 @@ class CraftTab(ttk.Frame):
                 "dmax": float(self.vars["delay_max"].get()),
                 "countdown": int(self.vars["start_delay"].get()),
                 "adv": bool(self.vars["c_adv"].get()),
+                "smart": bool(self.vars["c_smart"].get()),
+                "target_class": self.vars["c_target_class"].get(),
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -761,6 +770,36 @@ class CraftTab(ttk.Frame):
         def finish(label, color, detail):
             put("done", detail, label, color)
 
+        smart = {"on": False, "sides": {}}
+        if cfg.get("smart"):
+            if not cfg.get("adv"):
+                put("log", "Smart augment needs Ctrl+Alt+C copy (to see prefix/suffix). It is off "
+                           "for this run.", ACCENT)
+            else:
+                side_map = craft_side_map(cfg.get("target_class"))
+                pos = [t for t in terms if not t.neg]
+                smart["sides"] = {id(t): craft_term_sides(t, side_map) for t in pos}
+                smart["on"] = bool(pos)
+                if smart["on"]:
+                    desc = ", ".join(
+                        "/".join({"P": "prefix", "S": "suffix"}[x] for x in sorted(v)) or "unknown side"
+                        for v in smart["sides"].values())
+                    put("log", f"Smart augment on. Wanted stat can be a: {desc}.", BLUE)
+
+        def smart_wants_augment(text):
+            """True when the item has one mod and the empty slot is on a side that could
+            still give the target."""
+            sides = craft_item_sides(text)
+            if len(sides) != 1:
+                return False
+            open_side = "S" if sides[0] == "P" else "P"
+            if any(t.neg and not t.search(text) for t in terms):
+                return False          # an avoided stat is already on the item
+            unsat = [t for t in terms if not t.neg and not t.search(text)]
+            if len(unsat) != 1:
+                return False          # nothing missing, or more than one orb could fix
+            return open_side in smart["sides"].get(id(unsat[0]), set())
+
         try:
             for s in range(cfg["countdown"], 0, -1):
                 if app.stop_event.is_set():
@@ -788,6 +827,17 @@ class CraftTab(ttk.Frame):
                     finish("WRONG ITEM", RED,
                            f"The item is {rarity}, not Magic. Alterations only work on magic items.")
                     return
+
+                if smart["on"] and not match_all(terms, text) and smart_wants_augment(text):
+                    put("status", "SMART AUGMENT", ACCENT,
+                        "One mod on the item and the open slot fits. Using an Augmentation orb.")
+                    use("augment")
+                    after = read()
+                    if not after:
+                        finish("EMPTY", RED, "Clipboard empty after the Augmentation orb.")
+                        return
+                    text = after
+                    put("item", text)
 
                 if match_all(terms, text):
                     put("log", "Target matched.", GREEN)
@@ -3670,6 +3720,43 @@ def craft_ts(r, tiers):
     return ts or craft_all(r)[:1]
 
 
+def craft_item_sides(text):
+    """Sides of the modifiers on an item copied with Ctrl+Alt+C: a list of "P" / "S"."""
+    out = []
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("{") and "Modifier" in t:
+            if "Prefix Modifier" in t:
+                out.append("P")
+            elif "Suffix Modifier" in t:
+                out.append("S")
+    return out
+
+
+def craft_side_map(cls=None):
+    """Lower-case affix names and stat texts -> set of sides ("P", "S") they can occupy,
+    for one item type, or for every item type when cls is empty or unknown."""
+    by_class, _ = craft_data()
+    classes = [cls] if cls in by_class else list(by_class)
+    m = {}
+    for c in classes:
+        for r in by_class[c]:
+            for t in craft_all(r):
+                for key in (craft_term_of(t).lower(), t[0].lower()):
+                    if key:
+                        m.setdefault(key, set()).add(r[3])
+    return m
+
+
+def craft_term_sides(term, side_map):
+    """The sides an affix matching this search term can sit on."""
+    sides = set()
+    for key, sd in side_map.items():
+        if term.rx.search(key):
+            sides |= sd
+    return sides
+
+
 def craft_row_key(r):
     return f"{r[2]}|{r[3]}|{r[4]}|{r[1]}"
 
@@ -4080,6 +4167,8 @@ class CraftRegexEditor(tk.Toplevel):
             messagebox.showinfo("Regex", "Pick at least one stat first.", parent=self)
             return
         self.app.vars[var].set(self._current)
+        if var == "c_regex":
+            self.app.vars["c_target_class"].set(self.cls)
         self.craft._log(f"Regex editor: set the {'target' if var == 'c_regex' else 'final'} regex.", BLUE)
         if self.app.vars["c_close_editor"].get():
             self._close()
