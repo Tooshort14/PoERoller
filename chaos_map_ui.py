@@ -4997,36 +4997,57 @@ def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None
                 n = craft_term_of(t).lower()
                 pool[n] = pool.get(n, 0) + 1
     names = list(pool)
+    for r in rows_all:                      # a copied item also shows each mod's header name
+        for t in craft_all(r):
+            if len(t) > 2 and t[2] and t[2].lower() not in pool:
+                names.append(t[2].lower())
+    names = list(dict.fromkeys(names))
     texts = set()
     for r in rows_all:
         for t in craft_all(r):
             texts.add(t[0].lower())
     for v in (enchants or {}).values():
         texts.add(v.lower())
-    want, avoid, shared = [], [], []
+    want, avoid, shared = [], [], []      # one list of name pieces per stat (its tiers)
     by_key = {craft_row_key(r): r for r in rows_all}
     for k, st in states.items():
         r = by_key.get(k)
         if not r:
             continue
+        bits = []
         for t in craft_ts(r, tiers):
             if not craft_term_of(t):
                 continue
             n = craft_term_of(t).lower()
             if pool.get(n, 0) > 1 and not in_enchant:
                 shared.append(craft_term_of(t))
-            others = names + [x for x in texts if n not in x]
+            own = t[0].lower()
+            others = names + [x for x in texts if x != own]
             bit = craft_shortest(n, others) if short else n
-            (want if st == "want" else avoid).append(_craft_rx_escape(bit))
+            esc = _craft_rx_escape(bit)
+            if (bit == n and not re.search(r"Added Passive Skill is (.+)$", t[0])
+                    and any(o != n and n in o for o in others)):
+                # The whole name also sits inside another name or stat line, so pin it to its own line.
+                esc = "^" + esc + "$"
+            bits.append(esc)
+        if bits:
+            (want if st == "want" else avoid).append(list(dict.fromkeys(bits)))
 
     def uniq(a):
         return list(dict.fromkeys(a))
+    flat = lambda groups: uniq([b for g in groups for b in g])
+
+    def q(body, neg=False):
+        """A quoted term; (?m) lets ^ and $ pin a name to its own line."""
+        return '"' + ("!" if neg else "") + ("(?m)" if "^" in body or "$" in body else "") + body + '"'
     out = []
     if want:
-        out.append('"' + "|".join(uniq(want)) + '"' if mode == "any"
-                   else " ".join(f'"{x}"' for x in uniq(want)))
+        # OR: one term holding every tier of every stat. AND: one term per stat, so the item
+        # needs each stat (at any of its chosen tiers), not every tier of the same stat.
+        out.append(q("|".join(flat(want))) if mode == "any"
+                   else " ".join(q(x) for x in uniq(["|".join(g) for g in want])))
     if avoid:
-        out.append('"!' + "|".join(uniq(avoid)) + '"')
+        out.append(q("|".join(flat(avoid)), True))
     return " ".join(out), uniq(shared)
 
 
@@ -5230,11 +5251,19 @@ class CraftRegexEditor(tk.Toplevel):
             pass
         self.by_class, self.ench = craft_data()
         st = app.craft_state if isinstance(app.craft_state, dict) else {}
-        self.sel = st.get("sel", {}) if isinstance(st.get("sel", {}), dict) else {}
+        raw_sel = st.get("sel", {}) if isinstance(st.get("sel", {}), dict) else {}
+        self.sel = {b: {k: v for k, v in d.items() if v in ("want", "avoid")}
+                    for b, d in raw_sel.items() if isinstance(d, dict)}
         self.cls = st.get("cls") if st.get("cls") in self.by_class else "Two Hand Axes"
         self.enchant = st.get("ench", "")
-        self.tiers = tk.IntVar(value=min(2, int(st.get("tiers", 2))))
+        try:
+            tiers0 = max(1, min(2, int(st.get("tiers", 2))))
+        except Exception:
+            tiers0 = 2
+        self.tiers = tk.IntVar(value=tiers0)
         saved_ct = st.get("ctiers", [1, 2])
+        if not isinstance(saved_ct, list):
+            saved_ct = [1, 2]
         self.ctier_vars = {i: tk.BooleanVar(value=(i in saved_ct) if isinstance(saved_ct, list) else i <= 2)
                            for i in (1, 2, 3, 4)}
         self.mode = tk.StringVar(value=st.get("mode", "any"))
@@ -5263,11 +5292,15 @@ class CraftRegexEditor(tk.Toplevel):
         return self.sel.setdefault(self._bucket(), {})
 
     def _save(self):
+        try:
+            il = max(1, min(100, int(self.ilvl.get())))
+        except Exception:                 # the box is empty while the user is typing
+            il = 84
         self.app.craft_state = {"sel": self.sel, "cls": self.cls, "ench": self.enchant,
                                 "tiers": self.tiers.get(), "mode": self.mode.get(),
                                 "ctiers": [i for i, v in self.ctier_vars.items() if v.get()],
                                 "short": bool(self.short.get()), "off": sorted(self.off_pools),
-                                "ilvl": int(self.ilvl.get())}
+                                "ilvl": il}
         self.app._save_config(quiet=True)
 
     def _update_odds(self):

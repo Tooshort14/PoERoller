@@ -15,5 +15,39 @@
   "secs": 0.0,
   "regex": "",
   "items": ""
+ },
+ {
+  "time": "2026-12-02 15:01:57",
+  "mode": "craft",
+  "result": "ERROR",
+  "detail": "Error: 'slots'",
+  "counts": {
+   "alt": 0,
+   "augment": 0,
+   "regal": 0,
+   "annul": 0,
+   "scour": 0,
+   "exalt": 0
+  },
+  "secs": 0.0,
+  "regex": "",
+  "items": ""
+ },
+ {
+  "time": "2026-12-02 15:02:05",
+  "mode": "craft",
+  "result": "ERROR",
+  "detail": "Error: 'slots'",
+  "counts": {
+   "alt": 0,
+   "augment": 0,
+   "regal": 0,
+   "annul": 0,
+   "scour": 0,
+   "exalt": 0
+  },
+  "secs": 0.0,
+  "regex": "",
+  "items": ""
  }
 ]
