@@ -3226,6 +3226,7 @@ class MapRegexBuilder(tk.Toplevel):
         ttk.Button(btns, text="Avoid selected", command=lambda: self._set_selected("avoid")).pack(side="left")
         ttk.Button(btns, text="Want selected", command=lambda: self._set_selected("want")).pack(side="left", padx=6)
         ttk.Button(btns, text="Clear selected", command=lambda: self._set_selected(None)).pack(side="left")
+        ttk.Button(btns, text="Deselect all", command=self._deselect_all).pack(side="left", padx=(6, 0))
         ttk.Label(btns, text="Wanted:", style="Muted.TLabel").pack(side="left", padx=(14, 4))
         ttk.Radiobutton(btns, text="OR (any)", value=False, variable=self.want_and,
                         command=self._after_change).pack(side="left")
@@ -3565,6 +3566,14 @@ class MapRegexBuilder(tk.Toplevel):
             return
         self.app.apply_builder_regex(self.regex)
         self.app._save_preset_as()
+
+    def _deselect_all(self):
+        """Remove every Avoid and Want pick. Stat minimums are left alone."""
+        if not self.state_of:
+            return
+        self.state_of.clear()
+        self._refresh_list()
+        self._after_change()
 
     def _clear_all(self):
         if not self.state_of and not self._nums():
