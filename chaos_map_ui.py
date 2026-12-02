@@ -4771,8 +4771,14 @@ class CraftRegexEditor(tk.Toplevel):
         self.sub_box = ttk.Combobox(bar, textvariable=self.sub_var, state="readonly", width=22)
         self.sub_box.grid(row=0, column=1, padx=(0, 8))
         self.sub_box.bind("<<ComboboxSelected>>", lambda e: self._refresh())
-        self.ench_box = ttk.Combobox(bar, textvariable=self.ench_var, state="readonly", width=30)
+        self.ench_box = ttk.Combobox(bar, textvariable=self.ench_var, width=30)
         self.ench_box.bind("<<ComboboxSelected>>", self._on_enchant)
+        self.ench_box.bind("<KeyRelease>", self._ench_typing)
+        self.ench_box.bind("<Return>", self._ench_commit)
+        self.ench_box.bind("<FocusOut>", self._ench_commit)
+        self._ench_job = None
+        Tooltip(self.ench_box, "Type to search the enchants. The list narrows as you type; "
+                               "press Enter to pick the top match, or choose one from the list.")
         tier_box = ttk.Frame(bar, style="Card.TFrame")
         tier_box.grid(row=0, column=3, padx=(4, 0))
         tipped(tier_box, ttk.Checkbutton, 'Closes this editor automatically once you press Use as target / final regex, so you can go straight to crafting.', text="Close window after Use as target / final regex",
@@ -4897,9 +4903,63 @@ class CraftRegexEditor(tk.Toplevel):
         if c != self.cls:
             self._load_class(c)
 
+    def _ench_matches(self, text):
+        words = text.lower().split()
+        names = sorted((self.ench.get(self.cls) or {}).keys())
+        hits = [n for n in names if all(w in n.lower() for w in words)]
+        # names that start with what you typed come first
+        hits.sort(key=lambda n: (not n.lower().startswith(text.lower().strip()), n.lower()))
+        return hits
+
+    def _ench_typing(self, event=None):
+        if event is not None and event.keysym in ("Return", "Tab", "Up", "Down", "Escape",
+                                                  "Left", "Right", "Shift_L", "Shift_R",
+                                                  "Control_L", "Control_R"):
+            return
+        text = self.ench_var.get()
+        full = sorted((self.ench.get(self.cls) or {}).keys())
+        hits = self._ench_matches(text) if text.strip() else full
+        self.ench_box.config(values=hits or full)
+        if self._ench_job is not None:
+            try:
+                self.after_cancel(self._ench_job)
+            except Exception:
+                pass
+        if hits and text.strip():
+            # show the best match's stats after a short pause in typing
+            self._ench_job = self.after(400, lambda: self._ench_apply(hits[0], keep_text=True))
+
+    def _ench_apply(self, name, keep_text=False):
+        self._ench_job = None
+        if name != self.enchant:
+            self.enchant = name
+            self._refresh()
+        if not keep_text:
+            self.ench_var.set(name)
+            self.ench_box.config(values=sorted((self.ench.get(self.cls) or {}).keys()))
+
+    def _ench_commit(self, event=None):
+        if self._ench_job is not None:
+            try:
+                self.after_cancel(self._ench_job)
+            except Exception:
+                pass
+            self._ench_job = None
+        text = self.ench_var.get()
+        hits = self._ench_matches(text) if text.strip() else []
+        names = sorted((self.ench.get(self.cls) or {}).keys())
+        if text in names:
+            self._ench_apply(text)
+        elif hits:
+            self._ench_apply(hits[0])
+        else:
+            self.ench_var.set(self.enchant)       # nothing matched: put the current one back
+            self.ench_box.config(values=names)
+        if event is not None and event.keysym == "Return":
+            self.focus_set()
+
     def _on_enchant(self, event=None):
-        self.enchant = self.ench_var.get()
-        self._refresh()
+        self._ench_apply(self.ench_var.get())
 
     def _all_pools(self, on):
         for v in self.pool_vars.values():
