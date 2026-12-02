@@ -5343,7 +5343,7 @@ class CraftRegexEditor(tk.Toplevel):
                        (3, "Also match the third tier (T3). Cluster jewels only."),
                        (4, "Also match the fourth tier (T4). Cluster jewels only; only some stats have one.")):
             tipped(ctier_row, ttk.Checkbutton, tip, text=f"T{i}", variable=self.ctier_vars[i],
-                   command=self._refresh).pack(side="left", padx=(0 if i == 1 else 12, 0))
+                   command=self._tier_changed).pack(side="left", padx=(0 if i == 1 else 12, 0))
         ctier_row.grid_remove()
         il_row = ttk.Frame(tier_box, style="Card.TFrame")
         il_row.grid(row=2, column=0, sticky="w", pady=(4, 0))
@@ -5435,6 +5435,10 @@ class CraftRegexEditor(tk.Toplevel):
             chosen = {i for i, v in self.ctier_vars.items() if v.get()}
             return chosen or {1}
         return int(self.tiers.get())
+
+    def _tier_changed(self):
+        self._show_tier_controls()
+        self._refresh()
 
     def _show_tier_controls(self):
         cl = self.cls in CRAFT_CLUSTERS
