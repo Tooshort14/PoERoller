@@ -390,9 +390,13 @@ class CraftTab(ttk.Frame):
         # settings
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
+        app._spin_row(f2, 1, "Delay min (s)", "delay_min", 0.03, 2.0, 0.01)
+        app._spin_row(f2, 2, "Delay max (s)", "delay_max", 0.05, 3.0, 0.01)
+        app._spin_row(f2, 3, "Stall limit", "stall_limit", 2, 20, 1)
+        app._spin_row(f2, 4, "Start countdown (s)", "start_delay", 1, 30, 1)
         ttk.Label(f2, style="Muted.TLabel", wraplength=250, justify="left",
-                  text="Delays, stall limit and countdown are shared with the Map Chaos tab."
-                  ).grid(row=1, column=0, columnspan=6, sticky="w", pady=(6, 0))
+                  text="These four are shared with the Map Chaos tab."
+                  ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
 
         # controls
         ctl = tk.Frame(left, bg=BG)
@@ -427,6 +431,7 @@ class CraftTab(ttk.Frame):
                                    "must match this or the run goes back to Alterations:",
                                    style="Muted.TLabel", wraplength=560, justify="left")
         self.final_lbl.grid(row=4 + len(CRAFT_ACTIONS), column=0, sticky="w", pady=(10, 0))
+        f3.bind("<Configure>", lambda e: self.final_lbl.config(wraplength=max(e.width - 40, 200)))
         self.final_entry = ttk.Entry(f3, textvariable=self.vars["c_final_regex"],
                                      font=("Consolas", 10))
         self.final_entry.grid(row=5 + len(CRAFT_ACTIONS), column=0, sticky="ew", pady=(4, 0))
@@ -916,10 +921,16 @@ class App(tk.Tk):
               foreground=[("disabled", MUTED)])
         s.configure("TSpinbox", fieldbackground=FIELD, foreground=TEXT, insertcolor=TEXT,
                     arrowcolor=MUTED, padding=4)
-        s.configure("TCheckbutton", background=CARD, foreground=TEXT)
-        s.map("TCheckbutton", background=[("active", CARD)])
-        s.configure("TRadiobutton", background=CARD, foreground=TEXT)
-        s.map("TRadiobutton", background=[("active", CARD)])
+        for w in ("TCheckbutton", "TRadiobutton"):
+            s.configure(w, background=CARD, foreground=TEXT, indicatorbackground=FIELD,
+                        indicatorforeground=ACCENT, upperbordercolor=BORDER,
+                        lowerbordercolor=BORDER, focuscolor=CARD, indicatorsize=17,
+                        indicatormargin=(0, 0, 8, 0), padding=(4, 5),
+                        font=("Segoe UI", 10))
+            s.map(w, background=[("active", CARD)],
+                  indicatorcolor=[("selected", ACCENT), ("pressed", BORDER), ("!selected", FIELD)],
+                  indicatorbackground=[("selected", ACCENT), ("!selected", FIELD)],
+                  foreground=[("disabled", MUTED)])
         s.configure("TButton", background=FIELD, foreground=TEXT, padding=(10, 6),
                     borderwidth=0, focusthickness=0)
         s.map("TButton", background=[("active", BORDER), ("disabled", CARD)],
@@ -3778,12 +3789,14 @@ class CraftRegexEditor(tk.Toplevel):
         tier_box = ttk.Frame(bar, style="Card.TFrame")
         tier_box.grid(row=0, column=3, padx=(4, 0))
         ttk.Checkbutton(tier_box, text="Close window after Use as target / final regex",
-                        variable=app_vars["c_close_editor"]).grid(row=0, column=0, columnspan=2,
-                                                                  sticky="w")
-        ttk.Radiobutton(tier_box, text="T1 only", value=1, variable=self.tiers,
-                        command=self._refresh).grid(row=1, column=0, sticky="w")
-        ttk.Radiobutton(tier_box, text="T1 + T2", value=2, variable=self.tiers,
-                        command=self._refresh).grid(row=1, column=1, sticky="w", padx=(8, 0))
+                        variable=app_vars["c_close_editor"]).grid(row=0, column=0, sticky="w",
+                                                                  pady=(0, 4))
+        tiers_row = ttk.Frame(tier_box, style="Card.TFrame")
+        tiers_row.grid(row=1, column=0, sticky="w")
+        ttk.Radiobutton(tiers_row, text="T1 only", value=1, variable=self.tiers,
+                        command=self._refresh).pack(side="left")
+        ttk.Radiobutton(tiers_row, text="T1 + T2", value=2, variable=self.tiers,
+                        command=self._refresh).pack(side="left", padx=(14, 0))
         self.pool_row = ttk.Frame(sf, style="Card.TFrame")
         self.pool_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(0, 6))
 
@@ -3792,7 +3805,7 @@ class CraftRegexEditor(tk.Toplevel):
         for col, text, w, anc in (("state", "Pick", 60, "center"), ("pool", "Pool", 90, "center"),
                                   ("t1", "T1 (ilvl)", 120, "center"), ("t2", "T2 (ilvl)", 120, "center"),
                                   ("mod", "Stat", 460, "w")):
-            self.tree.heading(col, text=text)
+            self.tree.heading(col, text=text, anchor=anc)
             self.tree.column(col, width=w, anchor=anc, stretch=(col == "mod"))
         self.tree.tag_configure("want", foreground=GREEN)
         self.tree.tag_configure("avoid", foreground=RED)
