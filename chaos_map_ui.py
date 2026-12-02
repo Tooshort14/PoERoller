@@ -4868,10 +4868,10 @@ class CraftRegexEditor(tk.Toplevel):
 
         self.tree = ttk.Treeview(sf, columns=("state", "pool", "name", "t1", "t2", "wt", "odds", "mod"),
                                  show="headings", selectmode="browse", height=16)
-        for col, text, w, anc in (("state", "Pick", 60, "center"), ("pool", "Pool", 84, "center"),
-                                  ("name", "Affix name (T1 / T2)", 190, "w"),
-                                  ("t1", "T1 (ilvl)", 170, "center"), ("t2", "T2 (ilvl)", 150, "center"),
-                                  ("wt", "Weight", 64, "center"), ("odds", "Odds ≈", 70, "center"),
+        for col, text, w, anc in (("state", "Pick", 52, "center"), ("pool", "Pool", 70, "center"),
+                                  ("name", "Affix name (T1 / T2)", 165, "w"),
+                                  ("t1", "T1 (ilvl)", 140, "center"), ("t2", "T2 (ilvl)", 130, "center"),
+                                  ("wt", "Weight", 54, "center"), ("odds", "Odds ≈", 60, "center"),
                                   ("mod", "Stat", 420, "w")):
             self.tree.heading(col, text=text, anchor=anc)
             self.tree.column(col, width=w, anchor=anc, stretch=(col == "mod"))
