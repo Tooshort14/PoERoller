@@ -1708,6 +1708,12 @@ class App(tk.Tk):
     def _build_style(self):
         s = ttk.Style(self)
         s.theme_use("clam")
+        # scrolling the page with the wheel must not change numbers or dropdowns under the cursor
+        for cls_ in ("TSpinbox", "TCombobox"):
+            try:
+                self.unbind_class(cls_, "<MouseWheel>")
+            except Exception:
+                pass
         s.configure(".", background=BG, foreground=TEXT, fieldbackground=FIELD,
                     bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER,
                     font=("Segoe UI", 10))
