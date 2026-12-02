@@ -12,6 +12,9 @@ import sys
 import threading
 import time
 import webbrowser
+import hashlib
+import subprocess
+import urllib.request
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 
@@ -22,7 +25,10 @@ from pynput import keyboard
 pyautogui.FAILSAFE = True   # mouse into a screen corner aborts
 pyautogui.PAUSE = 0
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
+GITHUB_REPO = "Tooshort14/PoERoller"
+RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
+EXE_ASSET = "MapChaosRoller.exe"
 
 
 def _data_dir():
@@ -131,6 +137,82 @@ def item_name(text):
     return ""
 
 
+# =====================================================================
+#  AUTO UPDATER  (reads the public GitHub releases of this project)
+# =====================================================================
+def parse_version(v):
+    nums = re.findall(r"\d+", str(v))
+    return tuple(int(n) for n in nums[:4]) or (0,)
+
+
+def _http_get(url, timeout=10):
+    req = urllib.request.Request(url, headers={"User-Agent": "MapChaosRoller-updater",
+                                               "Accept": "application/vnd.github+json"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def fetch_latest_release():
+    """Returns {version, exe_url, sha_url, notes} for the newest release, or None."""
+    with _http_get(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest") as r:
+        data = json.loads(r.read().decode("utf-8"))
+    assets = {a["name"]: a["browser_download_url"] for a in data.get("assets", [])}
+    if EXE_ASSET not in assets:
+        return None
+    return {"version": str(data.get("tag_name", "")).lstrip("vV"),
+            "exe_url": assets[EXE_ASSET],
+            "sha_url": assets.get(EXE_ASSET + ".sha256"),
+            "notes": data.get("body") or ""}
+
+
+def download_update(info, dest, progress=None):
+    """Download the new exe to dest and verify its SHA-256 when a checksum is published."""
+    expected = None
+    if info.get("sha_url"):
+        with _http_get(info["sha_url"]) as r:
+            expected = r.read().decode("utf-8", "replace").split()[0].strip().lower()
+    h = hashlib.sha256()
+    with _http_get(info["exe_url"], timeout=30) as r, open(dest, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = r.read(1 << 16)
+            if not chunk:
+                break
+            f.write(chunk)
+            h.update(chunk)
+            done += len(chunk)
+            if progress and total:
+                progress(done, total)
+    if expected and h.hexdigest().lower() != expected:
+        os.remove(dest)
+        raise RuntimeError("The download did not match its checksum, so it was discarded.")
+    if os.path.getsize(dest) < 1_000_000:
+        os.remove(dest)
+        raise RuntimeError("The downloaded file is too small to be the program.")
+
+
+def launch_swap(new_exe, old_exe):
+    """Start a helper that waits for this program to exit, replaces the exe, and relaunches."""
+    bat = os.path.join(os.path.dirname(new_exe), "MapChaosRoller_update.bat")
+    with open(bat, "w", encoding="utf-8") as f:
+        f.write(f'''@echo off
+set /a n=0
+:retry
+ping 127.0.0.1 -n 2 >nul
+move /Y "{new_exe}" "{old_exe}" >nul 2>&1
+if errorlevel 1 (
+  set /a n+=1
+  if %n% lss 30 goto retry
+  exit /b 1
+)
+start "" "{old_exe}"
+del "%~f0"
+''')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}
+    flags = 0x08000000 | 0x00000008   # CREATE_NO_WINDOW | DETACHED_PROCESS
+    subprocess.Popen(["cmd", "/c", bat], env=env, creationflags=flags, close_fds=True)
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -163,6 +245,7 @@ class App(tk.Tk):
         self.hotkeys.start()
 
         self.after(100, self._poll)
+        self.after(2500, lambda: threading.Thread(target=self._check_update, daemon=True).start())
         if self._first_run:
             self.after(700, self._show_welcome)
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -303,6 +386,15 @@ class App(tk.Tk):
         ttk.Label(head, text="Rolls a rare map with chaos orbs until it matches your regex.  "
                              "F9 = start   |   F8 = stop   |   mouse to screen corner = abort",
                   style="Sub.TLabel").pack(anchor="w")
+
+        self.update_bar = tk.Frame(head, bg=CARD, highlightthickness=1, highlightbackground=ACCENT)
+        self.update_label = tk.Label(self.update_bar, bg=CARD, fg=TEXT, anchor="w", padx=10, pady=6)
+        self.update_label.pack(side="left", fill="x", expand=True)
+        self.update_btn = ttk.Button(self.update_bar, text="Update now", command=self._do_update)
+        self.update_btn.pack(side="right", padx=(6, 8), pady=4)
+        ttk.Button(self.update_bar, text="Later", command=self.update_bar.pack_forget
+                   ).pack(side="right", pady=4)
+        self.update_info = None
 
         # left column
         left = tk.Frame(root, bg=BG)
@@ -1349,7 +1441,18 @@ class App(tk.Tk):
             while True:
                 msg = self.q.get_nowait()
                 kind = msg[0]
-                if kind == "hotkey_start":
+                if kind == "update_found":
+                    self._show_update(msg[1])
+                elif kind == "update_progress":
+                    self.update_label.config(text=f"Downloading update... {msg[1]}%")
+                elif kind == "update_failed":
+                    self.update_label.config(text=f"Update failed: {msg[1]}  (use Manual download)")
+                    self.update_btn.config(text="Manual download", state="normal",
+                                           command=lambda: webbrowser.open(RELEASES_PAGE))
+                elif kind == "update_ready":
+                    self._close()
+                    return
+                elif kind == "hotkey_start":
                     self.start()
                 elif kind == "hotkey_pause":
                     self.toggle_pause()
@@ -1426,6 +1529,54 @@ class App(tk.Tk):
         self.stop_event.set()
         self._save_config(quiet=True)
         self.destroy()
+
+    # ---------- auto update ----------
+    def _check_update(self):
+        try:
+            info = fetch_latest_release()
+        except Exception:
+            return   # offline or rate limited: stay quiet
+        if info and parse_version(info["version"]) > parse_version(APP_VERSION):
+            self.q.put(("update_found", info))
+
+    def _show_update(self, info):
+        self.update_info = info
+        frozen = getattr(sys, "frozen", False)
+        self.update_label.config(
+            text=f"Update available: v{info['version']}  (you have v{APP_VERSION})")
+        if not frozen:
+            self.update_btn.config(text="Open download page",
+                                   command=lambda: webbrowser.open(RELEASES_PAGE))
+        self.update_bar.pack(fill="x", pady=(8, 0))
+
+    def _do_update(self):
+        if self.run_active:
+            messagebox.showinfo("Update", "Stop the current run first, then update.")
+            return
+        info = self.update_info
+        if not info:
+            return
+        self.update_btn.config(state="disabled")
+        self.update_label.config(text="Downloading update... 0%")
+        old_exe = sys.executable
+        new_exe = os.path.join(os.path.dirname(old_exe), "MapChaosRoller.update.exe")
+
+        def work():
+            last = [-1]
+
+            def prog(done, total):
+                pct = int(done * 100 / total)
+                if pct != last[0]:
+                    last[0] = pct
+                    self.q.put(("update_progress", pct))
+            try:
+                download_update(info, new_exe, prog)
+                launch_swap(new_exe, old_exe)
+            except Exception as e:
+                self.q.put(("update_failed", str(e)[:120]))
+                return
+            self.q.put(("update_ready",))
+        threading.Thread(target=work, daemon=True).start()
 
 
 # =====================================================================

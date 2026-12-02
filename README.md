@@ -108,3 +108,12 @@ confirmed against poedb.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Updates
+
+The exe checks this project's GitHub releases when it starts. If a newer version exists, a bar
+appears at the top with **Update now**. It downloads the new exe, verifies its checksum, replaces
+itself and restarts. Your settings and presets are kept. If it ever fails, use **Manual download**.
+
+**Publishing a new version:** raise `APP_VERSION` in `chaos_map_ui.py`, push, then run the
+*Build exe* workflow from the Actions tab. It publishes the release the updater reads.
