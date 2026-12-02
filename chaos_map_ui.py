@@ -342,9 +342,6 @@ class CraftTab(ttk.Frame):
         top.grid(row=1, column=0, sticky="ew")
         ttk.Label(top, text="Spam Alterations until the item matches:").pack(side="left")
         ttk.Button(top, text="Item regex editor...", command=self.open_editor).pack(side="right")
-        ttk.Checkbutton(f3, text="Close the regex editor after Use as target / final regex",
-                        variable=self.vars["c_close_editor"]).grid(
-            row=11, column=0, sticky="w", pady=(6, 0))
         ttk.Entry(f3, textvariable=self.vars["c_regex"], font=("Consolas", 10)).grid(
             row=2, column=0, sticky="ew", pady=(4, 8))
         ttk.Label(f3, text="Then:").grid(row=3, column=0, sticky="w")
@@ -3683,6 +3680,7 @@ class CraftRegexEditor(tk.Toplevel):
         sc.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
         sf.rowconfigure(3, weight=1)
         sf.columnconfigure(0, weight=1)
+        app_vars = self.app.vars
         bar = ttk.Frame(sf, style="Card.TFrame")
         bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         bar.columnconfigure(0, weight=1)
@@ -3692,10 +3690,15 @@ class CraftRegexEditor(tk.Toplevel):
         self.sub_box.bind("<<ComboboxSelected>>", lambda e: self._refresh())
         self.ench_box = ttk.Combobox(bar, textvariable=self.ench_var, state="readonly", width=30)
         self.ench_box.bind("<<ComboboxSelected>>", self._on_enchant)
-        ttk.Radiobutton(bar, text="T1 only", value=1, variable=self.tiers,
-                        command=self._refresh).grid(row=0, column=3, padx=(4, 0))
-        ttk.Radiobutton(bar, text="T1 + T2", value=2, variable=self.tiers,
-                        command=self._refresh).grid(row=0, column=4, padx=(6, 0))
+        tier_box = ttk.Frame(bar, style="Card.TFrame")
+        tier_box.grid(row=0, column=3, padx=(4, 0))
+        ttk.Checkbutton(tier_box, text="Close window after Use as target / final regex",
+                        variable=app_vars["c_close_editor"]).grid(row=0, column=0, columnspan=2,
+                                                                  sticky="w")
+        ttk.Radiobutton(tier_box, text="T1 only", value=1, variable=self.tiers,
+                        command=self._refresh).grid(row=1, column=0, sticky="w")
+        ttk.Radiobutton(tier_box, text="T1 + T2", value=2, variable=self.tiers,
+                        command=self._refresh).grid(row=1, column=1, sticky="w", padx=(8, 0))
         self.pool_row = ttk.Frame(sf, style="Card.TFrame")
         self.pool_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(0, 6))
 
