@@ -853,8 +853,13 @@ class CraftTab(ttk.Frame):
         ttk.Label(top, text="Spam Alterations until the item matches:").pack(side="left")
         tipped(top, ttk.Button, 'Opens a list of every mod for your item type. Click mods to build the target regex without typing.', text="Item regex editor...", style="Accent.TButton",
                    command=self.open_editor).pack(side="right")
-        ttk.Entry(f3, textvariable=self.vars["c_regex"], font=("Consolas", 10)).grid(
-            row=3, column=0, sticky="ew", pady=(4, 8))
+        tr = ttk.Frame(f3, style="Card.TFrame")
+        tr.grid(row=3, column=0, sticky="ew", pady=(4, 8))
+        ttk.Entry(tr, textvariable=self.vars["c_regex"], font=("Consolas", 10)).pack(
+            side="left", fill="x", expand=True)
+        self.clear_target_btn = tipped(tr, ttk.Button, "Erases the target regex.", text="Clear",
+                                       width=6, command=lambda: self.vars["c_regex"].set(""))
+        self.clear_target_btn.pack(side="left", padx=(6, 0))
         ttk.Label(f3, text="Then:").grid(row=4, column=0, sticky="w")
         texts = dict(CRAFT_ACTIONS)
         n = 5
@@ -870,9 +875,14 @@ class CraftTab(ttk.Frame):
         self.final_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=560, justify="left")
         self.final_lbl.grid(row=n, column=0, sticky="w", pady=(10, 0))
         f3.bind("<Configure>", lambda e: self.final_lbl.config(wraplength=max(e.width - 40, 200)))
-        self.final_entry = ttk.Entry(f3, textvariable=self.vars["c_final_regex"],
+        fr = ttk.Frame(f3, style="Card.TFrame")
+        fr.grid(row=n + 1, column=0, sticky="ew", pady=(4, 0))
+        self.final_entry = ttk.Entry(fr, textvariable=self.vars["c_final_regex"],
                                      font=("Consolas", 10))
-        self.final_entry.grid(row=n + 1, column=0, sticky="ew", pady=(4, 0))
+        self.final_entry.pack(side="left", fill="x", expand=True)
+        self.clear_final_btn = tipped(fr, ttk.Button, "Erases the final regex.", text="Clear",
+                                      width=6, command=lambda: self.vars["c_final_regex"].set(""))
+        self.clear_final_btn.pack(side="left", padx=(6, 0))
         self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
         self.regex_status.grid(row=n + 2, column=0, sticky="w", pady=(8, 0))
         for k in ("c_regex", "c_final_regex"):
@@ -996,6 +1006,10 @@ class CraftTab(ttk.Frame):
         act = self.vars["c_action"].get()
         state = "normal" if act in CRAFT_FINAL_ACTIONS else "disabled"
         self.final_entry.config(state=state)
+        try:
+            self.clear_final_btn.w.config(state=state)
+        except Exception:
+            pass
         if act in ("regal_check", "regal_exalt_check"):
             txt = ("Final regex (required): every stat you want on the finished item. After the "
                    "Regal" + (" and Exalted orb" if act == "regal_exalt_check" else "") +
