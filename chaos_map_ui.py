@@ -265,6 +265,30 @@ def fit_window(win, width, height, min_w=720, min_h=520):
     win.minsize(min(min_w, w), min(min_h, h))
 
 
+CRAFT_ACTION_TIPS = {
+    "stop": "Stop as soon as the item matches. You craft it further yourself.",
+    "augment": "Use an Augmentation orb to fill the empty affix. Optionally check a final regex afterwards.",
+    "regal": "Use a Regal orb: the item becomes Rare and the run ends.",
+    "regal_exalt": "Regal the item, then add one more mod with an Exalted orb.",
+    "annul": "Use an Annulment orb once and check the result against the final regex.",
+    "annul_to": "Annul up to twice until the item matches the final regex. If the wanted mod is lost, it goes back to Alterations.",
+    "scour": "Scour the matching item back to Normal.",
+}
+EXTRA_TIPS = {
+    "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
+    "c_prep": "A Normal item gets a Transmutation orb. A Rare item is Scoured first, then Transmuted. Off = anything that isn't Magic is skipped.",
+    "focus_guard": "Pauses automatically when Path of Exile is not the active window so clicks never land in another program. Untick if your game window has a different title.",
+    "alert_on": "Plays a sound and flashes the taskbar icon when a run finishes, so you can look away while it works.",
+}
+PRESET_TIPS = {
+    "Save": "Saves your current settings into the selected saved craft.",
+    "Save as...": "Saves your current settings as a new named craft.",
+    "Rename": "Renames the selected saved craft.", "Delete": "Deletes the selected saved craft.",
+    "Export...": "Saves the selected craft to a file you can send to a friend.",
+    "Import...": "Loads a craft file someone sent you and adds it to your list.",
+}
+
+
 class Tooltip:
     """Small dark popup that appears when the mouse rests on a widget."""
 
@@ -1845,8 +1869,6 @@ class App(tk.Tk):
         map_scroll = ScrollFrame(self.tabs)
         map_tab = map_scroll.inner
         self.tabs.add(map_scroll, text="  Map chaos  ")
-        self.craft = CraftTab(self.tabs, self)
-        self.tabs.add(self.craft, text="  Alteration crafting  ")
         root = tk.Frame(map_tab, bg=BG)
         root.pack(fill="both", expand=True, padx=18, pady=16)
         root.columnconfigure(0, weight=0)
@@ -2078,6 +2100,10 @@ class App(tk.Tk):
         self.log_box.tag_config("red", foreground=RED)
         self.log_box.tag_config("gold", foreground=ACCENT)
         self.log_box.tag_config("blue", foreground=BLUE)
+
+        # crafting tab (built last: it uses the inventory grid size set up above)
+        self.craft = CraftTab(self.tabs, self)
+        self.tabs.add(self.craft, text="  Alteration crafting  ")
 
     def _textbox(self, parent, row, col):
         box = tk.Text(parent, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=8, pady=6,
