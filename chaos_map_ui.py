@@ -74,7 +74,7 @@ DEFAULTS = {
     "c_regal_x": 300, "c_regal_y": 300, "c_annul_x": 350, "c_annul_y": 300,
     "c_scour_x": 400, "c_scour_y": 300, "c_exalt_x": 450, "c_exalt_y": 300,
     "c_item_x": 900, "c_item_y": 500,
-    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
+    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True,
     "focus_guard": True, "alert_on": True, "c_price_alt": "", "c_price_aug": "", "c_price_mode": "per",
 }
@@ -527,7 +527,7 @@ CRAFT_OUTCOME = {   # code -> (status label, colour, grid cell state)
     "empty": ("EMPTY", RED, "empty"), "stalled": ("STALLED", RED, "gaveup"),
     "ended": ("ENDED", RED, "gaveup"), "stopped": ("STOPPED", MUTED, "pending"),
 }
-CRAFT_PRESET_KEYS = {"regex": str, "final": str, "action": str, "target_class": str,
+CRAFT_PRESET_KEYS = {"regex": str, "final": str, "settle": int, "action": str, "target_class": str,
                      "smart": bool, "smart_pair": bool, "smart_open": bool, "prep": bool, "adv": bool,
                      "max": dict}
 CRAFT_MAX_VARS = {"alt": "c_max", "augment": "c_max_aug", "regal": "c_max_regal",
@@ -883,8 +883,19 @@ class CraftTab(ttk.Frame):
         self.clear_final_btn = tipped(fr, ttk.Button, "Erases the final regex.", text="Clear",
                                       width=6, command=lambda: self.vars["c_final_regex"].set(""))
         self.clear_final_btn.pack(side="left", padx=(6, 0))
+        sr = ttk.Frame(f3, style="Card.TFrame")
+        sr.grid(row=n + 2, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(sr, text="Settle for at least", style="Muted.TLabel").pack(side="left")
+        self.settle_box = tipped(
+            sr, ttk.Spinbox,
+            "How many of the final regex stats the item needs before the run stops. 0 = all of them. "
+            "Example: the final regex lists 4 stats and you set 3: any item with 3 of the 4 counts as done. "
+            "Each quoted stat counts once, so use the editor's AND mode to build the list.",
+            from_=0, to=12, width=4, textvariable=self.vars["c_settle"])
+        self.settle_box.pack(side="left", padx=6)
+        ttk.Label(sr, text="of the final stats   (0 = all of them)", style="Muted.TLabel").pack(side="left")
         self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
-        self.regex_status.grid(row=n + 2, column=0, sticky="w", pady=(8, 0))
+        self.regex_status.grid(row=n + 3, column=0, sticky="w", pady=(8, 0))
         for k in ("c_regex", "c_final_regex"):
             self.vars[k].trace_add("write", lambda *a: self._check())
         self._sync_final()
@@ -1008,6 +1019,7 @@ class CraftTab(ttk.Frame):
         self.final_entry.config(state=state)
         try:
             self.clear_final_btn.w.config(state=state)
+            self.settle_box.w.config(state=state)
         except Exception:
             pass
         if act in ("regal_check", "regal_exalt_check"):
@@ -1101,6 +1113,7 @@ class CraftTab(ttk.Frame):
     def _fields(self):
         v = self.vars
         return {"regex": v["c_regex"].get(), "final": v["c_final_regex"].get(),
+                "settle": int(v["c_settle"].get() or 0),
                 "action": v["c_action"].get(), "target_class": v["c_target_class"].get(),
                 "smart": bool(v["c_smart"].get()), "prep": bool(v["c_prep"].get()),
                 "smart_pair": bool(v["c_smart_pair"].get()), "smart_open": bool(v["c_smart_open"].get()),
@@ -1111,6 +1124,8 @@ class CraftTab(ttk.Frame):
         v = self.vars
         v["c_regex"].set(p.get("regex", ""))
         v["c_final_regex"].set(p.get("final", ""))
+        st = p.get("settle", 0)
+        v["c_settle"].set(st if isinstance(st, int) and 0 <= st <= 12 else 0)
         if p.get("action") in dict(CRAFT_ACTIONS):
             v["c_action"].set(p["action"])
         v["c_target_class"].set(p.get("target_class", ""))
@@ -1385,6 +1400,7 @@ class CraftTab(ttk.Frame):
                 "target_class": self.vars["c_target_class"].get(),
                 "regex": self.vars["c_regex"].get(),
                 "final_regex": self.vars["c_final_regex"].get(),
+                "settle": max(0, int(self.vars["c_settle"].get() or 0)),
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -1536,6 +1552,13 @@ class CraftTab(ttk.Frame):
         def match_all(ts, text):
             return all(t.search(text) for t in ts)
 
+        def match_final(ts, text):
+            """Final check: all stats, or at least N of them when 'Settle for at least N' is set."""
+            n = cfg.get("settle", 0)
+            if n <= 0 or n >= len(ts):
+                return match_all(ts, text)
+            return sum(1 for t in ts if t.search(text)) >= n
+
         def finish(label, color, detail):
             history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "craft",
                          "result": label, "detail": detail, "counts": dict(counts),
@@ -1657,7 +1680,7 @@ class CraftTab(ttk.Frame):
                                 return "empty", "Clipboard empty after the Regal orb."
                             put("item", after)
                             hits[0] += 1
-                            if match_all(final, after):
+                            if match_final(final, after):
                                 matched.append((label, after))
                                 return "match", (f"{label}: all stats landed on attempt {hits[0]} "
                                                  f"({counts['alt']} Alterations, {counts['augment']} "
@@ -1700,7 +1723,7 @@ class CraftTab(ttk.Frame):
                                 if not after:
                                     return "empty", "Clipboard empty after the Annulment orb."
                                 put("item", after)
-                                if match_all(final, after):
+                                if match_final(final, after):
                                     done_ok = True
                                     break
                                 if not match_all(terms, after):
@@ -1726,7 +1749,7 @@ class CraftTab(ttk.Frame):
                             if after == text:
                                 put("log", f"The {CRAFT_ORB_LABEL[act]} orb changed nothing "
                                            f"(no open affix, or the click missed).", ACCENT)
-                            if final and not match_all(final, after):
+                            if final and not match_final(final, after):
                                 put("log", "Final regex not matched. Back to Alterations.", MUTED)
                                 text = after
                                 last, stalls = None, 0
