@@ -311,6 +311,50 @@ class ScrollFrame(tk.Frame):
             self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
 
+class HScrollFrame(tk.Frame):
+    """A single row of widgets (put them in .inner) that scrolls sideways when the window is
+    too narrow, with a slim scrollbar that only shows when it is needed. The mouse wheel
+    scrolls it while the pointer is over it."""
+
+    def __init__(self, parent, bg=CARD):
+        super().__init__(parent, bg=bg)
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, borderwidth=0, height=34)
+        self.hbar = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(xscrollcommand=self.hbar.set)
+        self.canvas.pack(side="top", fill="x", expand=True)
+        self.inner = tk.Frame(self.canvas, bg=bg)
+        self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self._bar_on = False
+        self.inner.bind("<Configure>", self._fit)
+        self.canvas.bind("<Configure>", self._fit)
+        self.bind_all("<MouseWheel>", self._wheel, add="+")
+
+    def _fit(self, event=None):
+        iw, ih = self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()
+        cw = self.canvas.winfo_width()
+        self.canvas.configure(height=ih, scrollregion=(0, 0, max(iw, cw), ih))
+        need = iw > cw + 2
+        if need and not self._bar_on:
+            self.hbar.pack(side="top", fill="x", pady=(2, 0))
+            self._bar_on = True
+        elif not need and self._bar_on:
+            self.hbar.pack_forget()
+            self._bar_on = False
+            self.canvas.xview_moveto(0)
+
+    def _wheel(self, event):
+        if not self._bar_on:
+            return
+        try:
+            node = self.winfo_containing(event.x_root, event.y_root)
+        except Exception:
+            return
+        while node is not None and node is not self:
+            node = getattr(node, "master", None)
+        if node is self:
+            self.canvas.xview_scroll(int(-event.delta / 120) * 3, "units")
+
+
 # =====================================================================
 #  CRAFTING TAB  (alteration spam, then an optional follow-up orb)
 # =====================================================================
@@ -3797,14 +3841,16 @@ class CraftRegexEditor(tk.Toplevel):
                         command=self._refresh).pack(side="left")
         ttk.Radiobutton(tiers_row, text="T1 + T2", value=2, variable=self.tiers,
                         command=self._refresh).pack(side="left", padx=(14, 0))
-        self.pool_row = ttk.Frame(sf, style="Card.TFrame")
-        self.pool_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        self.pool_scroll = HScrollFrame(sf)
+        self.pool_scroll.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.pool_row = self.pool_scroll.inner
 
-        self.tree = ttk.Treeview(sf, columns=("state", "pool", "t1", "t2", "mod"),
+        self.tree = ttk.Treeview(sf, columns=("state", "pool", "name", "t1", "t2", "mod"),
                                  show="headings", selectmode="browse", height=16)
-        for col, text, w, anc in (("state", "Pick", 60, "center"), ("pool", "Pool", 90, "center"),
-                                  ("t1", "T1 (ilvl)", 120, "center"), ("t2", "T2 (ilvl)", 120, "center"),
-                                  ("mod", "Stat", 460, "w")):
+        for col, text, w, anc in (("state", "Pick", 60, "center"), ("pool", "Pool", 84, "center"),
+                                  ("name", "Affix name (T1 / T2)", 190, "w"),
+                                  ("t1", "T1 (ilvl)", 170, "center"), ("t2", "T2 (ilvl)", 150, "center"),
+                                  ("mod", "Stat", 420, "w")):
             self.tree.heading(col, text=text, anchor=anc)
             self.tree.column(col, width=w, anchor=anc, stretch=(col == "mod"))
         self.tree.tag_configure("want", foreground=GREEN)
@@ -3948,7 +3994,7 @@ class CraftRegexEditor(tk.Toplevel):
                                          craft_all(r)[0][0]))
             if not part:
                 continue
-            self.tree.insert("", "end", iid=f"h_{side}", values=("", "", "", "", f"{title}  ({len(part)})"),
+            self.tree.insert("", "end", iid=f"h_{side}", values=("", "", "", "", "", f"{title}  ({len(part)})"),
                              tags=("header",))
             for r in part:
                 k = craft_row_key(r)
@@ -3962,7 +4008,10 @@ class CraftRegexEditor(tk.Toplevel):
     def _values(self, r, st):
         t2 = r[7] if len(r) > 7 and r[7] else None
         label = {"want": "WANT", "avoid": "AVOID"}.get(st, "")
-        return (label, r[2], self._range(r[6]),
+        names = [craft_term_of(t) for t in ([r[6]] if r[6] else []) + ([t2] if t2 and self.tiers.get() == 2 else [])]
+        if not names:
+            names = [craft_term_of(craft_all(r)[0])]
+        return (label, r[2], " / ".join(names), self._range(r[6]),
                 self._range(t2) if self.tiers.get() == 2 else "",
                 craft_all(r)[0][0].split(" / ")[0])
 
