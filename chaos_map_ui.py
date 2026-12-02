@@ -739,8 +739,8 @@ class CraftTab(ttk.Frame):
                 ("Exalted orb", "c_exalt_x", "c_exalt_y", "c_max_exalt"),
                 ("Annulment orb", "c_annul_x", "c_annul_y", "c_max_annul"),
                 ("Item (single)", "c_item_x", "c_item_y", None),
-                ("First slot", "inv_x1", "inv_y1", None),
-                ("Last slot", "inv_x2", "inv_y2", None))
+                ("First slot|use only for whole inventory", "inv_x1", "inv_y1", None),
+                ("Last slot|use only for whole inventory", "inv_x2", "inv_y2", None))
         for i, (label, xk, yk, mx) in enumerate(rows, start=1):
             self._pos_row(f1, i, label, xk, yk)
             if mx:
@@ -931,7 +931,14 @@ class CraftTab(ttk.Frame):
             self.log_box.tag_config(tag, foreground=col)
 
     def _pos_row(self, parent, row, label, xk, yk):
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=3)
+        label, _, note = label.partition("|")
+        if note:
+            lf = ttk.Frame(parent, style="Card.TFrame")
+            lf.grid(row=row, column=0, sticky="w", pady=3)
+            ttk.Label(lf, text=label).pack(anchor="w")
+            ttk.Label(lf, text=f"({note})", style="Muted.TLabel", font=("Segoe UI", 8)).pack(anchor="w")
+        else:
+            ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=3)
         ttk.Label(parent, text="X", style="Muted.TLabel").grid(row=row, column=1, padx=(10, 2))
         ttk.Entry(parent, textvariable=self.vars[xk], width=6).grid(row=row, column=2)
         ttk.Label(parent, text="Y", style="Muted.TLabel").grid(row=row, column=3, padx=(8, 2))
@@ -1938,8 +1945,8 @@ class App(tk.Tk):
         c1.pack(fill="x", pady=(0, 12))
         self._pos_row(f1, 1, "Chaos orb", "chaos_x", "chaos_y")
         self._pos_row(f1, 2, "Map (single)", "map_x", "map_y")
-        self._pos_row(f1, 3, "First slot", "inv_x1", "inv_y1")
-        self._pos_row(f1, 4, "Last slot", "inv_x2", "inv_y2")
+        self._pos_row(f1, 3, "First slot|use only for whole inventory", "inv_x1", "inv_y1")
+        self._pos_row(f1, 4, "Last slot|use only for whole inventory", "inv_x2", "inv_y2")
         self.pos_hint = ttk.Label(
             f1, style="Muted.TLabel", wraplength=250, justify="left",
             text="Click Pick, then hover the target in-game. First/last slot are the centers "
@@ -2148,7 +2155,14 @@ class App(tk.Tk):
         return val
 
     def _pos_row(self, parent, row, label, xk, yk):
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=3)
+        label, _, note = label.partition("|")
+        if note:
+            lf = ttk.Frame(parent, style="Card.TFrame")
+            lf.grid(row=row, column=0, sticky="w", pady=3)
+            ttk.Label(lf, text=label).pack(anchor="w")
+            ttk.Label(lf, text=f"({note})", style="Muted.TLabel", font=("Segoe UI", 8)).pack(anchor="w")
+        else:
+            ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=3)
         ttk.Label(parent, text="X", style="Muted.TLabel").grid(row=row, column=1, padx=(10, 2))
         ttk.Entry(parent, textvariable=self.vars[xk], width=6).grid(row=row, column=2)
         ttk.Label(parent, text="Y", style="Muted.TLabel").grid(row=row, column=3, padx=(8, 2))
