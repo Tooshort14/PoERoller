@@ -351,12 +351,12 @@ class CraftTab(ttk.Frame):
         self.final_lbl = ttk.Label(f3, text="Final regex (optional). After the follow-up, the item "
                                    "must match this or the run goes back to Alterations:",
                                    style="Muted.TLabel", wraplength=560, justify="left")
-        self.final_lbl.grid(row=8, column=0, sticky="w", pady=(10, 0))
+        self.final_lbl.grid(row=4 + len(CRAFT_ACTIONS), column=0, sticky="w", pady=(10, 0))
         self.final_entry = ttk.Entry(f3, textvariable=self.vars["c_final_regex"],
                                      font=("Consolas", 10))
-        self.final_entry.grid(row=9, column=0, sticky="ew", pady=(4, 0))
+        self.final_entry.grid(row=5 + len(CRAFT_ACTIONS), column=0, sticky="ew", pady=(4, 0))
         self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
-        self.regex_status.grid(row=10, column=0, sticky="w", pady=(8, 0))
+        self.regex_status.grid(row=6 + len(CRAFT_ACTIONS), column=0, sticky="w", pady=(8, 0))
         for k in ("c_regex", "c_final_regex"):
             self.vars[k].trace_add("write", lambda *a: self._check())
         self._sync_final()
