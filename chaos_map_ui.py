@@ -3186,7 +3186,7 @@ class MapRegexBuilder(tk.Toplevel):
         left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
         left.rowconfigure(0, weight=1)
         left.columnconfigure(0, weight=1)
-        lc, lf = builder_card(left, "MODIFIERS   (click a row to Avoid it, right-click to Want it, click again to clear)")
+        lc, lf = builder_card(left, "MODIFIERS   (click = Avoid,  Ctrl+click or right-click = Want,  click again to clear)")
         lc.grid(row=0, column=0, sticky="nsew")
         lf.rowconfigure(2, weight=1)
         lf.columnconfigure(0, weight=1)
@@ -3381,10 +3381,12 @@ class MapRegexBuilder(tk.Toplevel):
         self._after_change()
 
     def _click_toggle(self, event, state):
-        """Click anywhere on a row to add it (state), click again to remove it. Hold Ctrl or
-        Shift to select several rows without changing them."""
-        if event.state & 0x0005:   # Shift or Control held
+        """Click anywhere on a row to add it (state), click again to remove it. Ctrl+click
+        always means Want. Shift+click selects a range without changing anything."""
+        if event.state & 0x0001:   # Shift held: normal range selection
             return None
+        if event.state & 0x0004:   # Ctrl held: Want
+            state = "want"
         if self.tree.identify_region(event.x, event.y) not in ("cell", "tree"):
             return None
         iid = self.tree.identify_row(event.y)
