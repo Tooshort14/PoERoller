@@ -5,7 +5,6 @@ First public release.
 ### Highlights
 - Rolls a whole inventory of rare maps with Chaos Orbs until each matches your regex.
 - Drag-select which inventory slots hold maps. Pause and resume from the exact tile (F10).
-- Hold-Shift mode with automatic orb recovery, and a fallback to one orb per roll.
 - Stash-style regex, including `!` for "must not match".
 - Map Regex Builder with 134 modifiers from poedb.tw, drop bonuses, danger ratings and descriptions.
 - Named saved regexes, diagnostics, debug log and a Copy log button.

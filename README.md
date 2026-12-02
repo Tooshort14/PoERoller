@@ -17,7 +17,6 @@ built-in map regex builder, and a modifier reference.
   maps, and it rolls each one in turn. Maps that already match are kept without spending a Chaos Orb.
 - **Pause and resume** (F10) from the exact tile it stopped on, shown in purple. F8 stops, F9 starts,
   and moving the mouse into a screen corner aborts instantly.
-- **Hold-Shift mode** keeps the orb on the cursor, with automatic recovery if the orb drops.
 - **Regex support** that matches the stash search style: quoted terms are ANDed, `|` is OR, and a
   leading `!` means the map must *not* match.
 - **Saved regexes** with names, a dropdown, and unsaved-change warnings.
@@ -99,8 +98,6 @@ confirmed against poedb.
   warning when you press Start.
 - **Reads come back empty:** run **Test read** over a map. If the clipboard is empty, the position or
   the game window focus is wrong.
-- **The orb keeps dropping in Shift mode:** the program switches to picking up a new orb for each roll
-  after a few drops. You can also untick *Hold Shift*.
 - **"The program's libraries could not be downloaded":** the computer could not reach pypi.org, which
   is where Python libraries come from. Turn off any VPN, try another network (a phone hotspot works),
   or pause the antivirus web/HTTPS protection for a few minutes, then open the launcher again. It carries

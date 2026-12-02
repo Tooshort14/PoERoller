@@ -22,38 +22,6 @@ from pynput import keyboard
 pyautogui.FAILSAFE = True   # mouse into a screen corner aborts
 pyautogui.PAUSE = 0
 
-# ---- Shift key sent as a hardware scan code (games often ignore generic virtual-key Shift) ----
-if sys.platform == "win32":
-    import ctypes
-    from ctypes import wintypes
-
-    _PUL = ctypes.POINTER(ctypes.c_ulong)
-
-    class _KEYBDINPUT(ctypes.Structure):
-        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
-                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
-                    ("dwExtraInfo", _PUL)]
-
-    class _MOUSEINPUT(ctypes.Structure):
-        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
-                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
-                    ("dwExtraInfo", _PUL)]
-
-    class _INPUTUNION(ctypes.Union):
-        _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
-
-    class _INPUT(ctypes.Structure):
-        _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
-
-    def press_shift(down):
-        flags = 0x0008 | (0 if down else 0x0002)   # KEYEVENTF_SCANCODE | KEYUP
-        ki = _KEYBDINPUT(0, 0x2A, flags, 0, None)    # 0x2A = left Shift scan code
-        inp = _INPUT(1, _INPUTUNION(ki=ki))          # type 1 = keyboard
-        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
-else:
-    def press_shift(down):
-        (pyautogui.keyDown if down else pyautogui.keyUp)("shiftleft")
-
 APP_VERSION = "1.0.0"
 
 
@@ -92,8 +60,6 @@ DEFAULTS = {
     "inv_x2": 1807, "inv_y2": 808,
     "inv_cols": 12, "inv_rows": 5,
     "per_map": 60,
-    "shift_hold": True,
-    "shift_release_read": False,
     "debug_log": True,
     "use_selection": True,
 }
@@ -381,13 +347,8 @@ class App(tk.Tk):
         ttk.Checkbutton(f2, text="Keep window on top", variable=self.vars["on_top"],
                         command=lambda: self.attributes("-topmost", self.vars["on_top"].get())
                         ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Checkbutton(f2, text="Hold Shift (orb stays on cursor)", variable=self.vars["shift_hold"]
-                        ).grid(row=9, column=0, columnspan=5, sticky="w", pady=(4, 0))
-        ttk.Checkbutton(f2, text="Release Shift while reading (if copy fails)",
-                        variable=self.vars["shift_release_read"]
-                        ).grid(row=10, column=0, columnspan=5, sticky="w", pady=(4, 0))
         ttk.Checkbutton(f2, text="Write debug log file", variable=self.vars["debug_log"]
-                        ).grid(row=11, column=0, columnspan=5, sticky="w", pady=(4, 0))
+                        ).grid(row=9, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
         # controls
         ctl = tk.Frame(left, bg=BG)
@@ -1075,8 +1036,6 @@ class App(tk.Tk):
                 "slots": (set(self.selected) if self.vars["use_selection"].get()
                           else set(self.cells)),
                 "debug": bool(self.vars["debug_log"].get()),
-                "shift": bool(self.vars["shift_hold"].get()),
-                "release_read": bool(self.vars["shift_release_read"].get()),
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -1165,27 +1124,9 @@ class App(tk.Tk):
             pyautogui.moveTo(pos[0] + random.randint(-3, 3), pos[1] + random.randint(-3, 3),
                              duration=random.uniform(0.05, 0.12))
 
-        hand = {"orb": False, "shift": False}   # orb on cursor / Shift currently held
-        # Shift-hold recovery state: "drops" = times the orb fell off the cursor,
-        # "ok" = clicks in a row that changed the item.
-        mode = {"shift": cfg["shift"], "drops": 0, "ok": 0}
         prev = {"text": None, "pos": None}   # last item read, to catch stale copies
 
-        def shift_on():
-            if not hand["shift"]:
-                press_shift(True)
-                hand["shift"] = True
-                self._sleep(0.15)   # give the game time to see Shift before the click
-
-        def shift_off():
-            if hand["shift"]:
-                press_shift(False)
-                hand["shift"] = False
-                self._sleep(0.05)
-
         def read_item(pos):
-            if cfg["release_read"]:
-                shift_off()
             pyperclip.copy("")
             move(pos)
             # The game needs a moment to register the hover. Copying sooner returns the
@@ -1203,19 +1144,7 @@ class App(tk.Tk):
             return text
 
         def chaos(pos):
-            dbg(f"CHAOS -> target {pos}, shift_mode={mode['shift']}, orb_in_hand={hand['orb']}")
-            if mode["shift"]:
-                # Pick the orb up once; Shift stays held so it stays on the cursor.
-                if not hand["orb"]:
-                    shift_off()
-                    move(cfg["chaos"]); wait()
-                    pyautogui.click(button="right"); wait()
-                    hand["orb"] = True
-                move(pos); wait()
-                shift_on()
-                pyautogui.click(button="left"); wait()
-                return
-            shift_off()   # classic mode: plain click, new orb every roll
+            dbg(f"CHAOS -> target {pos}")
             move(cfg["chaos"]); wait()
             pyautogui.click(button="right"); wait()
             move(pos); wait()
@@ -1229,7 +1158,6 @@ class App(tk.Tk):
         def wait_if_paused():
             if not self.pause_event.is_set():
                 return
-            shift_off()                     # free the keyboard while paused
             q.put(("paused", current["cell"]))
             dbg(f"PAUSED at {current['cell']}")
             while self.pause_event.is_set() and not self.stop_event.is_set():
@@ -1277,23 +1205,6 @@ class App(tk.Tk):
                     return "gaveup", text
                 stalls = stalls + 1 if text == last else 0
                 last = text
-                if stalls == 0 and used > 0:
-                    mode["ok"] += 1
-                    if mode["ok"] >= 3:
-                        mode["drops"] = 0        # Shift is holding fine, forget old drops
-                elif stalls >= 1 and mode["shift"] and hand["orb"]:
-                    # The last click did nothing: the orb most likely fell off the cursor.
-                    # Forget it so the next roll picks up a fresh one.
-                    hand["orb"] = False
-                    mode["drops"] += 1
-                    mode["ok"] = 0
-                    stalls = 0
-                    q.put(("log", "Orb dropped from the cursor. Picking up a new one.", BLUE))
-                    if mode["drops"] >= 3:
-                        mode["shift"] = False
-                        q.put(("log", "Shift isn't holding the orb on this setup. "
-                                      "Switching to pick-up-per-roll for the rest of the run.",
-                               ACCENT))
                 if stalls >= cfg["stall"]:
                     return "stall", text
                 chaos(pos)
@@ -1310,7 +1221,7 @@ class App(tk.Tk):
                 q.put(("status", "STARTING", ACCENT, f"Click into the game window... {s}"))
                 self._sleep(1)
             q.put(("begin",))
-            dbg(f"RUN mode={cfg['mode']} shift={cfg['shift']} chaos={cfg['chaos']} map={cfg['map']} "
+            dbg(f"RUN mode={cfg['mode']} chaos={cfg['chaos']} map={cfg['map']} "
                 f"inv1={cfg['inv1']} inv2={cfg['inv2']} grid={cfg['cols']}x{cfg['rows']} "
                 f"slots={len(cfg['slots'])} per_map={cfg['per_map']} max_rolls={cfg['max_rolls']}")
             try:
@@ -1332,8 +1243,8 @@ class App(tk.Tk):
                                   "the Map position?", RED),
                         "notrare": ("Map is not rare. Alch it first.", RED),
                         "corrupted": ("Map is corrupted and cannot be rerolled.", RED),
-                        "stall": ("Item not changing. Out of chaos orbs, clicks missing, or Shift isn't "
-                                  "holding the orb. Check your cursor.", RED),
+                        "stall": ("Item not changing. Out of chaos orbs or clicks missing. "
+                                  "Check your cursor.", RED),
                         "gaveup": ("Gave up on this map.", ACCENT),
                     }
                     m, col = msgs[outcome]
@@ -1385,7 +1296,7 @@ class App(tk.Tk):
                         q.put(("cell", r, c, "gaveup"))
                         flush_matches()
                         q.put(("done", f"{label}: item not changing. Out of chaos orbs or "
-                                       f"clicks missing, or Shift isn't holding the orb. Check your cursor.", RED))
+                                       f"clicks missing. Check your cursor.", RED))
                         return
 
                     if outcome == "match":
@@ -1425,10 +1336,6 @@ class App(tk.Tk):
         except Exception as e:
             q.put(("done", f"Error: {e}", RED))
         finally:
-            try:
-                press_shift(False)   # never leave Shift stuck down
-            except Exception:
-                pass
             if dbg_f:
                 try:
                     dbg(f"END total chaos used={total}")
