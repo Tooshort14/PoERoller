@@ -72,7 +72,7 @@ DEFAULTS = {
     "c_regal_x": 300, "c_regal_y": 300, "c_annul_x": 350, "c_annul_y": 300,
     "c_scour_x": 400, "c_scour_y": 300, "c_exalt_x": 450, "c_exalt_y": 300,
     "c_item_x": 900, "c_item_y": 500,
-    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True,
+    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_close_editor": False,
 }
 
 # ---- colors ----
@@ -342,6 +342,9 @@ class CraftTab(ttk.Frame):
         top.grid(row=1, column=0, sticky="ew")
         ttk.Label(top, text="Spam Alterations until the item matches:").pack(side="left")
         ttk.Button(top, text="Item regex editor...", command=self.open_editor).pack(side="right")
+        ttk.Checkbutton(f3, text="Close the regex editor after Use as target / final regex",
+                        variable=self.vars["c_close_editor"]).grid(
+            row=11, column=0, sticky="w", pady=(6, 0))
         ttk.Entry(f3, textvariable=self.vars["c_regex"], font=("Consolas", 10)).grid(
             row=2, column=0, sticky="ew", pady=(4, 8))
         ttk.Label(f3, text="Then:").grid(row=3, column=0, sticky="w")
@@ -3917,6 +3920,8 @@ class CraftRegexEditor(tk.Toplevel):
             return
         self.app.vars[var].set(self._current)
         self.craft._log(f"Regex editor: set the {'target' if var == 'c_regex' else 'final'} regex.", BLUE)
+        if self.app.vars["c_close_editor"].get():
+            self._close()
 
     def _copy(self):
         if getattr(self, "_current", ""):
