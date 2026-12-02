@@ -14,6 +14,7 @@ import time
 import webbrowser
 import hashlib
 import ctypes
+import math
 import subprocess
 import urllib.request
 import tkinter as tk
@@ -75,7 +76,7 @@ DEFAULTS = {
     "c_item_x": 900, "c_item_y": 500,
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_adv": True, "c_smart": False, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": False,
-    "focus_guard": True, "alert_on": True,
+    "focus_guard": True, "alert_on": True, "c_price_alt": "", "c_price_aug": "",
 }
 
 # ---- colors ----
@@ -4612,6 +4613,174 @@ def craft_odds(r, ilvl, sub=""):
     return round(sum(ws) / len(ws)), sum(chs) / len(chs)
 
 
+def craft_calc(rows, states, ntiers, mode, ilvl, sub=""):
+    """How many Alterations (and Augmentations) it takes to hit the stats picked in the editor.
+
+    rows/states are the editor's rows and the want/avoid choices. Returns a dict, or a dict with an
+    "error" text when there is nothing to work out. The model: an Alteration gives 1 or 2 mods with
+    equal chance; the first is drawn from every mod, the second from the opposite side (prefix vs
+    suffix). Smart augment adds one mod from the open side when that could finish the item."""
+    w = craft_weights()
+    want = [r for r in rows if states.get(craft_row_key(r)) == "want"]
+    avoid = [r for r in rows if states.get(craft_row_key(r)) == "avoid"]
+    if not want:
+        return {"error": "Pick at least one stat to Want and the odds appear here."}
+    ci = str(want[0][0])
+    if ci not in w["t"]:
+        return {"error": "No game data for this item type, so no odds."}
+    if mode == "all":
+        sides = [r[3] for r in want]
+        if len(want) > 2 or sides.count("P") > 1 or sides.count("S") > 1:
+            return {"error": "AND needs every stat on the item at once, and a magic item holds only one "
+                             "prefix and one suffix. Use at most one prefix and one suffix, or switch to OR."}
+
+    def ent_of(r):
+        names = [t[2] for t in (r[6], r[7] if len(r) > 7 else None) if t]
+        return w["r"].get(f"{r[0]}|{r[2]}|{r[3]}|{r[4]}|{names[0] if names else ''}")
+
+    def at(lst):
+        return sum(wt for lvl, wt in lst if lvl <= ilvl)
+
+    allv = list(w["t"][ci])
+    picks = [sub] if sub in allv else allv
+    results = []
+    for vn in picks:
+        tot = w["t"][ci][vn]
+        # atoms: (side, weight, kind, id) with kind "W" wanted, "A" avoided, "R" everything else
+        atoms, used = [], {"P": 0, "S": 0}
+        eks = set()
+        ok = True
+        for kind, group in (("W", want), ("A", avoid)):
+            for i, r in enumerate(group):
+                ent = ent_of(r)
+                if ent is None or vn not in ent:
+                    if kind == "W":
+                        ok = False         # a wanted stat that cannot roll here: this base never hits
+                    continue
+                ek, tiers = ent[vn]
+                eks.add(ek)
+                top = sorted(tiers, key=lambda t: -t[0])[:ntiers]
+                sel = sum(wt for lvl, wt in top if lvl <= ilvl)
+                allw = at(tiers)
+                used[r[3]] += allw
+                if sel > 0:
+                    atoms.append((r[3], sel, kind, i))
+                elif kind == "W":
+                    ok = False
+        if not ok or not any(a[2] == "W" for a in atoms):
+            results.append((0.0, 0.0, 0.0))
+            continue
+        tp = at(tot.get("", {}).get("P", [])) + sum(at(tot[e]["P"]) for e in eks if e and e in tot)
+        ts = at(tot.get("", {}).get("S", [])) + sum(at(tot[e]["S"]) for e in eks if e and e in tot)
+        T = tp + ts
+        side_tot = {"P": tp, "S": ts}
+        # weight of everything that is not one of the listed rows, per side (incl. their other tiers)
+        for sd in ("P", "S"):
+            atoms.append((sd, max(side_tot[sd] - sum(a[1] for a in atoms if a[0] == sd), 0), "R", -1))
+        wid = [a for a in atoms if a[2] == "W"]
+        need = {a[3] for a in wid}
+        n_need = len(want)
+        # in "all" mode every wanted row must be present; each must also have a qualifying atom
+        if mode == "all" and len({a[3] for a in wid}) < n_need:
+            results.append((0.0, 0.0, 0.0))
+            continue
+
+        def success(items):
+            if any(a[2] == "A" for a in items):
+                return False
+            got = {a[3] for a in items if a[2] == "W"}
+            return bool(got) if mode != "all" else got >= need
+
+        def opp(side):
+            return side_tot["S" if side == "P" else "P"]
+
+        q = qs = u = 0.0
+        for a in atoms:
+            if a[1] <= 0 or T <= 0:
+                continue
+            p1 = 0.5 * a[1] / T
+            if success([a]):
+                q += p1
+                qs += p1
+            elif a[2] != "A":
+                # smart augment: only when the open side can still finish the item
+                open_side = "S" if a[0] == "P" else "P"
+                wants_open = {b[3] for b in wid if b[0] == open_side}
+                if mode == "all":
+                    left = need - ({a[3]} if a[2] == "W" else set())
+                    trig = len(left) == 1 and bool(left & wants_open)
+                else:
+                    trig = bool(wants_open)
+                if trig and opp(a[0]) > 0:
+                    pa = sum(b[1] / opp(a[0]) * (1 if success([a, b]) else 0)
+                             for b in atoms if b[0] == open_side and b[1] > 0)
+                    qs += p1 * pa
+                    u += p1
+            if opp(a[0]) <= 0:
+                continue
+            for b in atoms:
+                if b[0] == a[0] or b[1] <= 0:
+                    continue
+                p2 = 0.5 * (a[1] / T) * (b[1] / opp(a[0]))
+                if success([a, b]):
+                    q += p2
+                    qs += p2
+        results.append((q, qs, u))
+    n = len(results)
+    q = sum(r[0] for r in results) / n
+    qs = sum(r[1] for r in results) / n
+    u = sum(r[2] for r in results) / n
+    out = {"q": q, "qs": qs, "u": u, "variants": n, "avg": n > 1}
+    if q > 0:
+        out["alts"] = 1 / q
+        out["alts90"] = math.log(0.1) / math.log(1 - q) if q < 1 else 1
+    if qs > 0:
+        out["s_alts"] = 1 / qs
+        out["s_augs"] = u / qs
+        out["s_alts90"] = math.log(0.1) / math.log(1 - qs) if qs < 1 else 1
+    if q <= 0 and qs <= 0:
+        out["error"] = ("This item type or base cannot roll that combination at item level "
+                        f"{ilvl}. Try a higher item level, T1 + T2, or another base type.")
+    return out
+
+
+def craft_min_ilvl(want, ntiers, mode, sub=""):
+    """(lowest item level that can roll the chosen tiers, item level of the very best tier), using
+    the item levels shown in the list. OR: the easiest wanted stat. AND: every wanted stat has to
+    be able to roll."""
+    lows, tops = [], []
+    for r in want:
+        ts = craft_ts(r, ntiers)
+        lv = [t[1] for t in ts if len(t) > 1 and isinstance(t[1], (int, float))]
+        if lv:
+            lows.append(min(lv))
+            tops.append(max(lv))
+    if not lows:
+        return None
+    return (max(lows), max(tops)) if mode == "all" else (min(lows), min(tops))
+
+
+def craft_example_item(cls, enchant, ilvl, want, mode, ntiers):
+    """A small made-up item showing roughly what a hit looks like (affix names and stat lines)."""
+    pre = [r for r in want if r[3] == "P"]
+    suf = [r for r in want if r[3] == "S"]
+    chosen = ([pre[0]] if pre else []) + ([suf[0]] if suf else []) if mode == "all" else want[:1]
+    names, lines = [], []
+    for r in chosen:
+        t = craft_ts(r, ntiers)[0]
+        names.append((r[3], craft_term_of(t)))
+        lines.append(t[0].split(" / ")[0])
+    special = {"Staves": "Staff", "Warstaves": "Warstaff", "Boots": "Boots", "Gloves": "Gloves"}
+    base = special.get(cls, cls[:-1] if cls.endswith("s") else cls)
+    p = next((n for sd, n in names if sd == "P"), "")
+    sx = next((n for sd, n in names if sd == "S"), "")
+    title = " ".join(x for x in (p, base, sx) if x)
+    head = ["Rarity: Magic", title, "--------", f"Item Level: {ilvl}"]
+    if enchant:
+        head.append(f"Enchant: {enchant}")
+    return "\n".join(head + ["--------"] + lines)
+
+
 def craft_all(r):
     """Every tier present on the row (a few rows, mostly essence mods, have no T1)."""
     return [t for t in (r[6], r[7] if len(r) > 7 else None) if t]
@@ -4730,6 +4899,178 @@ def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None
     return " ".join(out), uniq(shared)
 
 
+class CraftOddsWindow(tk.Toplevel):
+    """Small window beside the Item regex editor: an example item for the stats you picked and how
+    many Alterations / Augmentations it should take to roll one."""
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor = editor
+        self.title("Crafting odds")
+        self.configure(bg=BG)
+        self.resizable(True, True)
+        try:
+            self.attributes("-topmost", bool(editor.app.vars["on_top"].get()))
+        except Exception:
+            pass
+        self.minsize(330, 420)
+        root = tk.Frame(self, bg=BG)
+        root.pack(fill="both", expand=True, padx=12, pady=12)
+        root.columnconfigure(0, weight=1)
+        c1, f1 = builder_card(root, "EXAMPLE ITEM")
+        c1.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        f1.columnconfigure(0, weight=1)
+        self.ctx = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.ctx.grid(row=1, column=0, sticky="w", pady=(0, 6))
+        self.item = tk.Text(f1, height=8, width=34, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
+                            font=("Consolas", 10), padx=8, pady=6, highlightthickness=1,
+                            highlightbackground=BORDER, state="disabled")
+        self.item.grid(row=2, column=0, sticky="ew")
+        self.item.tag_configure("blue", foreground=BLUE)
+        self.item.tag_configure("muted", foreground=MUTED)
+        self.minl = tk.Label(f1, text="", bg=CARD, fg=GREEN, font=("Segoe UI Semibold", 10),
+                             anchor="w", justify="left", wraplength=300)
+        self.minl.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        c2, f2 = builder_card(root, "HOW MANY ORBS")
+        c2.grid(row=1, column=0, sticky="nsew")
+        root.rowconfigure(1, weight=1)
+        f2.columnconfigure(0, weight=1)
+        self.big = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 17),
+                            anchor="w", justify="left", wraplength=300)
+        self.big.grid(row=1, column=0, sticky="w")
+        self.sub = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.sub.grid(row=2, column=0, sticky="w", pady=(0, 10))
+        self.big2 = tk.Label(f2, text="", bg=CARD, fg=GREEN, font=("Segoe UI Semibold", 12),
+                             anchor="w", justify="left", wraplength=300)
+        self.big2.grid(row=3, column=0, sticky="w")
+        self.sub2 = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.sub2.grid(row=4, column=0, sticky="w", pady=(0, 10))
+        prices = ttk.Frame(f2, style="Card.TFrame")
+        prices.grid(row=5, column=0, sticky="ew", pady=(0, 6))
+        v = editor.app.vars
+        ttk.Label(prices, text="Your prices, in chaos:", style="Muted.TLabel").grid(
+            row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(prices, text="Alteration").grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Entry(prices, textvariable=v["c_price_alt"], width=7).grid(row=1, column=1, padx=(6, 14))
+        ttk.Label(prices, text="Augment").grid(row=1, column=2, sticky="w")
+        ttk.Entry(prices, textvariable=v["c_price_aug"], width=7).grid(row=1, column=3, padx=(6, 0))
+        for k in ("c_price_alt", "c_price_aug"):
+            v[k].trace_add("write", lambda *a: self._price_changed())
+        self.cost = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 10),
+                             anchor="w", justify="left", wraplength=300)
+        self.cost.grid(row=6, column=0, sticky="w", pady=(0, 8))
+        self.note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.note.grid(row=7, column=0, sticky="w")
+        self.protocol("WM_DELETE_WINDOW", self.withdraw)
+        self.after(120, self.place_beside)
+        self.update_view()
+
+    def place_beside(self):
+        try:
+            ed = self.editor
+            ed.update_idletasks()
+            self.update_idletasks()
+            w, h = max(self.winfo_reqwidth(), 340), max(self.winfo_reqheight(), 440)
+            x = ed.winfo_rootx() + ed.winfo_width() + 8
+            y = ed.winfo_rooty()
+            sw = self.winfo_screenwidth()
+            if x + w > sw - 8:
+                x = max(8, sw - w - 8)
+            self.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+
+    @staticmethod
+    def one_in(x):
+        if x < 10:
+            return f"{x:.1f}"
+        return f"{x:,.0f}"
+
+    def _price_changed(self):
+        job = getattr(self, "_pjob", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._pjob = self.after(300, self.update_view)
+
+    def _price(self, key):
+        try:
+            return float(str(self.editor.app.vars[key].get()).replace(",", ".").strip())
+        except Exception:
+            return None
+
+    def _text(self, widget, text):
+        widget.config(state="normal")
+        widget.delete("1.0", "end")
+        widget.insert("1.0", text)
+        widget.config(state="disabled")
+
+    def update_view(self):
+        ed = self.editor
+        try:
+            rows, states = ed._rows(), ed._states()
+            ntiers, mode = int(ed.tiers.get()), ed.mode.get()
+            ilvl = int(ed.ilvl.get())
+            sub = ed._cur_sub()
+            res = craft_calc(rows, states, ntiers, mode, ilvl, sub)
+            want = [r for r in rows if states.get(craft_row_key(r)) == "want"]
+        except Exception as e:
+            self.big.config(text="")
+            self.note.config(text=f"Could not work this out: {e}")
+            return
+        self.ctx.config(text=f"{ed.cls}" + (f" ({ed.enchant})" if ed.enchant else "") +
+                             f"  |  item level {ilvl}  |  {'ALL' if mode == 'all' else 'ANY ONE'} of the wanted stats")
+        if want:
+            self._text(self.item, craft_example_item(ed.cls, ed.enchant, ilvl, want, mode, ntiers))
+        else:
+            self._text(self.item, "Click stats in the list to Want them and an example item appears here.")
+        for lab in (self.big, self.sub, self.big2, self.sub2, self.cost, self.minl):
+            lab.config(text="")
+        mi = craft_min_ilvl(want, ntiers, mode, sub) if want else None
+        if mi:
+            lo, top = mi
+            txt = f"Minimum item level: {lo}"
+            if top != lo:
+                txt += f"   (the best tier needs {top})"
+            self.minl.config(text=txt, fg=GREEN if ilvl >= lo else RED)
+        if "error" in res and "alts" not in res and "s_alts" not in res:
+            self.big.config(text="-", fg=MUTED)
+            self.note.config(text=res["error"], foreground=RED if want else MUTED)
+            return
+        self.big.config(text=f"1 in {self.one_in(res['alts'])} Alterations", fg=ACCENT)
+        self.sub.config(text=f"Half of all attempts finish within about {self.one_in(res['alts'] * 0.693)} "
+                             f"Alterations, nine in ten within about {self.one_in(res['alts90'])}.")
+        if "s_alts" in res:
+            self.big2.config(text=f"With Smart augment: 1 in {self.one_in(res['s_alts'])} Alterations "
+                                  f"+ about {self.one_in(res['s_augs'])} Augments")
+            self.sub2.config(text=f"About {self.one_in(res['s_alts'] + res['s_augs'])} orbs in total per hit "
+                                  f"(Alterations plus Augments).")
+        pa, pg = self._price("c_price_alt"), self._price("c_price_aug")
+        if pa is not None:
+            if "s_alts" in res and pg is not None:
+                avg = res["s_alts"] * pa + res["s_augs"] * pg
+                safe = avg * res["s_alts90"] / res["s_alts"]
+                self.cost.config(text=f"Expected cost with Smart augment: about {avg:,.1f} chaos "
+                                      f"(budget {safe:,.1f} to be 90% sure)", fg=ACCENT)
+            else:
+                avg = res["alts"] * pa
+                safe = res["alts90"] * pa
+                self.cost.config(text=f"Expected cost with Alterations only: about {avg:,.1f} chaos "
+                                      f"(budget {safe:,.1f} to be 90% sure)", fg=ACCENT)
+        else:
+            self.cost.config(text="Type your Alteration price above to see the cost in chaos.",
+                             fg=MUTED)
+        notes = ["An estimate from the game's mod weights. It assumes an Alteration gives one or two "
+                 "mods equally often, and counts only the tiers you chose (T1 only / T1 + T2)."]
+        if res.get("avg"):
+            notes.append("Pick a base type in the drop-down for exact odds; this averages all of them.")
+        if mode == "all" and len(want) > 1:
+            notes.append("AND needs one prefix and one suffix on the same item, which is why it is much rarer.")
+        self.note.config(text=" ".join(notes), foreground=MUTED)
+
+
 class CraftRegexEditor(tk.Toplevel):
     """Item regex editor: pick an item type, click the stats you want or want to avoid, and
     send the finished regex to the crafting tab."""
@@ -4767,6 +5108,7 @@ class CraftRegexEditor(tk.Toplevel):
         self._load_class(self.cls, self.enchant)
         self.search_var.trace_add("write", lambda *a: self._refresh())
         self.protocol("WM_DELETE_WINDOW", self._close)
+        self.odds = CraftOddsWindow(self)
 
     # ---------- state ----------
     def _bucket(self):
@@ -4782,8 +5124,35 @@ class CraftRegexEditor(tk.Toplevel):
                                 "ilvl": int(self.ilvl.get())}
         self.app._save_config(quiet=True)
 
+    def _update_odds(self):
+        ow = getattr(self, "odds", None)
+        if ow is None:
+            return
+        try:
+            if ow.winfo_exists():
+                ow.update_view()
+        except Exception:
+            pass
+
+    def show_odds(self):
+        ow = getattr(self, "odds", None)
+        try:
+            if ow is not None and ow.winfo_exists():
+                ow.deiconify()
+                ow.lift()
+                ow.update_view()
+                return
+        except Exception:
+            pass
+        self.odds = CraftOddsWindow(self)
+
     def _close(self):
         self._save()
+        try:
+            if getattr(self, "odds", None) is not None:
+                self.odds.destroy()
+        except Exception:
+            pass
         self.destroy()
 
     # ---------- UI ----------
@@ -4901,6 +5270,7 @@ class CraftRegexEditor(tk.Toplevel):
         self.count_lbl = ttk.Label(opts, text="0 / 250", style="Muted.TLabel")
         self.count_lbl.pack(side="left", padx=(16, 0))
         tipped(opts, ttk.Button, 'Clears the selected stats and the regex.', text="Clear", command=self._clear).pack(side="left", padx=(16, 0))
+        tipped(opts, ttk.Button, 'Opens the odds window: an example item and how many Alterations and Augmentations your picked stats should take.', text="Odds window", command=self.show_odds).pack(side="left", padx=(8, 0))
         self.rx_box = tk.Text(rf, height=3, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
                               font=("Consolas", 10), padx=8, pady=6, highlightthickness=1,
                               highlightbackground=BORDER)
@@ -5172,6 +5542,7 @@ class CraftRegexEditor(tk.Toplevel):
                                     "with Ctrl+Alt+C to see them.")
         self._current = rx
         self._save()
+        self._update_odds()
 
     def _send(self, var):
         if not getattr(self, "_current", ""):
