@@ -246,6 +246,72 @@ del "%~f0"
 
 
 # =====================================================================
+#  LAYOUT HELPERS
+# =====================================================================
+def fit_window(win, width, height, min_w=720, min_h=520):
+    """Size a window to the wanted size, but never larger than the screen, and centre it."""
+    try:
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+    except Exception:
+        win.geometry(f"{width}x{height}")
+        return
+    w = max(min_w if sw >= min_w + 40 else sw - 40, min(width, sw - 40))
+    h = max(min_h if sh >= min_h + 100 else sh - 100, min(height, sh - 100))
+    x, y = max((sw - w) // 2, 0), max((sh - h) // 3, 0)
+    win.geometry(f"{w}x{h}+{x}+{y}")
+    win.minsize(min(min_w, w), min(min_h, h))
+
+
+class ScrollFrame(tk.Frame):
+    """A frame whose content scrolls vertically when the window is too short for it, instead
+    of being cut off. Put widgets in .inner."""
+
+    def __init__(self, parent):
+        super().__init__(parent, bg=BG)
+        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, borderwidth=0)
+        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.vbar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner = tk.Frame(self.canvas, bg=BG)
+        self._win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self._bar_on = False
+        self.inner.bind("<Configure>", self._fit)
+        self.canvas.bind("<Configure>", self._fit)
+        self.bind_all("<MouseWheel>", self._wheel, add="+")
+
+    def _fit(self, event=None):
+        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        rh = self.inner.winfo_reqheight()
+        self.canvas.itemconfigure(self._win, width=w, height=max(h, rh))
+        self.canvas.configure(scrollregion=(0, 0, w, max(h, rh)))
+        need = rh > h + 2
+        if need and not self._bar_on:
+            self.vbar.pack(side="right", fill="y")
+            self._bar_on = True
+        elif not need and self._bar_on:
+            self.vbar.pack_forget()
+            self._bar_on = False
+            self.canvas.yview_moveto(0)
+
+    def _wheel(self, event):
+        if not self._bar_on:
+            return
+        try:
+            w = self.winfo_containing(event.x_root, event.y_root)
+        except Exception:
+            return
+        # only react when the pointer is over this frame; lists, text boxes and
+        # drop-downs keep their own scrolling
+        if w is not None and w.winfo_class() in ("Text", "Treeview", "Listbox", "TCombobox", "TSpinbox"):
+            return
+        node = w
+        while node is not None and node is not self:
+            node = getattr(node, "master", None)
+        if node is self:
+            self.canvas.yview_scroll(int(-event.delta / 120), "units")
+
+
+# =====================================================================
 #  CRAFTING TAB  (alteration spam, then an optional follow-up orb)
 # =====================================================================
 CRAFT_ACTIONS = (
@@ -282,15 +348,24 @@ class CraftTab(ttk.Frame):
     def _build(self):
         app = self.app
         self.configure(style="TFrame")
-        root = tk.Frame(self, bg=BG)
-        root.pack(fill="both", expand=True, padx=18, pady=14)
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
         root.columnconfigure(1, weight=1)
-        root.rowconfigure(0, weight=1)
+        root.rowconfigure(1, weight=1)
+
+        head = tk.Frame(root, bg=BG)
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
+        ttk.Label(head, text="Alteration Crafting", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(head, text="Spams Alteration orbs on one magic item until it matches your regex, then "
+                             "finishes it your way.  F9 = start   |   F8 = stop   |   F10 = pause",
+                  style="Sub.TLabel").pack(anchor="w")
 
         left = tk.Frame(root, bg=BG)
-        left.grid(row=0, column=0, sticky="ns", padx=(0, 14))
+        left.grid(row=1, column=0, sticky="ns", padx=(0, 14))
         right = tk.Frame(root, bg=BG)
-        right.grid(row=0, column=1, sticky="nsew")
+        right.grid(row=1, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
         right.rowconfigure(3, weight=1)
 
@@ -341,7 +416,7 @@ class CraftTab(ttk.Frame):
         top = ttk.Frame(f3, style="Card.TFrame")
         top.grid(row=1, column=0, sticky="ew")
         ttk.Label(top, text="Spam Alterations until the item matches:").pack(side="left")
-        ttk.Button(top, text="Item regex editor...", command=self.open_editor).pack(side="right")
+        ttk.Button(top, text="Item regex editor...", style="Accent.TButton", command=self.open_editor).pack(side="right")
         ttk.Entry(f3, textvariable=self.vars["c_regex"], font=("Consolas", 10)).grid(
             row=2, column=0, sticky="ew", pady=(4, 8))
         ttk.Label(f3, text="Then:").grid(row=3, column=0, sticky="w")
@@ -777,8 +852,7 @@ class App(tk.Tk):
         super().__init__()
         self.title(f"PoE Map Chaos Roller {APP_VERSION}")
         self.configure(bg=BG)
-        self.geometry("1000x940")
-        self.minsize(940, 860)
+        fit_window(self, 1020, 940, 900, 560)
 
         self.q = queue.Queue()
         self.stop_event = threading.Event()
@@ -825,11 +899,21 @@ class App(tk.Tk):
         s.configure("TLabel", background=CARD, foreground=TEXT)
         s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=("Segoe UI", 9))
         s.configure("Title.TLabel", background=CARD, foreground=ACCENT,
-                    font=("Segoe UI Semibold", 11))
+                    font=("Segoe UI Semibold", 10))
         s.configure("Head.TLabel", background=BG, foreground=TEXT,
                     font=("Segoe UI Semibold", 16))
         s.configure("Sub.TLabel", background=BG, foreground=MUTED)
-        s.configure("TEntry", fieldbackground=FIELD, foreground=TEXT, insertcolor=TEXT, padding=5)
+        s.configure("TEntry", fieldbackground=FIELD, foreground=TEXT, insertcolor=TEXT, padding=6)
+        s.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+              darkcolor=[("focus", ACCENT)])
+        s.map("TSpinbox", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+              darkcolor=[("focus", ACCENT)])
+        s.map("TCombobox", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+              darkcolor=[("focus", ACCENT)])
+        s.configure("Accent.TButton", background="#3a2f1b", foreground=ACCENT, padding=(12, 6),
+                    borderwidth=1, bordercolor=ACCENT, focusthickness=0)
+        s.map("Accent.TButton", background=[("active", "#4d3d22"), ("disabled", CARD)],
+              foreground=[("disabled", MUTED)])
         s.configure("TSpinbox", fieldbackground=FIELD, foreground=TEXT, insertcolor=TEXT,
                     arrowcolor=MUTED, padding=4)
         s.configure("TCheckbutton", background=CARD, foreground=TEXT)
@@ -864,7 +948,7 @@ class App(tk.Tk):
                     bordercolor=BORDER, rowheight=24, borderwidth=0)
         s.map("Treeview", background=[("selected", "#3d5a80")], foreground=[("selected", TEXT)])
         s.configure("Treeview.Heading", background=CARD, foreground=ACCENT, relief="flat",
-                    font=("Segoe UI Semibold", 10))
+                    font=("Segoe UI Semibold", 10), padding=(6, 6))
         s.map("Treeview.Heading", background=[("active", BORDER)])
         s.configure("Vertical.TScrollbar", background=FIELD, troughcolor=CARD, arrowcolor=MUTED,
                     bordercolor=CARD)
@@ -941,8 +1025,9 @@ class App(tk.Tk):
     def _build_ui(self):
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True)
-        map_tab = tk.Frame(self.tabs, bg=BG)
-        self.tabs.add(map_tab, text="  Map chaos  ")
+        map_scroll = ScrollFrame(self.tabs)
+        map_tab = map_scroll.inner
+        self.tabs.add(map_scroll, text="  Map chaos  ")
         self.craft = CraftTab(self.tabs, self)
         self.tabs.add(self.craft, text="  Alteration crafting  ")
         root = tk.Frame(map_tab, bg=BG)
@@ -955,6 +1040,8 @@ class App(tk.Tk):
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
         ttk.Label(head, text="Map Chaos Roller", style="Head.TLabel").pack(anchor="w")
+        tk.Label(head, text=f"v{APP_VERSION}", bg=BG, fg=MUTED, font=("Segoe UI", 9)
+                 ).place(relx=1.0, y=2, anchor="ne")
         ttk.Label(head, text="Rolls a rare map with chaos orbs until it matches your regex.  "
                              "F9 = start   |   F8 = stop   |   mouse to screen corner = abort",
                   style="Sub.TLabel").pack(anchor="w")
@@ -1070,7 +1157,7 @@ class App(tk.Tk):
         self.regex_text.bind("<KeyRelease>", lambda e: self._check_regex())
         self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
         self.regex_status.grid(row=3, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(f3, text="Regex builder...", command=self.open_builder).grid(
+        ttk.Button(f3, text="Regex builder...", style="Accent.TButton", command=self.open_builder).grid(
             row=3, column=3, sticky="e", pady=(8, 0), padx=(0, 6))
         ttk.Button(f3, text="Test on clipboard", command=self.test_clipboard).grid(
             row=3, column=4, sticky="e", pady=(8, 0), padx=(0, 6))
@@ -2923,8 +3010,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.app = app
         self.title("Map Regex Builder")
         self.configure(bg=BG)
-        self.geometry("1140x860")
-        self.minsize(1000, 740)
+        fit_window(self, 1140, 860, 960, 560)
         try:
             self.attributes("-topmost", bool(app.vars["on_top"].get()))
         except Exception:
@@ -3608,8 +3694,7 @@ class CraftRegexEditor(tk.Toplevel):
         self.app, self.craft = app, craft
         self.title("Item Regex Editor")
         self.configure(bg=BG)
-        self.geometry("1180x820")
-        self.minsize(980, 700)
+        fit_window(self, 1180, 820, 960, 560)
         try:
             self.attributes("-topmost", bool(app.vars["on_top"].get()))
         except Exception:
@@ -3743,9 +3828,9 @@ class CraftRegexEditor(tk.Toplevel):
         self.note.grid(row=3, column=0, sticky="w")
         btns = ttk.Frame(rf, style="Card.TFrame")
         btns.grid(row=4, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(btns, text="Use as target regex", command=lambda: self._send("c_regex")
+        ttk.Button(btns, text="Use as target regex", style="Accent.TButton", command=lambda: self._send("c_regex")
                    ).pack(side="left")
-        ttk.Button(btns, text="Use as final regex", command=lambda: self._send("c_final_regex")
+        ttk.Button(btns, text="Use as final regex", style="Accent.TButton", command=lambda: self._send("c_final_regex")
                    ).pack(side="left", padx=6)
         ttk.Button(btns, text="Copy", command=self._copy).pack(side="left")
 
