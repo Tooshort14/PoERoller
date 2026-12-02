@@ -272,7 +272,7 @@ CRAFT_ACTION_TIPS = {
     "regal_exalt": "Regal the item, then add one more mod with an Exalted orb.",
     "annul": "Use an Annulment orb once and check the result against the final regex.",
     "annul_to": "Annul up to twice until the item matches the final regex. If the wanted mod is lost, it goes back to Alterations.",
-    "scour": "Scour the matching item back to Normal.",
+    "scour": "Keeps the match, then Scours the item back to Normal, Transmutes it and spams Alterations again. Repeats until the Scouring Max is reached (then it moves to the next item) or you press Stop.",
 }
 EXTRA_TIPS = {
     "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
@@ -500,7 +500,7 @@ CRAFT_ACTIONS = (
     ("regal_exalt", "Use a Regal orb, then an Exalted orb, then stop"),
     ("annul", "Use an Annulment orb, then check"),
     ("annul_to", "Annul only to this regex (Annul until the final regex matches)"),
-    ("scour", "Use a Scouring orb, then stop"),
+    ("scour", "Use a Scouring orb, then Transmute and start over"),
 )
 CRAFT_ORB_LABEL = {"trans": "Transmutation", "alt": "Alteration", "augment": "Augmentation",
                    "regal": "Regal", "annul": "Annulment", "scour": "Scouring", "exalt": "Exalted"}
@@ -729,7 +729,7 @@ class CraftTab(ttk.Frame):
         c1.pack(fill="x", pady=(0, 12))
         _mx = ttk.Label(f1, text="Max", style="Muted.TLabel")
         _mx.grid(row=0, column=6, padx=(10, 0), sticky="e")
-        Tooltip(_mx, "The most of that orb used on ONE item. When reached, that item is given up on and the run moves on.")
+        Tooltip(_mx, "The most of that orb used on ONE item. When reached, that item is given up on and the run moves on. For Scouring with \"Scour and start over\", it is how many hits to collect before moving on.")
         rows = (("Transmutation orb", "c_trans_x", "c_trans_y", "c_max_trans"),
                 ("Alteration orb", "c_alt_x", "c_alt_y", "c_max"),
                 ("Augmentation orb", "c_aug_x", "c_aug_y", "c_max_aug"),
@@ -1510,9 +1510,13 @@ class CraftTab(ttk.Frame):
                 return False          # nothing missing, or more than one orb could fix
             return open_side in smart["sides"].get(id(unsat[0]), set())
 
+        prep_on = bool(cfg.get("prep")) or cfg["action"] == "scour"
+        hits = [0]
+
         def craft_one(pos, label, cell, single):
             """Work on one item. Returns (code, detail); see CRAFT_OUTCOME."""
             cur["pos"], cur["cell"] = pos, cell
+            hits[0] = 0
             cur["ic"] = {k: 0 for k in CRAFT_COUNT_KEYS}
             last, stalls = None, 0
             try:
@@ -1527,11 +1531,11 @@ class CraftTab(ttk.Frame):
                     put("item", text)
                     rar = craft_rarity(text)
                     if rar != "Magic":
-                        if cfg["prep"] and rar == "Normal":
+                        if prep_on and rar == "Normal":
                             put("status", "TRANSMUTING", ACCENT, f"{label}: Normal item, using a Transmutation orb.")
                             use("trans")
                             continue
-                        if cfg["prep"] and rar == "Rare":
+                        if prep_on and rar == "Rare":
                             put("status", "SCOURING", ACCENT, f"{label}: Rare item, Scouring it first.")
                             use("scour")
                             continue
@@ -1556,11 +1560,27 @@ class CraftTab(ttk.Frame):
                         if act == "stop":
                             matched.append((label, text))
                             return "match", f"{label}: target hit after {cur['ic']['alt']} Alterations."
-                        if act in ("regal", "regal_exalt", "scour"):
-                            orb = "scour" if act == "scour" else "regal"
-                            put("status", CRAFT_ORB_LABEL[orb].upper(), ACCENT,
-                                f"{label}: target hit. Using a {CRAFT_ORB_LABEL[orb]} orb.")
-                            use(orb)
+                        if act == "scour":
+                            # keep the hit, scour it, and start over from Transmute
+                            hits[0] += 1
+                            matched.append((label, text))
+                            put("log", f"{label}: hit #{hits[0]} after {cur['ic']['alt']} Alterations. "
+                                       f"Scouring and starting over.", GREEN)
+                            if cur["ic"]["scour"] >= cfg["max"]["scour"]:
+                                return "match", (f"{label}: {hits[0]} hit(s) found. Scouring limit "
+                                                 f"({cfg['max']['scour']}) reached.")
+                            put("status", "SCOURING", ACCENT,
+                                f"{label}: hit #{hits[0]}. Scouring, then starting over.")
+                            use("scour")
+                            for k_ in cur["ic"]:
+                                if k_ != "scour":
+                                    cur["ic"][k_] = 0
+                            last, stalls = None, 0
+                            continue
+                        if act in ("regal", "regal_exalt"):
+                            put("status", "REGAL", ACCENT,
+                                f"{label}: target hit. Using a Regal orb.")
+                            use("regal")
                             if act == "regal_exalt":
                                 use("exalt")
                             after = read()
@@ -1568,7 +1588,7 @@ class CraftTab(ttk.Frame):
                                 put("item", after)
                                 matched.append((label, after))
                             return "done", (f"{label}: target hit after {cur['ic']['alt']} Alterations. "
-                                            f"{CRAFT_ORB_LABEL[orb]} orb"
+                                            f"Regal orb"
                                             f"{' and Exalted orb' if act == 'regal_exalt' else ''} used.")
                         if act == "annul_to":
                             # Annul until the final regex matches. A magic item has at most two
