@@ -2995,7 +2995,7 @@ class MapRegexBuilder(tk.Toplevel):
         left.grid(row=1, column=0, sticky="nsew", padx=(0, 12))
         left.rowconfigure(0, weight=1)
         left.columnconfigure(0, weight=1)
-        lc, lf = builder_card(left, "MODIFIERS   (click the Pick column to cycle: Avoid, Want, none)")
+        lc, lf = builder_card(left, "MODIFIERS   (click a row to Avoid it, right-click to Want it, click again to clear)")
         lc.grid(row=0, column=0, sticky="nsew")
         lf.rowconfigure(2, weight=1)
         lf.columnconfigure(0, weight=1)
@@ -3028,6 +3028,7 @@ class MapRegexBuilder(tk.Toplevel):
         sb.grid(row=2, column=1, sticky="ns")
         self.tree.bind("<<TreeviewSelect>>", self._show_details)
         self.tree.bind("<Button-1>", self._on_click)
+        self.tree.bind("<Button-3>", self._on_rclick)
 
         btns = ttk.Frame(lf, style="Card.TFrame")
         btns.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
@@ -3189,20 +3190,31 @@ class MapRegexBuilder(tk.Toplevel):
             self._refresh_list()
         self._after_change()
 
-    def _on_click(self, event):
-        if self.tree.identify_region(event.x, event.y) != "cell":
-            return
-        if self.tree.identify_column(event.x) != "#1":
-            return
+    def _click_toggle(self, event, state):
+        """Click anywhere on a row to add it (state), click again to remove it. Hold Ctrl or
+        Shift to select several rows without changing them."""
+        if event.state & 0x0005:   # Shift or Control held
+            return None
+        if self.tree.identify_region(event.x, event.y) not in ("cell", "tree"):
+            return None
         iid = self.tree.identify_row(event.y)
         if not iid:
-            return
+            return None
         if iid not in self.iid_key:
             return "break"
         cur = self.state_of.get(self.iid_key.get(iid))
-        nxt = {None: "avoid", "avoid": "want", "want": None}[cur]
-        self._apply_states([iid], nxt)
+        self._apply_states([iid], None if cur == state else state)
+        try:
+            self.tree.selection_set(iid)
+        except Exception:
+            pass   # the list was rebuilt (Selected only filter)
         return "break"
+
+    def _on_click(self, event):
+        return self._click_toggle(event, "avoid")
+
+    def _on_rclick(self, event):
+        return self._click_toggle(event, "want")
 
     def _set_selected(self, state):
         self._apply_states(list(self.tree.selection()), state)
@@ -3665,7 +3677,7 @@ class CraftRegexEditor(tk.Toplevel):
         right.columnconfigure(0, weight=1)
         right.rowconfigure(0, weight=1)
 
-        sc, sf = builder_card(right, "STATS   (click the Pick column: Want, Avoid, none)")
+        sc, sf = builder_card(right, "STATS   (click a row to Want it, right-click to Avoid it, click again to clear)")
         sc.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
         sf.rowconfigure(3, weight=1)
         sf.columnconfigure(0, weight=1)
@@ -3701,6 +3713,7 @@ class CraftRegexEditor(tk.Toplevel):
         self.tree.grid(row=3, column=0, sticky="nsew")
         sb.grid(row=3, column=1, sticky="ns")
         self.tree.bind("<Button-1>", self._on_click)
+        self.tree.bind("<Button-3>", self._on_rclick)
 
         rc, rf = builder_card(right, "REGEX")
         rc.grid(row=1, column=0, sticky="ew")
@@ -3846,17 +3859,18 @@ class CraftRegexEditor(tk.Toplevel):
                 self._range(t2) if self.tiers.get() == 2 else "",
                 craft_all(r)[0][0].split(" / ")[0])
 
-    def _on_click(self, event):
+    def _click_toggle(self, event, state):
+        """Click anywhere on a row to add it (state), click again to remove it."""
         if self.tree.identify_region(event.x, event.y) != "cell":
-            return
-        if self.tree.identify_column(event.x) != "#1":
-            return
+            return None
         iid = self.tree.identify_row(event.y)
+        if not iid:
+            return None
         k = self.iid_key.get(iid)
         if not k:
             return "break"
         states = self._states()
-        nxt = {None: "want", "want": "avoid", "avoid": None}[states.get(k)]
+        nxt = None if states.get(k) == state else state
         if nxt:
             states[k] = nxt
         else:
@@ -3865,6 +3879,12 @@ class CraftRegexEditor(tk.Toplevel):
         self.tree.item(iid, values=self._values(r, nxt), tags=((nxt,) if nxt else ()))
         self._regen()
         return "break"
+
+    def _on_click(self, event):
+        return self._click_toggle(event, "want")
+
+    def _on_rclick(self, event):
+        return self._click_toggle(event, "avoid")
 
     def _clear(self):
         self.sel[self._bucket()] = {}
