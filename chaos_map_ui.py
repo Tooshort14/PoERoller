@@ -1,5 +1,5 @@
 """
-PoE Map Chaos Roller - GUI version
+PoE Roller - GUI version
 Install:  pip install pyautogui pyperclip pynput
 Run:      python chaos_map_ui.py   (admin terminal recommended)
 """
@@ -4449,7 +4449,7 @@ class SettingsTab(ttk.Frame):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title(f"PoE Map Chaos Roller {APP_VERSION}")
+        self.title(f"PoE Roller {APP_VERSION}")
         self.configure(bg=BG)
         fit_window(self, 1020, 940, 900, 560)
 
@@ -4679,7 +4679,7 @@ class App(tk.Tk):
         # header
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
-        ttk.Label(head, text="Map Chaos Roller", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(head, text="PoE Roller", style="Head.TLabel").pack(anchor="w")
         tk.Label(head, text=f"v{APP_VERSION}", bg=BG, fg=MUTED, font=("Segoe UI", 9)
                  ).place(relx=1.0, y=2, anchor="ne")
         ttk.Label(head, text="Rolls a rare map with chaos orbs until it matches your regex.  "
@@ -4986,7 +4986,7 @@ class App(tk.Tk):
     # ---------- first run and error handling ----------
     def _show_welcome(self):
         messagebox.showinfo(
-            "Welcome to the PoE Map Chaos Roller",
+            "Welcome to the PoE Roller",
             "Quick start\n\n"
             "1. In Path of Exile use Windowed Fullscreen, open your stash, and put your maps "
             "in your inventory.\n"
@@ -6036,7 +6036,7 @@ class App(tk.Tk):
     def _export_settings(self):
         self._save_config(quiet=True)
         path = filedialog.asksaveasfilename(parent=self, defaultextension=".json",
-                                            initialfile="MapChaosRoller-settings.json",
+                                            initialfile="PoERoller-settings.json",
                                             filetypes=[("Settings file", "*.json")])
         if not path:
             return
@@ -11907,7 +11907,7 @@ if __name__ == "__main__":
         try:
             _root = tk.Tk()
             _root.withdraw()
-            messagebox.showerror("PoE Map Chaos Roller",
+            messagebox.showerror("PoE Roller",
                                  f"The program hit an error and had to close.\n\nDetails were saved to:\n{CRASH_FILE}")
         except Exception:
             pass
