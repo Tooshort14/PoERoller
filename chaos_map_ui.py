@@ -2586,6 +2586,8 @@ def horti_essences():
     if not _ess_cache:
         out = []
         for i, e in enumerate(horti_data().get("ess", [])):
+            if not e[0].startswith("Deafening"):
+                continue          # only Deafening essences are worth using
             note = f"Item level limit in the game data: {e[1]}." if e[1] else ""
             out.append({"group": "Essence", "text": e[0], "cost": {}, "model": ("essence", i), "note": note})
         _ess_cache["l"] = out
@@ -2658,7 +2660,141 @@ class SearchCombo(ttk.Combobox):
         self.bind("<<ComboboxSelected>>", self._picked, add="+")
         self.bind("<KeyRelease>", self._typed, add="+")
         self.bind("<Return>", self._enter, add="+")
-        self.bind("<FocusOut>", self._leave, add="+")
+        self.bind("<FocusOut>", self._focus_out, add="+")
+        self.bind("<ButtonPress-1>", self._click, add="+")
+        self.bind("<Down>", self._down, add="+")
+        self.bind("<Up>", self._up, add="+")
+        self.bind("<Escape>", self._esc, add="+")
+        self._pop = None
+        self._lb = None
+        self._shown = []
+
+    # ---- own drop-down: the entry keeps the keyboard, so typing narrows the list while it is open ----
+    def _is_open(self):
+        try:
+            return self._pop is not None and bool(self._pop.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _click(self, event):
+        if event.x >= self.winfo_width() - 24:
+            if self._is_open():
+                self._close()
+            else:
+                self._open(everything=True)
+            return "break"
+
+    def _down(self, event):
+        if not self._is_open():
+            self._open(everything=False)
+        else:
+            self._move(1)
+        return "break"
+
+    def _up(self, event):
+        if self._is_open():
+            self._move(-1)
+            return "break"
+
+    def _esc(self, event):
+        if self._is_open():
+            self._close()
+            return "break"
+
+    def _open(self, everything=False):
+        self._close()
+        self.focus_set()
+        pop = tk.Toplevel(self)
+        pop.overrideredirect(True)
+        try:
+            pop.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        frame = tk.Frame(pop, bg=ACCENT, padx=1, pady=1)
+        frame.pack(fill="both", expand=True)
+        lb = tk.Listbox(frame, bg=FIELD, fg=TEXT, selectbackground=ACCENT, selectforeground=BG,
+                        activestyle="none", exportselection=False, borderwidth=0, highlightthickness=0,
+                        font=("Segoe UI", 10))
+        sb = ttk.Scrollbar(frame, orient="vertical", command=lb.yview)
+        lb.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        lb.pack(side="left", fill="both", expand=True)
+        lb.bind("<ButtonRelease-1>", self._lb_pick)
+        lb.bind("<Motion>", self._lb_hover)
+        self._pop, self._lb = pop, lb
+        self._refill(everything)
+        self.winfo_toplevel().bind("<ButtonPress-1>", self._outside, add="+")
+
+    def _refill(self, everything=False):
+        if not self._is_open():
+            return
+        items = list(self._all) if everything else self._matches()
+        self._shown = items
+        lb = self._lb
+        lb.delete(0, "end")
+        for v in items:
+            lb.insert("end", v)
+        cur = self.get()
+        if everything and cur in items:
+            i = items.index(cur)
+            lb.selection_set(i)
+            lb.see(i)
+        elif items:
+            lb.selection_set(0)
+        rows = max(1, min(14, len(items)))
+        lb.configure(height=rows)
+        self.update_idletasks()
+        w = max(self.winfo_width(), 260)
+        self._pop.geometry(f"{w}x{rows * 21 + 4}+{self.winfo_rootx()}+{self.winfo_rooty() + self.winfo_height()}")
+
+    def _move(self, d):
+        lb = self._lb
+        if not lb or not self._shown:
+            return
+        sel = lb.curselection()
+        i = (sel[0] if sel else -1) + d
+        i = max(0, min(len(self._shown) - 1, i))
+        lb.selection_clear(0, "end")
+        lb.selection_set(i)
+        lb.see(i)
+
+    def _lb_hover(self, event):
+        i = self._lb.nearest(event.y)
+        if 0 <= i < len(self._shown):
+            self._lb.selection_clear(0, "end")
+            self._lb.selection_set(i)
+
+    def _lb_pick(self, event):
+        i = self._lb.nearest(event.y)
+        if 0 <= i < len(self._shown):
+            self._choose(self._shown[i])
+
+    def _choose(self, text):
+        self.set(text)
+        self._good = text
+        self._close()
+        self.icursor("end")
+        self.event_generate("<<ComboboxSelected>>")
+
+    def _close(self):
+        pop, self._pop, self._lb = self._pop, None, None
+        if pop is not None:
+            try:
+                pop.destroy()
+            except tk.TclError:
+                pass
+
+    def _outside(self, event):
+        if not self._is_open():
+            return
+        w = event.widget
+        if w is self or str(w).startswith(str(self._pop)):
+            return
+        self._close()
+
+    def _focus_out(self, event=None):
+        self.after(150, lambda: (self._close() if self._is_open() and self.focus_get() is not self else None))
+        self._leave(event)
 
     def configure(self, cnf=None, **kw):
         if isinstance(cnf, dict):
@@ -2692,8 +2828,18 @@ class SearchCombo(ttk.Combobox):
             return
         m = self._matches()
         ttk.Combobox.configure(self, values=m or self._all)
+        if not self._is_open():
+            self._open(everything=False)
+        else:
+            self._refill(everything=False)
 
     def _enter(self, event):
+        if self._is_open():
+            sel = self._lb.curselection()
+            if sel and sel[0] < len(self._shown):
+                self._choose(self._shown[sel[0]])
+                return "break"
+            self._close()
         t = self.get()
         if t in self._all:
             self._good = t
