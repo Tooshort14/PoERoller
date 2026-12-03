@@ -1122,12 +1122,10 @@ class CraftTab(ttk.Frame):
         # settings
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
-        app._spin_row(f2, 1, "Delay min (s)", "delay_min", 0.03, 2.0, 0.01)
-        app._spin_row(f2, 2, "Delay max (s)", "delay_max", 0.05, 3.0, 0.01)
-        app._spin_row(f2, 3, "Stall limit", "stall_limit", 2, 20, 1)
-        app._spin_row(f2, 4, "Start countdown (s)", "start_delay", 1, 30, 1)
+        app._spin_row(f2, 1, "Stall limit", "stall_limit", 2, 20, 1)
         ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
-                  text="These four are shared with the Map chaos tab."
+                  text="The stall limit is shared with the Map chaos tab. Delays and countdown are in "
+                       "the Settings tab."
                   ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
         extras = (
             ("c_smart", "Smart augment",
@@ -1140,9 +1138,6 @@ class CraftTab(ttk.Frame):
              "Transmuted. Off = only Magic items are crafted."),
             ("c_orb_check", "Check my orbs before starting",
              "Reads each orb's stack size and checks the position is on the right orb."),
-            ("focus_guard", "Only run while Path of Exile is the active window",
-             "Waits when you switch to another window, so clicks never land elsewhere."),
-            ("alert_on", "Sound and taskbar flash when a run finishes", ""),
         )
         r = 6
         for var, text, note in extras:
@@ -2806,7 +2801,6 @@ class HortiTab(ttk.Frame):
                  "lifeforce or craft uses, or the click is missing)."),
                 ("Delay after craft (s)", "h_delay", 0.05, 5.0, 0.05,
                  "Pause after each click so the station can update the item."),
-                ("Start countdown (s)", "start_delay", 1, 30, 1, ""),
                 ("Need at least", "h_settle", 0, 6, 1,
                  "How many of the quoted terms must match. 0 = all of them."))
         for i, (lab, key, lo, hi, st, tp) in enumerate(rows, start=1):
@@ -2816,9 +2810,7 @@ class HortiTab(ttk.Frame):
             ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="e", padx=(30, 0))
         r = 6
-        for var, text in (("h_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),
-                          ("focus_guard", "Only run while Path of Exile is the active window"),
-                          ("alert_on", "Sound and taskbar flash when a run finishes")):
+        for var, text in (("h_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),):
             tipped(f2, ttk.Checkbutton, HORTI_TIPS[var], text=text, variable=self.vars[var]
                    ).grid(row=r, column=0, columnspan=6, sticky="w", pady=(8 if r == 6 else 2, 0))
             r += 1
@@ -3388,9 +3380,6 @@ class EssenceTab(HortiTab):
         rows = (("Max essences", "e_max", 1, 100000, 10, "The most essences to use in one run."),
                 ("Stall limit", "e_stall", 2, 50, 1, "Stops when the item has not changed after this many "
                  "tries in a row (usually out of essences or scours, or a missed click)."),
-                ("Delay min (s)", "delay_min", 0.03, 2.0, 0.01, ""),
-                ("Delay max (s)", "delay_max", 0.05, 3.0, 0.01, ""),
-                ("Start countdown (s)", "start_delay", 1, 30, 1, ""),
                 ("Need at least", "e_settle", 0, 6, 1, "How many of the quoted terms must match. 0 = all."))
         for i, (lab, key, lo, hi, st, tp) in enumerate(rows, start=1):
             ttk.Label(f2, text=lab).grid(row=i, column=0, sticky="w", pady=3)
@@ -3410,9 +3399,7 @@ class EssenceTab(HortiTab):
                               "For Deafening essences, which reforge a Rare item.")):
             tipped(mf, ttk.Radiobutton, tp, text=txt, value=val, variable=self.vars["e_mode"]).pack(anchor="w")
         r = 9
-        for var, text in (("e_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),
-                          ("focus_guard", "Only run while Path of Exile is the active window"),
-                          ("alert_on", "Sound and taskbar flash when a run finishes")):
+        for var, text in (("e_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),):
             tipped(f2, ttk.Checkbutton, HORTI_TIPS.get(var, HORTI_TIPS["h_adv"]), text=text,
                    variable=self.vars[var]).grid(row=r, column=0, columnspan=6, sticky="w",
                                                  pady=(8 if r == 9 else 2, 0))
@@ -4395,12 +4382,26 @@ class SettingsTab(ttk.Frame):
             row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
         c2, f2 = app._card(root, "EVERY TAB")
         c2.pack(fill="x", pady=(0, 12))
+        f2.columnconfigure(3, weight=1)
+        for i, (lab, key, lo, hi, st, tp) in enumerate((
+                ("Delay min (s)", "delay_min", 0.03, 2.0, 0.01, App.SPIN_TIPS["delay_min"]),
+                ("Delay max (s)", "delay_max", 0.05, 3.0, 0.01, App.SPIN_TIPS["delay_max"]),
+                ("Start countdown (s)", "start_delay", 1, 30, 1, App.SPIN_TIPS["start_delay"])), start=1):
+            ttk.Label(f2, text=lab).grid(row=i, column=0, sticky="w", pady=3)
+            InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 12))
+            ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
+                        width=8).grid(row=i, column=2, sticky="w")
         for i, (var, text, tp) in enumerate((
                 ("focus_guard", "Only run while Path of Exile is the active window", EXTRA_TIPS["focus_guard"]),
                 ("alert_on", "Sound and taskbar flash when a run finishes", EXTRA_TIPS["alert_on"]),
-                ("on_top", "Keep this window on top", "Keeps the program above the game window."))):
+                ("on_top", "Keep this window on top",
+                 "Keeps the program above other windows, including a windowed-fullscreen game."),
+                ("debug_log", "Write debug log file",
+                 "Writes a detailed log file next to the program. Only needed if you are troubleshooting.")),
+                start=4):
             tipped(f2, ttk.Checkbutton, tp, text=text, variable=self.vars[var],
-                   command=self._apply).grid(row=1 + i, column=0, sticky="w", pady=3)
+                   command=self._apply).grid(row=i, column=0, columnspan=4, sticky="w",
+                                             pady=(8 if i == 4 else 3, 0))
         c3, f3 = app._card(root, "SETTINGS FILE")
         c3.pack(fill="x")
         row = ttk.Frame(f3, style="Card.TFrame")
@@ -4738,15 +4739,10 @@ class App(tk.Tk):
                        command=lambda n=n: self.vars["max_rolls"].set(n)
                        ).pack(side="left", padx=(4, 0))
         self._spin_row(f2, 3, "Stall limit", "stall_limit", 2, 20, 1)
-        self._spin_row(f2, 4, "Delay min (s)", "delay_min", 0.03, 2.0, 0.01)
-        self._spin_row(f2, 5, "Delay max (s)", "delay_max", 0.05, 3.0, 0.01)
-        self._spin_row(f2, 6, "Start countdown (s)", "start_delay", 1, 30, 1)
-        self._spin_row(f2, 7, "Max chaos per map", "per_map", 1, 1000, 5)
-        tipped(f2, ttk.Checkbutton, 'Keeps this window above other windows, including a windowed-fullscreen game.', text="Keep window on top", variable=self.vars["on_top"],
-                        command=lambda: self.attributes("-topmost", self.vars["on_top"].get())
-                        ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        tipped(f2, ttk.Checkbutton, 'Writes a detailed log file next to the program. Only needed if you are troubleshooting.', text="Write debug log file", variable=self.vars["debug_log"]
-                        ).grid(row=9, column=0, columnspan=5, sticky="w", pady=(4, 0))
+        self._spin_row(f2, 4, "Max chaos per map", "per_map", 1, 1000, 5)
+        ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
+                  text="Delays, start countdown, always-on-top and the debug log are in the Settings tab."
+                  ).grid(row=5, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
         # controls
         ctl = tk.Frame(left, bg=BG)
