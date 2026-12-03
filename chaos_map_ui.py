@@ -36,6 +36,10 @@ WHATS_NEW = [
         "Repeats a Horticrafting Station craft until the item in the station matches your regex.",
         "Set the station item slot and the craft button, set the craft up by hand, press F9.",
         "Stops on a match, at your max crafts, or when the item stops changing (out of lifeforce / uses).",
+        "Pick any of the 73 station crafts: the tab shows its lifeforce cost and totals what a run used.",
+        "Odds and cost window: chance per craft, expected crafts and lifeforce / chaos cost for tag reforges, "
+        "more / less likely, add-and-remove and influenced reforges on every item type, including jewels and "
+        "cluster jewels (per enchant). Paste an item to mark what it has now.",
     ]),
     ("Alteration crafting", [
         "Crafting odds window: how many Alterations / Augments for your stats, the item level you need, "
@@ -93,7 +97,9 @@ DEFAULTS = {
     "max_rolls": 1000,
     "stall_limit": 4,
     "h_item_x": 900, "h_item_y": 500, "h_btn_x": 900, "h_btn_y": 800, "h_max": 200, "h_stall": 4, "h_delay": 0.5,
-    "h_regex": "", "h_adv": True,
+    "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
+    "h_o_inf1": False, "h_o_inf2": False, "h_o_inf3": False, "h_o_inf4": False, "h_o_inf5": False, "h_o_inf6": False,
+    "h_price_W": "", "h_price_V": "", "h_price_P": "", "h_price_R": "", "h_price_S": "",
     "delay_min": 0.12,
     "delay_max": 0.25,
     "start_delay": 5,
@@ -2090,6 +2096,343 @@ class CraftTab(ttk.Frame):
             finish("ERROR", RED, f"Error: {e}")
 
 
+# =====================================================================
+#  HORTICRAFTING ODDS ENGINE
+#  Pools come from the game data (RePoE): every prefix/suffix group with its tags and, per tier,
+#  the item level it needs and its spawn weight on each base type. Crafts are simulated.
+#  The station's own rules are not published by GGG; the rules below follow Craft of Exile.
+# =====================================================================
+import bisect as _bisect
+
+HORTI_LIFE = {"W": "Wild", "V": "Vivid", "P": "Primal", "R": "Rancour", "S": "Sacred"}
+HORTI_LIFE_ORDER = "WVPRS"
+HORTI_INFL = ("", "Shaper", "Elder", "Crusader", "Redeemer", "Hunter", "Warlord")
+
+HORTI_MORELIKE = 90      # Craft of Exile: mods already on the item are 90x as likely (FAQ). Some sources use 10x.
+_horti_cache = {}
+
+
+def horti_data():
+    if not _horti_cache:
+        import base64
+        import zlib
+        _horti_cache.update(json.loads(zlib.decompress(base64.b64decode("".join(_HORTI_B64)))))
+    return _horti_cache
+
+
+def horti_max_affixes(class_name):
+    """(max prefixes, max suffixes). Jewels have 2 and 2; everything else 3 and 3."""
+    return (2, 2) if "Jewel" in class_name else (3, 3)
+
+
+def horti_k_dist(class_name):
+    """Chance of the item ending with k modifiers after a reforge (Craft of Exile's values, not
+    confirmed in game). Six-affix items: 4 / 5 / 6 at 8/12, 3/12, 1/12. Jewels: 3 / 4 at 65% / 35%."""
+    if "Jewel" in class_name:
+        return {3: 0.65, 4: 0.35}
+    return {4: 8 / 12, 5: 3 / 12, 6: 1 / 12}
+
+
+class HortiPool:
+    """The modifiers one item (class, base type, item level, influences) can roll."""
+
+    def __init__(self, class_idx, variant, ilvl, influences=()):
+        d = horti_data()
+        e = d["c"][str(class_idx)]
+        tagn = d["tags"]
+        self.entries = []          # (group, side, tagset, weight, tiers[(lvl, w)], infl)
+        for g, side, infl, tg, tiers in e["m"]:
+            if infl and infl not in influences:
+                continue
+            tl = [(lvl, ws[variant]) for lvl, ws in tiers if ws[variant] > 0]
+            # tier number among all tiers this base has (T1 = highest required level)
+            ok = [(lvl, w, n + 1) for n, (lvl, w) in enumerate(tl) if lvl <= ilvl]
+            wt = sum(w for _, w, _ in ok)
+            if wt > 0:
+                self.entries.append((g, side, frozenset(tagn[i] for i in tg), wt, ok, infl))
+        self.n = len(self.entries)
+        self.by_group = {x[0]: i for i, x in enumerate(self.entries)}
+
+    def tagged(self, tag):
+        return [i for i, x in enumerate(self.entries) if tag in x[2]]
+
+    def influenced(self):
+        return [i for i, x in enumerate(self.entries) if x[5]]
+
+
+class _Cum:
+    """Weighted choice among a fixed list of indices."""
+
+    def __init__(self, idx, weights):
+        self.idx = idx
+        self.cum = []
+        t = 0.0
+        for i in idx:
+            t += weights[i]
+            self.cum.append(t)
+        self.total = t
+
+    def draw(self, rnd):
+        return self.idx[_bisect.bisect_left(self.cum, rnd() * self.total, 0, len(self.cum) - 1)]
+
+
+def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_dist=None,
+                   max_p=3, max_s=3, mult=HORTI_MORELIKE, infl_item=(), trials=200000,
+                   seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None):
+    """Monte Carlo of one station craft. Returns a dict with p (chance one craft gives a result that
+    satisfies the wanted stats), se (standard error), trials, and notes.
+
+    craft: 'reforge' (guaranteed tagged mod), 'more' / 'less' (re-weight mods the item has),
+           'augment' (add a tagged mod, remove another), 'influence' (guaranteed influence mod).
+    want:  {group: set of accepted tier numbers or None for any tier}
+    avoid: groups that must not be on the item.   need: how many wanted stats are enough (None = all)
+    have:  groups on the item before the craft (needed by more / less / augment)."""
+    import random as _r
+    import time as _t
+    rng = _r.Random(seed)
+    rnd = rng.random
+    E = pool.entries
+    n = pool.n
+    notes = []
+    want = {g: t for g, t in want.items()}
+    if need is None:
+        need = len(want)
+    sides = [x[1] for x in E]
+    base_w = [x[3] for x in E]
+    have = [g for g in have if g in pool.by_group]
+    have_i = [pool.by_group[g] for g in have]
+    k_dist = k_dist or {4: 1.0}
+    ks = sorted(k_dist)
+    kc, t = [], 0.0
+    for k in ks:
+        t += k_dist[k]
+        kc.append(t)
+    want_i = {pool.by_group[g]: ts for g, ts in want.items() if g in pool.by_group}
+    avoid_i = {pool.by_group[g] for g in avoid if g in pool.by_group}
+    missing = [g for g in want if g not in pool.by_group]
+    if missing:
+        notes.append("Not rollable on this base at this item level: " + ", ".join(missing))
+    if len(want_i) < need:
+        return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["Not enough of the wanted stats can roll here."]}
+
+    w = list(base_w)
+    if craft in ("more", "less"):
+        for i in have_i:
+            w[i] = w[i] * mult if craft == "more" else w[i] / mult
+    allcum = _Cum(list(range(n)), w)
+    pcum = _Cum([i for i in range(n) if sides[i] == "P"], w)
+    scum = _Cum([i for i in range(n) if sides[i] == "S"], w)
+    first = None
+    if craft == "reforge":
+        sub = pool.tagged(tag)
+        if not sub:
+            return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + [f"No {tag} modifier can roll on this base."]}
+        first = _Cum(sub, w)
+    elif craft == "influence":
+        sub = [i for i in pool.influenced() if E[i][5] in infl_item]
+        if not sub:
+            return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["No influence modifier can roll. Tick the item's influences."]}
+        first = _Cum(sub, w)
+
+    def tier_ok(i):
+        ts = want_i.get(i)
+        if ts is None:
+            return True
+        ok = E[i][4]
+        r = rnd() * E[i][3]
+        acc = 0.0
+        for lvl, wt, tn in ok:
+            acc += wt
+            if r < acc:
+                return tn in ts
+        return False
+
+    def pick(cur_groups, cnt):
+        """Draw one new mod respecting side caps and groups already on the item."""
+        for _ in range(400):
+            if cnt["P"] >= max_p and cnt["S"] >= max_s:
+                return None
+            if cnt["P"] >= max_p:
+                c = scum
+            elif cnt["S"] >= max_s:
+                c = pcum
+            else:
+                c = allcum
+            if c.total <= 0:
+                return None
+            i = c.draw(rnd)
+            if i not in cur_groups:
+                return i
+        return None
+
+    def evaluate(mods):
+        if mods & avoid_i:
+            return False
+        got = 0
+        for i in want_i:
+            if i in mods:
+                got += 1
+        return got >= need
+
+    hits = tot = 0
+    t0 = _t.time()
+    chunk = 5000
+    while tot < trials:
+        for _ in range(chunk):
+            tot += 1
+            mods = set()
+            ok_tiers = {}
+            cnt = {"P": 0, "S": 0}
+            if craft == "augment":
+                cur = list(have_i)
+                curset = set(cur)
+                for i in have_i:
+                    cnt[sides[i]] += 1
+                sub = [i for i in pool.tagged(tag) if i not in curset and cnt[sides[i]] < (max_p if sides[i] == "P" else max_s)]
+                if not sub:
+                    continue
+                c = _Cum(sub, w)
+                new = c.draw(rnd)
+                rem = rng.choice(cur) if cur else None
+                mods = {i for i in cur if i != rem} | {new}
+                if new in want_i and not tier_ok(new):
+                    mods.discard(new)
+                    mods.add(-1)            # placeholder keeps the mod count, never matches
+                if evaluate(mods):
+                    hits += 1
+                continue
+            r = rnd()
+            k = ks[_bisect.bisect_left(kc, r * kc[-1], 0, len(kc) - 1)]
+            if craft in ("more", "less"):
+                k = max(k, len(have_i))
+            if first is not None:
+                i = first.draw(rnd)
+                if i in want_i and not tier_ok(i):
+                    ok_tiers[i] = False
+                mods.add(i)
+                cnt[sides[i]] += 1
+                k -= 1
+            for _ in range(k):
+                i = pick(mods, cnt)
+                if i is None:
+                    break
+                if i in want_i and not tier_ok(i):
+                    ok_tiers[i] = False
+                mods.add(i)
+                cnt[sides[i]] += 1
+            good = {i for i in mods if not ok_tiers.get(i) is False}
+            got = sum(1 for i in want_i if i in good)
+            if not (mods & avoid_i) and got >= need:
+                hits += 1
+        p = hits / tot
+        se = (p * (1 - p) / tot) ** 0.5
+        if progress:
+            progress(tot)
+        if tot >= min_trials and (hits >= 50 and se / max(p, 1e-12) <= rel_err):
+            break
+        if _t.time() - t0 > time_cap:
+            notes.append("Stopped at the time limit; the estimate is rougher than usual.")
+            break
+    p = hits / tot
+    return {"p": p, "se": (p * (1 - p) / tot) ** 0.5, "trials": tot, "hits": hits, "notes": notes}
+
+
+# ---- every Horticrafting Station craft (poedb.tw/Horticrafting). Costs: W Wild, V Vivid, P Primal,
+# R Rancour, S Sacred lifeforce. model = how the odds are worked out (None = no odds, see note).
+def _hc(group, text, cost, model=None, note=""):
+    return {"group": group, "text": text, "cost": cost, "model": model, "note": note}
+
+
+def _build_horti_crafts():
+    L = []
+    rf = (("Fire", "fire", {"W": 50}), ("Cold", "cold", {"V": 50}), ("Lightning", "lightning", {"P": 50}),
+          ("Physical", "physical", {"V": 50}), ("Life", "life", {"W": 75}), ("Defence", "defences", {"P": 75}),
+          ("Chaos", "chaos", {"V": 100}), ("Attack", "attack", {"W": 75}), ("Caster", "caster", {"P": 75}),
+          ("Speed", "speed", {"V": 150}), ("Critical", "critical", {"P": 150}),
+          ("Minion", "minion", {"P": 200, "R": 3}), ("Elemental", "elemental", {"W": 200, "R": 1}),
+          ("Attribute", "attribute", {"V": 200, "R": 2}), ("Mana", "mana", {"P": 200, "R": 2}))
+    for nm, tg, cost in rf:
+        L.append(_hc("Reforge a Rare item", f"Reforge a Rare item with random modifiers, including a {nm} modifier",
+                     cost, ("reforge", tg)))
+    L.append(_hc("Reforge a Rare item", "Reforge a Rare item with random modifiers, including a Drop modifier",
+                 {"V": 200, "R": 1}, None, "No odds: the game data has no 'drop' tag on any modifier."))
+    L.append(_hc("Reforge a Rare item", "Reforge a Rare item, being more likely to receive the same modifier types",
+                 {"W": 200}, ("more", None)))
+    L.append(_hc("Reforge a Rare item", "Reforge a Rare item, being less likely to receive the same modifier types",
+                 {"W": 200}, ("less", None)))
+    L.append(_hc("Reforge an Influenced Rare item",
+                 "Reforge an Influenced Rare item with random modifiers, including a influence modifier",
+                 {"P": 5000, "S": 1}, ("influence", None)))
+    L.append(_hc("Reforge an Influenced Rare item",
+                 "Randomise the Influence types on an Influenced item and reforge it",
+                 {"P": 1000}, None, "No odds: which influences you get is not published."))
+    aug = (("Fire", "fire", {"W": 15000}), ("Cold", "cold", {"V": 15000}), ("Lightning", "lightning", {"P": 15000}),
+           ("Physical", "physical", {"V": 15000}), ("Life", "life", {"W": 17500}), ("Defence", "defences", {"P": 17500}),
+           ("Chaos", "chaos", {"V": 17500}), ("Attack", "attack", {"W": 17500}), ("Caster", "caster", {"P": 17500}),
+           ("Speed", "speed", {"V": 20000}), ("Critical", "critical", {"P": 20000}))
+    for nm, tg, cost in aug:
+        c = dict(cost)
+        c["S"] = 1
+        L.append(_hc("Add a modifier and remove another",
+                     f"Add a new {nm} modifier and remove another random modifier from a non-Influenced item",
+                     c, ("augment", tg)))
+    el = (("Fire", "W"), ("Cold", "V"), ("Lightning", "P"))
+    for kind in ("Resistance", "Damage"):
+        for a_, ca in el:
+            for b_, cb in el:
+                if a_ == b_:
+                    continue
+                cost = {}
+                for c_ in (ca, cb):
+                    cost[c_] = cost.get(c_, 0) + 300
+                if kind == "Damage":
+                    cost["R"] = 1
+                L.append(_hc(f"{kind} swaps",
+                             f"Change a modifier that grants {a_} {kind} into a similar-tier modifier that grants {b_} {kind}",
+                             cost, ("swap", None),
+                             "Always works if the item has the mod. Tier stays the same, so there is no chance involved."))
+    for nm, c_ in (("Maximum Life", "W"), ("Maximum Mana", "P"), ("Strength", "W"), ("Dexterity", "V"),
+                   ("Intelligence", "P"), ("Fire Resistance", "W"), ("Cold Resistance", "V"),
+                   ("Lightning Resistance", "P")):
+        L.append(_hc("Body Armour enchants", f"Enchant a Body Armour: quality grants {nm}", {c_: 3250}, None,
+                     "Fixed result, no odds."))
+    for tx, c_ in (("Melee Weapon: +0.1 metres Weapon Range per 10% Quality", "W"),
+                   ("Weapon: 1% increased Area of Effect per 4% Quality", "W"),
+                   ("Weapon: 1% increased Accuracy per 2% Quality", "V"),
+                   ("Weapon: 1% increased Attack Speed per 8% Quality", "V"),
+                   ("Weapon: 1% increased Critical Strike Chance per 4% Quality", "P"),
+                   ("Weapon: 1% increased Elemental Damage per 2% Quality", "P")):
+        L.append(_hc("Weapon enchants", f"Enchant a {tx}", {c_: 5000}, None, "Fixed result, no odds."))
+    misc = (("Sacrifice a Rare Corrupted Map. Create a new Corrupted Map of the same tier and rarity.", {"W": 200}),
+            ("Change a stack of Fossils into a different type of Fossil", {"W": 30}),
+            ("Change a stack of Oils into a different colour of Oil", {"V": 30}),
+            ("Change a stack of Catalysts into a different type of Catalyst", {"V": 30}),
+            ("Change a stack of Essences into a different type of the same tier", {"P": 30}),
+            ("Change a stack of Timeless Splinters or a Timeless Emblem into another type", {"P": 4}),
+            ("Change a stack of Delirium Orbs into a different type of Delirium Orb", {"P": 30}),
+            ("Change a stack of League-Specific Astrolabes into a different type", {"P": 400}),
+            ("Change a Divination Card into another random Divination Card", {"V": 75}),
+            ("Change a stack of Shaper Fragments into other random Shaper Fragments", {"W": 500}),
+            ("Change a stack of Elder Fragments into other random Elder Fragments", {"P": 500}),
+            ("Change a stack of Conqueror Fragments into other random Conqueror Fragments", {"V": 500}),
+            ("Change Fragments of Terror / Emptiness / Shape / Knowledge into the other", {"V": 800}),
+            ("Sacrifice up to half a stack of Divination Cards (0 to twice that amount back)", {"W": 1000}),
+            ("Sacrifice a Corrupted Gem to gain 50% of its experience as a Facetor's Lens", {"V": 4000}),
+            ("Transform a Support Gem to a random Support Gem of the same colour", {"V": 500, "R": 1}))
+    for tx, c_ in misc:
+        L.append(_hc("Change stacks, cards, gems and maps", tx, c_, None,
+                     "No odds: the possible results and their chances are not published. "
+                     "The Start loop still repeats it until the item text matches."))
+    return L
+
+
+HORTI_CRAFTS = _build_horti_crafts()
+
+
+def horti_cost_text(cost, times=1):
+    return ", ".join(f"{cost[k] * times:,.0f} {HORTI_LIFE[k]}" for k in HORTI_LIFE_ORDER if k in cost)
+
+
 class HortiTab(ttk.Frame):
     """Horticrafting tab. Repeats one station craft until the item in the station matches the
     target regex. Loop: read the item (Ctrl+C), check the regex, click the craft button, repeat.
@@ -2138,6 +2481,25 @@ class HortiTab(ttk.Frame):
                  "(choose the craft, put the item in) before pressing Start.")
         self.pos_hint.grid(row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
 
+        c0, f0 = app._card(left, "CRAFT")
+        c0.pack(fill="x", pady=(0, 12))
+        f0.columnconfigure(0, weight=1)
+        self.craft_var = tk.StringVar()
+        self.craft_cb = ttk.Combobox(f0, textvariable=self.craft_var, state="readonly", width=44,
+                                     values=[c["text"] for c in HORTI_CRAFTS])
+        self.craft_cb.grid(row=1, column=0, sticky="ew")
+        try:
+            self.craft_cb.current(max(0, min(int(self.vars["h_craft"].get()), len(HORTI_CRAFTS) - 1)))
+        except (ValueError, tk.TclError):
+            self.craft_cb.current(0)
+        self.craft_cb.bind("<<ComboboxSelected>>", lambda e: self.craft_changed(True))
+        self.craft_cost = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.craft_cost.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        tipped(f0, ttk.Button, "Odds, expected crafts and lifeforce cost for this craft on your item.",
+               text="Odds and cost...", style="Accent.TButton", command=self.open_odds
+               ).grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.craft_changed()
+
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
         rows = (("Max crafts", "h_max", 1, 100000, 10, "The most crafts to do in one run."),
@@ -2146,19 +2508,21 @@ class HortiTab(ttk.Frame):
                  "lifeforce or craft uses, or the click is missing)."),
                 ("Delay after craft (s)", "h_delay", 0.05, 5.0, 0.05,
                  "Pause after each click so the station can update the item."),
-                ("Start countdown (s)", "start_delay", 1, 30, 1, ""))
+                ("Start countdown (s)", "start_delay", 1, 30, 1, ""),
+                ("Need at least", "h_settle", 0, 6, 1,
+                 "How many of the quoted terms must match. 0 = all of them."))
         for i, (lab, key, lo, hi, st, tp) in enumerate(rows, start=1):
             ttk.Label(f2, text=lab).grid(row=i, column=0, sticky="w", pady=3)
             if tp:
                 InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 0))
             ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="e", padx=(30, 0))
-        r = 5
+        r = 6
         for var, text in (("h_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),
                           ("focus_guard", "Only run while Path of Exile is the active window"),
                           ("alert_on", "Sound and taskbar flash when a run finishes")):
             tipped(f2, ttk.Checkbutton, HORTI_TIPS[var], text=text, variable=self.vars[var]
-                   ).grid(row=r, column=0, columnspan=6, sticky="w", pady=(8 if r == 5 else 2, 0))
+                   ).grid(row=r, column=0, columnspan=6, sticky="w", pady=(8 if r == 6 else 2, 0))
             r += 1
 
         ctl = tk.Frame(left, bg=BG)
@@ -2187,6 +2551,8 @@ class HortiTab(ttk.Frame):
         self.detail_lbl.grid(row=2, column=0, sticky="w")
         self.count_lbl = ttk.Label(f3, text="Crafts: 0")
         self.count_lbl.grid(row=3, column=0, sticky="w", pady=(6, 0))
+        self.life_lbl = ttk.Label(f3, text="", style="Muted.TLabel")
+        self.life_lbl.grid(row=4, column=0, sticky="w")
 
         c4, f4 = app._card(right, "TARGET")
         c4.grid(row=1, column=0, sticky="ew", pady=(0, 12))
@@ -2217,6 +2583,43 @@ class HortiTab(ttk.Frame):
         self.log_box.grid(row=1, column=0, sticky="nsew")
         for tag, col in (("muted", MUTED), ("green", GREEN), ("red", RED), ("gold", ACCENT), ("blue", BLUE)):
             self.log_box.tag_config(tag, foreground=col)
+
+    def craft_changed(self, from_tab=False):
+        try:
+            i = self.craft_cb.current()
+            if i < 0:
+                i = int(self.vars["h_craft"].get())
+        except (ValueError, tk.TclError):
+            i = 0
+        i = max(0, min(i, len(HORTI_CRAFTS) - 1))
+        if from_tab:
+            self.vars["h_craft"].set(str(i))
+        else:
+            try:
+                self.craft_cb.current(i)
+            except tk.TclError:
+                pass
+        c = HORTI_CRAFTS[i]
+        self.craft_cost.config(text="Cost per craft: " + horti_cost_text(c["cost"])
+                               + (f"\n{c['note']}" if c["note"] else ""))
+        win = getattr(self, "odds", None)
+        if from_tab and win is not None:
+            try:
+                win.craft_cb.current(i)
+                win._craft_changed()
+            except tk.TclError:
+                pass
+
+    def open_odds(self):
+        win = getattr(self, "odds", None)
+        try:
+            if win is not None and win.winfo_exists():
+                win.deiconify()
+                win.lift()
+                return
+        except tk.TclError:
+            pass
+        self.odds = HortiOddsWindow(self)
 
     def _pos_row(self, parent, row, label, xk, yk, note=""):
         lf = ttk.Frame(parent, style="Card.TFrame")
@@ -2333,6 +2736,8 @@ class HortiTab(ttk.Frame):
                 "adv": bool(self.vars["h_adv"].get()),
                 "focus": bool(self.vars["focus_guard"].get()),
                 "regex": self.vars["h_regex"].get(),
+                "settle": max(0, int(self.vars["h_settle"].get() or 0)),
+                "cost": dict(HORTI_CRAFTS[max(0, min(self.craft_cb.current(), len(HORTI_CRAFTS) - 1))]["cost"]),
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -2343,6 +2748,7 @@ class HortiTab(ttk.Frame):
         app.run_active = False
         self.crafts = 0
         self.count_lbl.config(text="Crafts: 0")
+        self.life_lbl.config(text="")
         self.start_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
         self.pause_btn.config(state="normal", text="Pause (F10)")
@@ -2368,6 +2774,8 @@ class HortiTab(ttk.Frame):
         elif kind == "crafts":
             self.crafts = msg[1]
             self.count_lbl.config(text=f"Crafts: {msg[1]}")
+            if len(msg) > 2 and msg[2]:
+                self.life_lbl.config(text="Lifeforce used: " + horti_cost_text(msg[2]))
         elif kind == "log":
             self._log(msg[1], msg[2])
         elif kind == "testread":
@@ -2397,12 +2805,24 @@ class HortiTab(ttk.Frame):
         started = time.time()
         state = {"n": 0, "item": ""}
 
+        def matches(text):
+            pos = [t for t in terms if not t.neg]
+            neg = [t for t in terms if t.neg]
+            if not terms or not all(t.search(text) for t in neg):
+                return False
+            if not pos:
+                return bool(neg)
+            need = cfg.get("settle", 0)
+            need = len(pos) if need <= 0 else min(need, len(pos))
+            return sum(1 for t in pos if t.search(text)) >= need
+
         def put(*m):
             q.put(("horti",) + m)
 
         def finish(label, color, detail):
             history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "horti",
                          "result": label, "detail": detail, "counts": {"crafts": state["n"]},
+                         "life": {k: a * state["n"] for k, a in cfg.get("cost", {}).items()},
                          "hits": 1 if label == "MATCH" else 0,
                          "secs": round(time.time() - started, 1), "regex": cfg.get("regex", ""),
                          "items": state["item"] if label == "MATCH" else ""})
@@ -2466,7 +2886,7 @@ class HortiTab(ttk.Frame):
                                          "position (Test positions) and that the game is in front.")
                     return
                 state["item"] = text
-                if terms and all(t.search(text) for t in terms):
+                if matches(text):
                     finish("MATCH", GREEN, f"Matched after {state['n']} crafts.")
                     return
                 if state["n"] >= cfg["max"]:
@@ -2485,11 +2905,492 @@ class HortiTab(ttk.Frame):
                 pyautogui.click(button="left")
                 app._sleep(cfg["delay"])
                 state["n"] += 1
-                put("crafts", state["n"])
+                put("crafts", state["n"], {k: a * state["n"] for k, a in cfg.get("cost", {}).items()})
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
             finish("ERROR", RED, f"Error: {e}")
+
+
+class HortiOddsWindow(tk.Toplevel):
+    """Odds and lifeforce cost for a Horticrafting Station craft: pick the craft, the item type and
+    level, tick the stats you want (and the ones the item has now), and press Work out the odds."""
+    WANT_CYCLE = (None, 0, 1, 2, 3)
+    WANT_TEXT = {None: "", 0: "any", 1: "T1", 2: "T1-2", 3: "T1-3"}
+
+    def __init__(self, tab):
+        super().__init__(tab)
+        self.tab, self.app = tab, tab.app
+        v = self.app.vars
+        self.title("Horticrafting odds and cost")
+        self.configure(bg=BG)
+        fit_window(self, 1100, 720, 820, 520)
+        try:
+            self.attributes("-topmost", bool(v["on_top"].get()))
+        except Exception:
+            pass
+        d = horti_data()
+        self.names = {int(k): n for k, n in d["names"].items()}
+        self.cidx = {n: i for i, n in self.names.items()}
+        self.by_class, _ = craft_data()
+        self.states = self.app.horti_state.setdefault("rows", {}) if isinstance(self.app.horti_state, dict) else {}
+        self._res = None
+        self._rows = []
+        self._text = {}
+        self.cls_var = tk.StringVar(value=v["h_o_class"].get() if v["h_o_class"].get() in self.cidx else "Rings")
+        self.base_var = tk.StringVar()
+        self.craft_var = tk.StringVar()
+        self.search = tk.StringVar()
+        self.side_var = tk.StringVar(value="Both")
+        self.note_var = tk.StringVar()
+        root = tk.Frame(self, bg=BG)
+        root.pack(fill="both", expand=True, padx=12, pady=12)
+        root.columnconfigure(0, weight=3)
+        root.columnconfigure(1, weight=2)
+        root.rowconfigure(1, weight=1)
+
+        # ---- top: craft + item ----
+        c1, f1 = builder_card(root, "CRAFT AND ITEM")
+        c1.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        f1.columnconfigure(1, weight=1)
+        ttk.Label(f1, text="Craft").grid(row=1, column=0, sticky="w")
+        self.craft_cb = ttk.Combobox(f1, textvariable=self.craft_var, state="readonly",
+                                     values=[c["text"] for c in HORTI_CRAFTS], width=90)
+        self.craft_cb.grid(row=1, column=1, columnspan=7, sticky="ew", padx=(8, 0), pady=2)
+        self.craft_cb.bind("<<ComboboxSelected>>", lambda e: self._craft_changed())
+        ttk.Label(f1, text="Item type").grid(row=2, column=0, sticky="w")
+        self.cls_cb = ttk.Combobox(f1, textvariable=self.cls_var, state="readonly",
+                                   values=[self.names[i] for i in sorted(self.names)], width=24)
+        self.cls_cb.grid(row=2, column=1, sticky="w", padx=(8, 12), pady=2)
+        self.cls_cb.bind("<<ComboboxSelected>>", lambda e: self._class_changed())
+        ttk.Label(f1, text="Base").grid(row=2, column=2, sticky="w")
+        self.base_cb = ttk.Combobox(f1, textvariable=self.base_var, state="readonly", width=34)
+        self.base_cb.grid(row=2, column=3, sticky="w", padx=(8, 12))
+        self.base_cb.bind("<<ComboboxSelected>>", lambda e: self._refresh())
+        ttk.Label(f1, text="Item level").grid(row=2, column=4, sticky="w")
+        ttk.Spinbox(f1, textvariable=v["h_o_ilvl"], from_=1, to=100, width=5,
+                    command=self._refresh).grid(row=2, column=5, padx=(8, 12))
+        ttk.Label(f1, text="Need at least").grid(row=2, column=6, sticky="w")
+        ttk.Spinbox(f1, textvariable=v["h_settle"], from_=0, to=6, width=4).grid(row=2, column=7, padx=(8, 0))
+        InfoIcon(f1, "How many of your Want stats the item must have. 0 = all of them.").grid(row=2, column=8, padx=(4, 0))
+        self.infl_row = ttk.Frame(f1, style="Card.TFrame")
+        self.infl_row.grid(row=3, column=0, columnspan=9, sticky="w", pady=(4, 0))
+        ttk.Label(self.infl_row, text="Item influences:", style="Muted.TLabel").pack(side="left")
+        for i in range(1, 7):
+            ttk.Checkbutton(self.infl_row, text=HORTI_INFL[i], variable=v[f"h_o_inf{i}"],
+                            command=self._refresh).pack(side="left", padx=(8, 0))
+        ttk.Label(f1, textvariable=self.note_var, style="Muted.TLabel", wraplength=900,
+                  justify="left").grid(row=4, column=0, columnspan=9, sticky="w", pady=(6, 0))
+
+        # ---- left: the mod list ----
+        c2, f2 = builder_card(root, "STATS (click a cell to change it)")
+        c2.grid(row=1, column=0, sticky="nsew", padx=(0, 10))
+        f2.columnconfigure(0, weight=1)
+        f2.rowconfigure(2, weight=1)
+        bar = ttk.Frame(f2, style="Card.TFrame")
+        bar.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(bar, text="Search").pack(side="left")
+        e = ttk.Entry(bar, textvariable=self.search, width=26)
+        e.pack(side="left", padx=(6, 12))
+        self.search.trace_add("write", lambda *a: self._fill())
+        for t_ in ("Both", "Prefix", "Suffix"):
+            ttk.Radiobutton(bar, text=t_, value=t_, variable=self.side_var,
+                            command=self._fill).pack(side="left", padx=(0, 8))
+        tipped(bar, ttk.Button, "Reads the item you copied in game (Ctrl+Alt+C) and marks its modifiers as Have.",
+               text="Paste item", command=self._paste).pack(side="right")
+        tipped(bar, ttk.Button, "Clears every Want / Avoid / Have mark.", text="Clear all",
+               command=self._clear).pack(side="right", padx=(0, 6))
+        cols = ("want", "avoid", "have", "side", "stat")
+        self.tree = ttk.Treeview(f2, columns=cols, show="headings", selectmode="browse")
+        for col, text, w, anc in (("want", "Want", 60, "center"), ("avoid", "Avoid", 52, "center"),
+                                  ("have", "Have", 48, "center"), ("side", "P/S", 36, "center"),
+                                  ("stat", "Modifier (best tier)", 420, "w")):
+            self.tree.heading(col, text=text)
+            self.tree.column(col, width=w, anchor=anc, stretch=(col == "stat"))
+        sb = ttk.Scrollbar(f2, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.grid(row=2, column=0, sticky="nsew")
+        sb.grid(row=2, column=1, sticky="ns")
+        self.tree.bind("<Button-1>", self._click)
+        ttk.Label(f2, style="Muted.TLabel", wraplength=560, justify="left",
+                  text="Want: cycles any tier, T1, T1-2, T1-3. Avoid: must not be on the result. Have: the item "
+                       "already has it (needed by the more / less likely and add-and-remove crafts).").grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        # ---- right: results ----
+        right = tk.Frame(root, bg=BG)
+        right.grid(row=1, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
+        c3, f3 = builder_card(right, "RESULT")
+        c3.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
+        f3.columnconfigure(0, weight=1)
+        f3.rowconfigure(2, weight=1)
+        self.big = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 17), anchor="w",
+                            justify="left", wraplength=380)
+        self.big.grid(row=1, column=0, sticky="w")
+        self.out = tk.Text(f3, height=14, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10),
+                           padx=8, pady=6, highlightthickness=0, state="disabled")
+        self.out.grid(row=2, column=0, sticky="nsew", pady=(6, 0))
+        self.out.tag_configure("h", foreground=ACCENT)
+        self.out.tag_configure("m", foreground=MUTED)
+        self.out.tag_configure("g", foreground=GREEN)
+        btns = ttk.Frame(f3, style="Card.TFrame")
+        btns.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        self.calc_btn = ttk.Button(btns, text="Work out the odds", style="Accent.TButton", command=self._calc)
+        self.calc_btn.pack(side="left")
+        tipped(btns, ttk.Button, "Sends the Want stats to the Horticrafting tab as the target regex (and the "
+               "'Need at least' number).", text="Use as target regex", command=self._send).pack(side="left", padx=(8, 0))
+        c4, f4 = builder_card(right, "LIFEFORCE PRICES (chaos)")
+        c4.grid(row=1, column=0, sticky="ew")
+        for i, (k, lab, tp) in enumerate((("W", "Wild per 1,000", ""), ("V", "Vivid per 1,000", ""),
+                                          ("P", "Primal per 1,000", ""), ("R", "Rancour each", ""),
+                                          ("S", "Sacred each", ""))):
+            ttk.Label(f4, text=lab).grid(row=1 + i // 2, column=(i % 2) * 2, sticky="w", pady=2, padx=(0, 6))
+            ttk.Entry(f4, textvariable=v["h_price_" + k], width=8).grid(row=1 + i // 2, column=(i % 2) * 2 + 1,
+                                                                        padx=(0, 14))
+        ttk.Label(f4, style="Muted.TLabel", wraplength=380, justify="left",
+                  text="Type what you pay. Leave blank to see only the lifeforce amounts.").grid(
+            row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        self._init_values()
+        self.protocol("WM_DELETE_WINDOW", self._close)
+
+    # ---------- setup ----------
+    def _init_values(self):
+        v = self.app.vars
+        try:
+            i = int(v["h_craft"].get())
+        except (ValueError, tk.TclError):
+            i = 0
+        self.craft_cb.current(max(0, min(i, len(HORTI_CRAFTS) - 1)))
+        self._load_class(keep_base=True)
+        self._craft_changed()
+
+    def _ci(self):
+        return self.cidx.get(self.cls_var.get(), 23)
+
+    def _load_class(self, keep_base=False):
+        d = horti_data()["c"][str(self._ci())]
+        labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _names, n in d["v"]]
+        self.base_cb.config(values=labels)
+        try:
+            bi = int(self.app.vars["h_o_base"].get()) if keep_base else 0
+        except (ValueError, tk.TclError):
+            bi = 0
+        self.base_cb.current(bi if 0 <= bi < len(labels) else 0)
+        self._text = {}
+        for r in self.by_class.get(self.cls_var.get(), []):
+            key = (r[4], r[3])
+            if key not in self._text and r[6]:
+                self._text[key] = r[6][0]
+        self._fill_note_bases()
+        self._refresh()
+
+    def _fill_note_bases(self):
+        d = horti_data()["c"][str(self._ci())]
+        i = self.base_cb.current()
+        if 0 <= i < len(d["v"]):
+            names = d["v"][i][1]
+            more = d["v"][i][2] - len(names)
+            self._bases_note = "Bases in this group: " + ", ".join(names) + (f" and {more} more" if more > 0 else "")
+        else:
+            self._bases_note = ""
+
+    def _class_changed(self):
+        self.app.vars["h_o_class"].set(self.cls_var.get())
+        self.app.vars["h_o_base"].set("0")
+        self._load_class()
+
+    def _craft_changed(self):
+        c = HORTI_CRAFTS[self.craft_cb.current()]
+        self.app.vars["h_craft"].set(str(self.craft_cb.current()))
+        self.tab.craft_changed()
+        kind = c["model"][0] if c["model"] else None
+        if kind == "influence":
+            self.infl_row.grid()
+        else:
+            self.infl_row.grid_remove()
+        extra = {"more": "Tick what the item has now under Have.",
+                 "less": "Tick what the item has now under Have.",
+                 "augment": "Tick what the item has now under Have (add one, then a random other one is removed).",
+                 "influence": "Tick the item's influences above."}.get(kind, "")
+        self.note_var.set((c["note"] + " " if c["note"] else "") + extra + "  Cost per craft: "
+                          + horti_cost_text(c["cost"]))
+        self._refresh()
+
+    def _influences(self):
+        v = self.app.vars
+        out = set()
+        for i in range(1, 7):
+            try:
+                if v[f"h_o_inf{i}"].get():
+                    out.add(i)
+            except tk.TclError:
+                pass
+        return out
+
+    def _pool(self):
+        try:
+            ilvl = max(1, min(100, int(self.app.vars["h_o_ilvl"].get())))
+        except (ValueError, tk.TclError):
+            ilvl = 84
+        c = HORTI_CRAFTS[self.craft_cb.current()]
+        kind = c["model"][0] if c["model"] else None
+        infl = self._influences() if kind == "influence" else set()
+        return HortiPool(self._ci(), max(0, self.base_cb.current()), ilvl, infl)
+
+    def _refresh(self):
+        self.app.vars["h_o_base"].set(str(max(0, self.base_cb.current())))
+        self._fill_note_bases()
+        self.pool = self._pool()
+        self._fill()
+
+    # ---------- the list ----------
+    def _label(self, i):
+        g, side = self.pool.entries[i][0], self.pool.entries[i][1]
+        t = self._text.get((g, side))
+        if not t:
+            t = g
+        return re.sub(r"\s+", " ", t)
+
+    def _fill(self):
+        for iid in self.tree.get_children():
+            self.tree.delete(iid)
+        q = self.search.get().strip().lower()
+        sd = self.side_var.get()
+        order = sorted(range(self.pool.n), key=lambda i: (self.pool.entries[i][1], self._label(i).lower()))
+        for i in order:
+            g, side = self.pool.entries[i][0], self.pool.entries[i][1]
+            if sd != "Both" and side != sd[0]:
+                continue
+            lab = self._label(i)
+            if q and q not in lab.lower() and q not in g.lower():
+                continue
+            self.tree.insert("", "end", iid=str(i), values=self._vals(i, lab))
+
+    def _vals(self, i, lab=None):
+        g, side = self.pool.entries[i][0], self.pool.entries[i][1]
+        st = self.states.get(g, {})
+        infl = self.pool.entries[i][5]
+        return (self.WANT_TEXT.get(st.get("w")), "x" if st.get("a") else "", "x" if st.get("h") else "", side,
+                (lab or self._label(i)) + (f"  [{HORTI_INFL[infl]}]" if infl else ""))
+
+    def _click(self, event):
+        if self.tree.identify_region(event.x, event.y) != "cell":
+            return
+        iid = self.tree.identify_row(event.y)
+        col = self.tree.identify_column(event.x)
+        if not iid:
+            return
+        i = int(iid)
+        g = self.pool.entries[i][0]
+        st = self.states.setdefault(g, {})
+        if col == "#1":
+            cyc = self.WANT_CYCLE
+            st["w"] = cyc[(cyc.index(st.get("w")) + 1) % len(cyc)]
+            if st["w"] is not None:
+                st["a"] = False
+        elif col == "#2":
+            st["a"] = not st.get("a")
+            if st["a"]:
+                st["w"] = None
+        elif col == "#3":
+            st["h"] = not st.get("h")
+        else:
+            return
+        if not any(st.get(k) not in (None, False) for k in ("w", "a", "h")):
+            self.states.pop(g, None)
+        self.tree.item(iid, values=self._vals(i))
+
+    def _clear(self):
+        self.states.clear()
+        self._fill()
+
+    def _paste(self):
+        try:
+            text = pyperclip.paste()
+        except Exception:
+            text = ""
+        if not text or len(text) > 20000:
+            messagebox.showinfo("Paste item", "Copy an item in the game first (hover it and press "
+                                              "Ctrl+Alt+C), then press Paste item.", parent=self)
+            return
+        _, ench = craft_data()
+        res = craft_match_item(text, self.by_class, ench, self.cls_var.get(), "")
+        if not res["rows"]:
+            messagebox.showinfo("Paste item", f"No modifiers on that item matched {res['cls']}.", parent=self)
+            return
+        if res["cls"] in self.cidx and res["cls"] != self.cls_var.get():
+            self.cls_var.set(res["cls"])
+            self._class_changed()
+        n = 0
+        for r in res["rows"]:
+            if r[4] in self.pool.by_group:
+                self.states.setdefault(r[4], {})["h"] = True
+                n += 1
+        mm = re.search(r"^Item Level:\s*(\d+)", text, re.M)
+        if mm:
+            self.app.vars["h_o_ilvl"].set(int(mm.group(1)))
+            self._refresh()
+        self._fill()
+        self.note_var.set(f"Pasted item: marked {n} modifier(s) as Have.")
+
+    # ---------- calculation ----------
+    def _inputs(self):
+        c = HORTI_CRAFTS[self.craft_cb.current()]
+        model = c["model"]
+        want, avoid, have = {}, [], []
+        for g, st in self.states.items():
+            if g not in self.pool.by_group:
+                continue
+            if st.get("w") is not None:
+                want[g] = None if st["w"] == 0 else set(range(1, st["w"] + 1))
+            if st.get("a"):
+                avoid.append(g)
+            if st.get("h"):
+                have.append(g)
+        return c, model, want, avoid, have
+
+    def _calc(self):
+        c, model, want, avoid, have = self._inputs()
+        if not model:
+            self._show("", [("No odds for this craft.", "h"), (c["note"] or "", "m")])
+            return
+        kind = model[0]
+        if kind == "swap":
+            self._show("100%", [("It always works if the item has the mod.", "g"), (c["note"], "m")])
+            return
+        if not want:
+            self._show("", [("Tick at least one stat under Want.", "h")])
+            return
+        if kind in ("more", "less", "augment") and not have:
+            self._show("", [("Tick the modifiers the item has now under Have.", "h")])
+            return
+        try:
+            need = int(self.app.vars["h_settle"].get() or 0)
+        except (ValueError, tk.TclError):
+            need = 0
+        need = len(want) if need <= 0 else min(need, len(want))
+        cn = self.cls_var.get()
+        mp, ms = horti_max_affixes(cn)
+        if kind in ("more", "less", "augment") and len(have) > mp + ms:
+            self._show("", [("The item cannot have that many modifiers.", "h")])
+            return
+        args = dict(craft=kind, want=want, avoid=avoid, need=need, have=have, tag=model[1],
+                    k_dist=horti_k_dist(cn), max_p=mp, max_s=ms, infl_item=self._influences(),
+                    trials=4000000, time_cap=9.0)
+        self.calc_btn.config(state="disabled")
+        self.big.config(text="Working it out...")
+        pool = self.pool
+        self._res = None
+
+        def work():
+            try:
+                self._res = (horti_simulate(pool, **args), c, need)
+            except Exception as ex:      # shown in the window
+                self._res = ({"error": str(ex)}, c, need)
+        threading.Thread(target=work, daemon=True).start()
+        self.after(150, self._wait)
+
+    def _wait(self):
+        if self._res is None:
+            self.after(150, self._wait)
+            return
+        r, c, need = self._res
+        self.calc_btn.config(state="normal")
+        if "error" in r:
+            self._show("Error", [(r["error"], "m")])
+            return
+        p = r["p"]
+        lines = []
+        if p <= 0:
+            self._show("0%", [("This result cannot happen with the stats and item picked.", "h")] +
+                       [(n, "m") for n in r["notes"]])
+            return
+        se = r["se"]
+        exp = 1 / p
+        lines.append((f"Chance per craft: {p * 100:.3g}%  (1 in {exp:,.1f})", "h"))
+        if se / p > 0.01:
+            lines.append((f"Estimated from {r['trials']:,} simulated crafts, about +/-{se / p * 100:.1f}% of that.", "m"))
+        else:
+            lines.append((f"Estimated from {r['trials']:,} simulated crafts (error under 1%).", "m"))
+        lines.append((f"Expected crafts: {exp:,.1f}", ""))
+        import math
+        for q in (0.5, 0.9, 0.99):
+            lines.append((f"{int(q * 100)}% chance within {math.ceil(math.log(1 - q) / math.log(1 - p)):,} crafts"
+                          if p < 1 else f"{int(q * 100)}% within 1 craft", ""))
+        lines.append(("", ""))
+        lines.append(("Lifeforce (expected): " + horti_cost_text(c["cost"], exp), "g"))
+        n90 = math.ceil(math.log(0.1) / math.log(1 - p)) if p < 1 else 1
+        lines.append(("Lifeforce for a 90% chance: " + horti_cost_text(c["cost"], n90), ""))
+        ch = self._chaos(c["cost"], exp)
+        if ch is not None:
+            lines.append((f"About {ch:,.0f} chaos expected at your prices ({ch * n90 / exp:,.0f} for 90%).", "g"))
+        else:
+            lines.append(("Type your lifeforce prices on the right to see the chaos cost.", "m"))
+        lines += [(n, "m") for n in r["notes"]]
+        lines.append(("", ""))
+        lines.append(("These odds follow Craft of Exile's model of the station. The station's real rules are not "
+                      "published, so treat them as a close estimate and check a few crafts in game.", "m"))
+        self._show(f"{p * 100:.3g}%", lines)
+
+    def _chaos(self, cost, times):
+        v = self.app.vars
+        tot, any_ = 0.0, False
+        for k, amt in cost.items():
+            try:
+                pr = float(str(v["h_price_" + k].get()).replace(",", ".").strip() or "nan")
+            except (ValueError, tk.TclError):
+                pr = float("nan")
+            if pr != pr:
+                continue
+            any_ = True
+            tot += amt * times * (pr / 1000 if k in "WVP" else pr)
+        missing = [k for k in cost if str(v["h_price_" + k].get()).strip() == ""]
+        return tot if any_ and not missing else None
+
+    def _show(self, big, lines):
+        self.calc_btn.config(state="normal")
+        self.big.config(text=big)
+        self.out.config(state="normal")
+        self.out.delete("1.0", "end")
+        for text, tag in lines:
+            self.out.insert("end", text + "\n", tag or None)
+        self.out.config(state="disabled")
+
+    # ---------- send to the tab ----------
+    def _send(self):
+        c, model, want, avoid, have = self._inputs()
+        if not want:
+            messagebox.showinfo("Regex", "Tick at least one stat under Want first.", parent=self)
+            return
+        cn = self.cls_var.get()
+        rows_all = self.by_class.get(cn, [])
+        states, tmap = {}, {"*": 4}
+        for g, tiers in want.items():
+            side = next(e[1] for e in self.pool.entries if e[0] == g)
+            cands = [r for r in rows_all if r[4] == g and r[3] == side]
+            cands.sort(key=lambda r: r[2] not in ("Regular", "Cluster"))
+            if not cands:
+                continue
+            k = craft_row_key(cands[0])
+            states[k] = "want"
+            tmap[k] = set(tiers) if tiers else {1, 2, 3, 4}
+        for g in avoid:
+            side = next(e[1] for e in self.pool.entries if e[0] == g)
+            cands = [r for r in rows_all if r[4] == g and r[3] == side]
+            if cands:
+                states[craft_row_key(cands[0])] = "avoid"
+        if not any(s == "want" for s in states.values()):
+            messagebox.showinfo("Regex", "None of those stats are in the regex list for this item type.", parent=self)
+            return
+        rx, _ = craft_regex(rows_all, states, tmap, "all", True)
+        self.app.vars["h_regex"].set(rx)
+        self.tab._log("Odds window: set the target regex.", BLUE)
+
+    def _close(self):
+        self.tab.odds = None
+        self.destroy()
 
 
 class App(tk.Tk):
@@ -2625,6 +3526,9 @@ class App(tk.Tk):
         data.pop("selected_slots", None)   # old format, discarded
         self.builder_state = data.pop("builder_state", {})
         self.craft_state = data.pop("craft_editor_state", {})
+        self.horti_state = data.pop("horti_state", {})
+        if not isinstance(self.horti_state, dict):
+            self.horti_state = {}
         self.custom_mods = data.pop("builder_custom_mods", [])
         self.imported_affixes = data.pop("builder_imported", [])
         if not isinstance(self.imported_affixes, list):
@@ -2677,6 +3581,7 @@ class App(tk.Tk):
             data["craft_selected"] = [list(x) for x in sorted(self.craft.selected)] \
                 if getattr(self, "craft", None) else (self.craft_sel_init or [])
             data["craft_editor_state"] = getattr(self, "craft_state", {})
+            data["horti_state"] = getattr(self, "horti_state", {})
             data["builder_custom_mods"] = self.custom_mods
             data["builder_imported"] = self.imported_affixes
             data["regex_preset_selected"] = self.preset_var.get()
@@ -4081,7 +4986,7 @@ class App(tk.Tk):
             self.regex_text.delete("1.0", "end")
             self.regex_text.insert("1.0", rx[:4000])
             n += 1
-        for key, attr, typ in (("builder_state", "builder_state", dict), ("craft_editor_state", "craft_state", dict),
+        for key, attr, typ in (("builder_state", "builder_state", dict), ("craft_editor_state", "craft_state", dict), ("horti_state", "horti_state", dict),
                                ("builder_custom_mods", "custom_mods", list),
                                ("builder_imported", "imported_affixes", list)):
             if isinstance(data.get(key), typ):
@@ -9278,6 +10183,423 @@ _CRAFT_W_B64 = (
     "wSRo9bj87vmXh6YLxa1WnA9mSEv4DVCWVyEhoqJKLmnTMbLeJvF2Ny3M6k5EP4bRGo7QKGQrFbqRPfO9nyRbdu60LuCd6JKH3Qm5QCfscdaJ7A"
     "3YrehwCZC0fhv4uRtpcAf90EseoN6RDTR3I3xNVLx1F+62cUMXSvTi936aJGFw6G+tOeHTPdSwKskSC4TLcGen8+cNuNo3juvHUPmhsSn+93//"
     "P8fFEs0="
+)
+
+
+_HORTI_B64 = (
+    "eNrsfWtz2zjS7l9x5cv5wrdKvIn0fnPuOTuZeOPMzIet1BQj0bE2kuilpCSet85/Pw2SIBogmgApynYm2FnPULzgjgbQ/fTT//tkn33ePfnHv5"
+    "8ss032OX/iPVncZMXuz/Zntt9niy/8Pvw3X+ebfLvP1uKdRbFe4idwfb0q2ZP16vPNfrvafobr25u73WqBv+N36mzK1afDnt0u891qt8+2iyr/"
+    "1ZolClef1nnOsrktVrtiy7ItV3v+ebkpDiVcLPPrHD6sCrrNy893f+5uVnldvK/ZblV9uMm2WZ0PfLSoy3mdV1kUVV0/5xv49+5we1uULOtlsf"
+    "9zc1jvV+zubV2M3ZfVmmW9yHb7vGwvRO2uy3z7192f0G5l9TvfLg8lq5W4lcENVp7Vti7Y4lDuqoYpvkFK7WtlvvzzJi/Luh2v19n+T1bgP8v8"
+    "c76t7+y+PPkI3z/5x/8+mbF/fYU+/fcT1orLrITi/vvJxTdW2qfr1XZZFfdZtv8/u7PL7BtcPy8O0Lpnz9bVrxfZZ/TjLj97VRw+wzcfvSD9CL"
+    "lsqrSvbvPF6nq1+CPPbovtMzY6nvOqXz7xZt6/Z57vBV740fv3v9PY+3cQz+DrfyeJ9+94Vl3OI+/f/qy+jgJx7fNL9kPNCMZaJ5/Ai7zYm1c5"
+    "hSL5VCQZn0MBeFaJuA5Tce3zS022L2E8a7Ode0mVbdRmm6CazAORfOyjIszssv2Fzx8i77TKOxB5z1DeKI8IVTNM7PK+bGanJutzz5/xbuU5Jy"
+    "jnCOUcULldrNcXfNaz+XpVJe/7LGG/GS78xfetSBBvzj0/4O+2icI4hJc+FBdfi9XyKZMY9aSpPwmg3J4fen7EPoxZdvWgDOAy1Cfysszzv/KL"
+    "7fLZTT3h66RguEFKLJlQJOPjVKqv33zeriqhxsucGL6S8r7koq7+OqzKHveW/X2+PCzy5dUNSLI6LZR5alPkq/1BZMneDuiiFrv3WFi3xaw6Jm"
+    "XzOIirERG3l/G8vYyi9rIqUX3pixdqQcCzg5kP3dBOCU3OrFNSNCxi/C3xflNWef7GYgo1l7G4ZDKjuQzm7aUvUvDZBOdXsahAs15dwaD/kted"
+    "82a7KPNsl+MhWsmxJJSFV3sN75w3UwuJzxBN/GBGiVK5BG/Zina7XlXLwRUX2Ufn7ovrVMq9FiTvvublh9Um/wOmU/78kK3/YOtzPUsbCcNKMJ"
+    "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"
+    "bkguzMDNvl9rfslcosMH6u9+/vwPWXcC9Q=="
 )
 
 
