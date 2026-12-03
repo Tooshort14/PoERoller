@@ -16,6 +16,7 @@ import hashlib
 import ctypes
 import math
 import subprocess
+import urllib.parse
 import urllib.request
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog, filedialog
@@ -28,6 +29,33 @@ pyautogui.FAILSAFE = True   # mouse into a screen corner aborts
 pyautogui.PAUSE = 0
 
 APP_VERSION = "1.0.1"
+# Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
+WHATS_NEW_ID = "2026-12-02"
+WHATS_NEW = [
+    ("Alteration crafting", [
+        "Crafting odds window: how many Alterations / Augments for your stats, the item level you need, "
+        "and the cost in chaos. Prices can be typed (orbs per chaos or chaos each) or fetched with one button.",
+        "Cluster jewels: T1 to T4 tick boxes, and a T3 / T4 column for stats that have them.",
+        "Click a stat, then tick its own tiers under 'This stat only' (T1 on the must-have, T1-T3 on the rest).",
+        "'Land this stat with Regal / Exalt' leaves a stat out of the Alteration target and adds a full-craft "
+        "estimate (Alterations, then Regal + Exalt, scour and restart) to the odds window.",
+        "Smart augment: separate rules for 'one of my prefix + suffix is showing' and 'my one stat is on the open side'.",
+        "Settle for at least N of the final stats, or at least N prefixes and M suffixes.",
+        "Paste item: copy an item in game, press Paste item and its stats are ticked for you.",
+    ]),
+    ("Running", [
+        "Orb check: before a run, each orb you will use is read and the program stops if a position is on "
+        "the wrong orb or warns if a stack is small.",
+        "Prepare the item: Normal items get a Transmutation, Rare items are Scoured then Transmuted.",
+        "Whole-inventory mode on the crafting tab, a focus guard, and a sound / taskbar flash when done.",
+        "Run history now shows totals, orbs per hit, time per hit and chaos spent.",
+    ]),
+    ("Settings", [
+        "Export settings / Import settings (top right) share your presets and options with a friend. "
+        "Importing asks whether to include screen positions.",
+        "Hover the (i) icons for what each option does.",
+    ]),
+]
 GITHUB_REPO = "Tooshort14/PoERoller"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
 EXE_ASSET = "MapChaosRoller.exe"
@@ -74,9 +102,10 @@ DEFAULTS = {
     "c_regal_x": 300, "c_regal_y": 300, "c_annul_x": 350, "c_annul_y": 300,
     "c_scour_x": 400, "c_scour_y": 300, "c_exalt_x": 450, "c_exalt_y": 300,
     "c_item_x": 900, "c_item_y": 500,
-    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
-    "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True,
-    "focus_guard": True, "alert_on": True, "c_price_alt": "", "c_price_aug": "", "c_price_mode": "per",
+    "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
+    "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
+    "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
+    "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 
 # ---- colors ----
@@ -187,6 +216,51 @@ def _http_get(url, timeout=10):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+PRICE_API = "https://poe.ninja/poe1/api/economy"
+# poe.ninja asks apps to identify themselves; put your contact (Discord / e-mail) here.
+PRICE_UA = "MapChaosRoller-prices (PoE crafting helper; only fetched when a user presses the button)"
+PRICE_NAMES = {"alt": "Orb of Alteration", "aug": "Orb of Augmentation", "regal": "Regal Orb",
+               "exalt": "Exalted Orb", "scour": "Orb of Scouring", "trans": "Orb of Transmutation"}
+_price_cache = {}
+
+
+def parse_price_lines(data):
+    """Chaos value of ONE orb for each craft currency, from a poe.ninja stash currency overview."""
+    chaos = {}
+    for ln in (data.get("lines") or []):
+        try:
+            chaos[str(ln.get("currencyTypeName", ""))] = float(ln.get("chaosEquivalent"))
+        except (TypeError, ValueError):
+            continue
+    return {k: chaos[n] for k, n in PRICE_NAMES.items() if chaos.get(n, 0) > 0}
+
+
+def fetch_prices(league="", get=None):
+    """(league used, {alt, aug, regal, exalt, scour, trans -> chaos each}). Cached for 15 minutes."""
+    now = time.time()
+    hit = _price_cache.get(league)
+    if hit and now - hit[0] < 900:
+        return hit[1], hit[2]
+
+    def fetch(url):
+        req = urllib.request.Request(url, headers={"User-Agent": PRICE_UA, "Accept": "application/json"})
+        with (get or urllib.request.urlopen)(req, timeout=12) as r:
+            return json.loads(r.read().decode("utf-8"))
+    if not league:
+        leagues = fetch(f"{PRICE_API}/leagues")
+        first = leagues[0] if isinstance(leagues, list) and leagues else {}
+        league = str(first.get("id") or first.get("name") or "")
+        if not league:
+            raise RuntimeError("Could not find the current league name.")
+    q = urllib.parse.urlencode({"league": league, "type": "Currency"})
+    data = fetch(f"{PRICE_API}/stash/current/currency/overview?{q}")
+    prices = parse_price_lines(data)
+    if not prices:
+        raise RuntimeError(f"No prices came back for league '{league}'. Check the league name.")
+    _price_cache[""] = _price_cache[league] = (now, league, prices)
+    return league, prices
+
+
 def fetch_latest_release():
     """Returns {version, exe_url, sha_url, notes} for the newest release, or None."""
     with _http_get(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest") as r:
@@ -281,6 +355,7 @@ EXTRA_TIPS = {
     "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
     "c_smart_pair": "For a target of two or more stats (for example a prefix AND a suffix): an Augmentation orb is used only when the item shows one of your stats and the open slot is where the other lives.",
     "c_smart_open": "For a target of a single stat: an Augmentation orb is used when the item has one mod and the open slot is the side your stat lives on (prefix or suffix).",
+    "c_orb_check": "Before the first craft, hovers each orb you will use and reads its stack size. Stops with a message if a position is not on the right orb, and warns when a stack is smaller than your max per item.",
     "c_prep": "A Normal item gets a Transmutation orb. A Rare item is Scoured first, then Transmuted. Off = anything that isn't Magic is skipped.",
     "focus_guard": "Pauses automatically when Path of Exile is not the active window so clicks never land in another program. Untick if your game window has a different title.",
     "alert_on": "Plays a sound and flashes the taskbar icon when a run finishes, so you can look away while it works.",
@@ -527,12 +602,48 @@ CRAFT_OUTCOME = {   # code -> (status label, colour, grid cell state)
     "empty": ("EMPTY", RED, "empty"), "stalled": ("STALLED", RED, "gaveup"),
     "ended": ("ENDED", RED, "gaveup"), "stopped": ("STOPPED", MUTED, "pending"),
 }
-CRAFT_PRESET_KEYS = {"regex": str, "final": str, "settle": int, "action": str, "target_class": str,
+CRAFT_PRESET_KEYS = {"regex": str, "final": str, "settle": int, "settle_p": int, "settle_s": int,
+                     "sides": str, "sides_rx": str, "action": str, "target_class": str,
                      "smart": bool, "smart_pair": bool, "smart_open": bool, "prep": bool, "adv": bool,
+                     "orb_check": bool,
                      "max": dict}
 CRAFT_MAX_VARS = {"alt": "c_max", "augment": "c_max_aug", "regal": "c_max_regal",
                   "scour": "c_max_scour", "exalt": "c_max_exalt", "annul": "c_max_annul",
                   "trans": "c_max_trans"}
+CRAFT_ORB_ITEM = {"trans": "Orb of Transmutation", "alt": "Orb of Alteration",
+                  "augment": "Orb of Augmentation", "regal": "Regal Orb", "annul": "Orb of Annulment",
+                  "scour": "Orb of Scouring", "exalt": "Exalted Orb"}
+
+
+def craft_orbs_needed(action, smart, prep):
+    """Which orbs a run will click, so they can be checked before it starts."""
+    need = ["alt"]
+    if smart or action == "augment":
+        need.append("augment")
+    if action in ("regal", "regal_exalt", "regal_check", "regal_exalt_check"):
+        need.append("regal")
+    if action in ("regal_exalt", "regal_exalt_check"):
+        need.append("exalt")
+    if action in ("annul", "annul_to"):
+        need.append("annul")
+    if prep or action in CRAFT_RESTART_ACTIONS:
+        need += ["trans", "scour"]
+    return list(dict.fromkeys(need))
+
+
+def parse_stack(text, orb):
+    """(is this the right orb, stack size or None) from a copied currency stack."""
+    right = CRAFT_ORB_ITEM[orb].lower() in (text or "").lower()
+    m = re.search(r"Stack Size:\s*([\d.,]+)\s*/", text or "")
+    n = None
+    if m:
+        try:
+            n = int(re.sub(r"[.,]", "", m.group(1)))
+        except ValueError:
+            n = None
+    return right, n
+
+
 HISTORY_FILE = os.path.join(DATA_DIR, "chaos_map_history.json")
 
 
@@ -565,6 +676,48 @@ def history_load():
         return data if isinstance(data, list) else []
     except Exception:
         return []
+
+
+def price_chaos(app_vars, key):
+    """Chaos cost of ONE orb from what is typed in the price boxes (orbs per chaos, or chaos each)."""
+    try:
+        val = float(str(app_vars[key].get()).replace(",", ".").strip())
+        if str(app_vars["c_price_mode"].get()) == "per":
+            return 1.0 / val if val > 0 else None
+        return val if val >= 0 else None
+    except Exception:
+        return None
+
+
+def history_stats(entries, prices=None):
+    """Totals over craft runs: orbs used, items hit, per-hit averages and (with prices) the chaos spent.
+    prices maps a count key (alt, augment, ...) to chaos per orb, or None when not typed in."""
+    runs = [e for e in entries if e.get("mode") == "craft"]
+    tot = {k: 0 for k in CRAFT_COUNT_KEYS}
+    hits = secs = 0
+    for e in runs:
+        c = e.get("counts", {}) if isinstance(e.get("counts"), dict) else {}
+        for k in tot:
+            try:
+                tot[k] += int(c.get(k, 0))
+            except (TypeError, ValueError):
+                pass
+        h = e.get("hits", 0)
+        hits += int(h) if isinstance(h, (int, float)) else 0
+        try:
+            secs += float(e.get("secs", 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    out = {"runs": len(runs), "hits": hits, "totals": tot, "secs": secs}
+    if hits:
+        out["per_hit"] = {k: v / hits for k, v in tot.items() if v}
+        out["secs_per_hit"] = secs / hits
+    if prices:
+        out["spent"] = sum(tot[k] * prices[k] for k in tot if prices.get(k) is not None)
+        out["unpriced"] = [k for k in tot if tot[k] and prices.get(k) is None]
+        if hits:
+            out["spent_per_hit"] = out["spent"] / hits
+    return out
 
 
 def history_add(entry):
@@ -606,6 +759,9 @@ class HistoryWindow(tk.Toplevel):
         self.tree.grid(row=1, column=0, sticky="nsew")
         sb.grid(row=1, column=1, sticky="ns")
         self.tree.bind("<<TreeviewSelect>>", self._show)
+        self.stats = tk.Label(f, text="", bg=CARD, fg=GREEN, font=("Segoe UI", 9), anchor="w",
+                              justify="left", wraplength=900)
+        self.stats.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.detail = tk.Text(f, height=12, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
                               font=("Consolas", 9), padx=8, pady=6, state="disabled",
                               highlightthickness=0)
@@ -620,6 +776,8 @@ class HistoryWindow(tk.Toplevel):
     @staticmethod
     def orbs_text(e):
         c = e.get("counts", {})
+        if not isinstance(c, dict):
+            c = {}
         if "chaos" in c:
             return f"{c['chaos']} Chaos"
         parts = [f"{c[k]} {CRAFT_ORB_LABEL[k]}" for k in CRAFT_COUNT_KEYS if c.get(k)]
@@ -634,6 +792,32 @@ class HistoryWindow(tk.Toplevel):
                 e.get("time", ""), "Map" if e.get("mode") == "map" else "Craft",
                 e.get("result", ""), self.orbs_text(e)))
         self._put("Select a run to see its details.")
+        self._show_stats()
+
+    def _show_stats(self):
+        v = getattr(self.master, "vars", {})
+        prices = None
+        if "c_price_mode" in v:
+            pk = {"trans": "trans", "alt": "alt", "augment": "aug", "regal": "regal", "scour": "scour",
+                  "exalt": "exalt"}
+            prices = {k: price_chaos(v, f"c_price_{x}") for k, x in pk.items()}
+        st = history_stats(self.entries, prices)
+        if not st["runs"]:
+            self.stats.config(text="No craft runs yet.")
+            return
+        bits = [f"Craft totals: {st['runs']} run(s), {st['hits']} item(s) hit"]
+        if st.get("per_hit"):
+            bits.append("per hit: " + ", ".join(f"{x:,.1f} {CRAFT_ORB_LABEL.get(k, k)}"
+                                                for k, x in st["per_hit"].items()))
+            bits.append(f"{st['secs_per_hit'] / 60:,.1f} min per hit")
+        if st.get("spent", 0) > 0:
+            t = f"spent about {st['spent']:,.0f} chaos at your prices"
+            if "spent_per_hit" in st:
+                t += f" ({st['spent_per_hit']:,.1f} per hit)"
+            if st.get("unpriced"):
+                t += " (not counting " + ", ".join(CRAFT_ORB_LABEL.get(k, k) for k in st["unpriced"]) + ")"
+            bits.append(t)
+        self.stats.config(text="   |   ".join(bits))
 
     def _put(self, text):
         self.detail.config(state="normal")
@@ -651,6 +835,9 @@ class HistoryWindow(tk.Toplevel):
                  f"Orbs: {self.orbs_text(e)}"]
         if e.get("secs"):
             lines.append(f"Time: {int(e['secs'] // 60)}m {int(e['secs'] % 60)}s")
+        h, c = e.get("hits"), e.get("counts", {})
+        if isinstance(h, int) and h > 0 and isinstance(c, dict) and c.get("alt"):
+            lines.append(f"Hits: {h}   Alterations per hit: {c['alt'] / h:,.1f}")
         if e.get("regex"):
             lines.append(f"Regex: {e['regex']}")
         if e.get("items"):
@@ -788,6 +975,8 @@ class CraftTab(ttk.Frame):
             ("c_prep", "Prepare the item",
              "A Normal item gets a Transmutation orb. A Rare item is Scoured first, then "
              "Transmuted. Off = only Magic items are crafted."),
+            ("c_orb_check", "Check my orbs before starting",
+             "Reads each orb's stack size and checks the position is on the right orb."),
             ("focus_guard", "Only run while Path of Exile is the active window",
              "Waits when you switch to another window, so clicks never land elsewhere."),
             ("alert_on", "Sound and taskbar flash when a run finishes", ""),
@@ -894,8 +1083,26 @@ class CraftTab(ttk.Frame):
             from_=0, to=12, width=4, textvariable=self.vars["c_settle"])
         self.settle_box.pack(side="left", padx=6)
         ttk.Label(sr, text="of the final stats   (0 = all of them)", style="Muted.TLabel").pack(side="left")
+        pr = ttk.Frame(f3, style="Card.TFrame")
+        pr.grid(row=n + 3, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(pr, text="or by pool: at least", style="Muted.TLabel").pack(side="left")
+        self.settle_p = tipped(
+            pr, ttk.Spinbox,
+            "Pool-aware settle: the least number of PREFIXES the item needs. 0 = no requirement. "
+            "Needs the final regex to come from the editor in AND mode (Use as final regex), "
+            "because that is how the program knows which stat is a prefix and which a suffix. "
+            "When either pool box is above 0 it replaces the plain count above.",
+            from_=0, to=6, width=3, textvariable=self.vars["c_settle_p"])
+        self.settle_p.pack(side="left", padx=4)
+        ttk.Label(pr, text="prefix(es) and at least", style="Muted.TLabel").pack(side="left")
+        self.settle_s = tipped(
+            pr, ttk.Spinbox,
+            "Pool-aware settle: the least number of SUFFIXES the item needs. 0 = no requirement.",
+            from_=0, to=6, width=3, textvariable=self.vars["c_settle_s"])
+        self.settle_s.pack(side="left", padx=4)
+        ttk.Label(pr, text="suffix(es)", style="Muted.TLabel").pack(side="left")
         self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
-        self.regex_status.grid(row=n + 3, column=0, sticky="w", pady=(8, 0))
+        self.regex_status.grid(row=n + 4, column=0, sticky="w", pady=(8, 0))
         for k in ("c_regex", "c_final_regex"):
             self.vars[k].trace_add("write", lambda *a: self._check())
         self._sync_final()
@@ -1020,6 +1227,8 @@ class CraftTab(ttk.Frame):
         try:
             self.clear_final_btn.w.config(state=state)
             self.settle_box.w.config(state=state)
+            self.settle_p.w.config(state=state)
+            self.settle_s.w.config(state=state)
         except Exception:
             pass
         if act in ("regal_check", "regal_exalt_check"):
@@ -1114,8 +1323,11 @@ class CraftTab(ttk.Frame):
         v = self.vars
         return {"regex": v["c_regex"].get(), "final": v["c_final_regex"].get(),
                 "settle": int(v["c_settle"].get() or 0),
+                "settle_p": int(v["c_settle_p"].get() or 0), "settle_s": int(v["c_settle_s"].get() or 0),
+                "sides": v["c_final_sides"].get(), "sides_rx": v["c_final_sides_rx"].get(),
                 "action": v["c_action"].get(), "target_class": v["c_target_class"].get(),
                 "smart": bool(v["c_smart"].get()), "prep": bool(v["c_prep"].get()),
+                "orb_check": bool(v["c_orb_check"].get()),
                 "smart_pair": bool(v["c_smart_pair"].get()), "smart_open": bool(v["c_smart_open"].get()),
                 "adv": bool(v["c_adv"].get()),
                 "max": {k: int(v[name].get()) for k, name in CRAFT_MAX_VARS.items()}}
@@ -1126,6 +1338,12 @@ class CraftTab(ttk.Frame):
         v["c_final_regex"].set(p.get("final", ""))
         st = p.get("settle", 0)
         v["c_settle"].set(st if isinstance(st, int) and 0 <= st <= 12 else 0)
+        for key, name in (("settle_p", "c_settle_p"), ("settle_s", "c_settle_s")):
+            x = p.get(key, 0)
+            v[name].set(x if isinstance(x, int) and 0 <= x <= 6 else 0)
+        sd = p.get("sides", "")
+        v["c_final_sides"].set(sd if isinstance(sd, str) and set(sd) <= {"P", "S"} else "")
+        v["c_final_sides_rx"].set(p.get("sides_rx", "") if isinstance(p.get("sides_rx", ""), str) else "")
         if p.get("action") in dict(CRAFT_ACTIONS):
             v["c_action"].set(p["action"])
         v["c_target_class"].set(p.get("target_class", ""))
@@ -1133,6 +1351,7 @@ class CraftTab(ttk.Frame):
         v["c_smart_pair"].set(bool(p.get("smart_pair", True)))
         v["c_smart_open"].set(bool(p.get("smart_open", True)))
         v["c_prep"].set(bool(p.get("prep", False)))
+        v["c_orb_check"].set(bool(p.get("orb_check", True)))
         v["c_adv"].set(bool(p.get("adv", True)))
         for k, name in CRAFT_MAX_VARS.items():
             val = p.get("max", {}).get(k)
@@ -1396,11 +1615,16 @@ class CraftTab(ttk.Frame):
                 "smart_pair": bool(self.vars["c_smart_pair"].get()),
                 "smart_open": bool(self.vars["c_smart_open"].get()),
                 "prep": bool(self.vars["c_prep"].get()),
+                "orb_check": bool(self.vars["c_orb_check"].get()),
                 "focus": bool(self.vars["focus_guard"].get()),
                 "target_class": self.vars["c_target_class"].get(),
                 "regex": self.vars["c_regex"].get(),
                 "final_regex": self.vars["c_final_regex"].get(),
                 "settle": max(0, int(self.vars["c_settle"].get() or 0)),
+                "settle_p": max(0, int(self.vars["c_settle_p"].get() or 0)),
+                "settle_s": max(0, int(self.vars["c_settle_s"].get() or 0)),
+                "sides": (self.vars["c_final_sides"].get()
+                          if self.vars["c_final_sides_rx"].get() == self.vars["c_final_regex"].get() else ""),
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -1409,6 +1633,16 @@ class CraftTab(ttk.Frame):
         final, _ = parse_terms(self.vars["c_final_regex"].get(), craft_match_text)
         if cfg["action"] not in CRAFT_FINAL_ACTIONS:
             final = []
+        elif cfg["settle_p"] or cfg["settle_s"]:
+            pos = [t for t in final if not t.neg]
+            if len(cfg["sides"]) != len(pos):
+                messagebox.showinfo(
+                    "Settle by pool",
+                    "To settle by prefixes and suffixes, build the final regex in the editor with AND "
+                    "mode and press Use as final regex (the program needs to know which stat is a "
+                    "prefix and which a suffix). Editing the regex by hand removes that. Set both "
+                    "pool boxes to 0 to use the plain count instead.")
+                return
         if cfg["action"] in ("annul_to", "regal_check", "regal_exalt_check") and not final:
             messagebox.showinfo("Final regex",
                                 "Enter the final regex the finished item should match "
@@ -1554,14 +1788,24 @@ class CraftTab(ttk.Frame):
 
         def match_final(ts, text):
             """Final check: all stats, or at least N of them when 'Settle for at least N' is set."""
+            neg = [t for t in ts if t.neg]
+            pos = [t for t in ts if not t.neg]
+            if not all(t.search(text) for t in neg):     # avoided stats always disqualify
+                return False
+            sp, ss = cfg.get("settle_p", 0), cfg.get("settle_s", 0)
+            sides = cfg.get("sides", "")
+            if (sp or ss) and len(sides) == len(pos):
+                got = [sd for t, sd in zip(pos, sides) if t.search(text)]
+                return got.count("P") >= sp and got.count("S") >= ss
             n = cfg.get("settle", 0)
-            if n <= 0 or n >= len(ts):
-                return match_all(ts, text)
-            return sum(1 for t in ts if t.search(text)) >= n
+            if n <= 0 or n >= len(pos):
+                return all(t.search(text) for t in pos)
+            return sum(1 for t in pos if t.search(text)) >= n
 
         def finish(label, color, detail):
             history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "craft",
                          "result": label, "detail": detail, "counts": dict(counts),
+                         "hits": len(matched),
                          "secs": round(time.time() - started, 1), "regex": cfg.get("regex", ""),
                          "items": "\n\n".join(f"[{lb}]\n{tx}" for lb, tx in matched)})
             put("done", detail, label, color)
@@ -1783,6 +2027,31 @@ class CraftTab(ttk.Frame):
                 app._sleep(1)
             slots = cfg["slots"]
             single = len(slots) == 1 and slots[0][2] is None
+            if cfg.get("orb_check"):
+                put("status", "CHECKING ORBS", ACCENT, "Reading the stack size of each orb you will use...")
+                for orb in craft_orbs_needed(cfg["action"], smart["on"], prep_on):
+                    if app.stop_event.is_set():
+                        finish("STOPPED", MUTED, "Stopped before start.")
+                        return
+                    cur["pos"] = cfg["orbs"][orb]
+                    txt = read()
+                    right, n = parse_stack(txt, orb)
+                    if not txt:
+                        finish("ORB CHECK", RED, f"Nothing could be read at the {CRAFT_ORB_LABEL[orb]} "
+                                                 f"position. Check the position (Test positions) and that "
+                                                 f"the game is in front.")
+                        return
+                    if not right:
+                        finish("ORB CHECK", RED, f"The {CRAFT_ORB_LABEL[orb]} position is not on "
+                                                 f"{CRAFT_ORB_ITEM[orb]}. Move it with the picker.")
+                        return
+                    if n is None:
+                        put("log", f"{CRAFT_ORB_LABEL[orb]}: could not read the stack size.", ACCENT)
+                    elif n < cfg["max"][orb]:
+                        put("log", f"Only {n:,} {CRAFT_ORB_LABEL[orb]} in the stack, less than your max "
+                                   f"of {cfg['max'][orb]:,} per item. It may run out.", ACCENT)
+                    else:
+                        put("log", f"{CRAFT_ORB_LABEL[orb]}: {n:,} in the stack.", GREEN)
             results = {"match": 0, "other": 0}
             for n, (label, pos, cell) in enumerate(slots, start=1):
                 if cell:
@@ -1840,6 +2109,8 @@ class App(tk.Tk):
         self.after(2500, lambda: threading.Thread(target=self._check_update, daemon=True).start())
         if self._first_run:
             self.after(700, self._show_welcome)
+        elif self.whats_new_seen != WHATS_NEW_ID:
+            self.after(900, self.show_whats_new)
         self.protocol("WM_DELETE_WINDOW", self._close)
 
     # ---------- style ----------
@@ -1955,6 +2226,7 @@ class App(tk.Tk):
             self._preset_sel = "Current regex"
         if self._preset_sel not in [n for n, _ in self.presets]:
             self._preset_sel = ""
+        self.whats_new_seen = str(data.pop("whats_new_seen", "") or "")
         self._sel_init = data.pop("selected_slots_v2", None)
         self.craft_sel_init = data.pop("craft_selected", None)
         raw_cp = data.pop("craft_presets", None)
@@ -1991,6 +2263,7 @@ class App(tk.Tk):
             data["builder_custom_mods"] = self.custom_mods
             data["builder_imported"] = self.imported_affixes
             data["regex_preset_selected"] = self.preset_var.get()
+            data["whats_new_seen"] = self.whats_new_seen
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
             if not quiet:
@@ -2029,6 +2302,14 @@ class App(tk.Tk):
                              "F9 = start   |   F8 = stop   |   mouse to screen corner = abort",
                   style="Sub.TLabel").pack(anchor="w")
 
+        hb = tk.Frame(head, bg=BG)
+        hb.place(relx=1.0, y=22, anchor="ne")
+        tipped(hb, ttk.Button, "Shows what changed in recent updates.", text="What's new",
+               command=self.show_whats_new).pack(side="left", padx=(0, 4))
+        tipped(hb, ttk.Button, "Saves your settings and presets to a file you can keep or send to a friend.",
+               text="Export settings", command=self._export_settings).pack(side="left", padx=(0, 4))
+        tipped(hb, ttk.Button, "Loads settings and presets from a file made by Export settings.",
+               text="Import settings", command=self._import_settings).pack(side="left")
         self.update_bar = tk.Frame(head, bg=CARD, highlightthickness=1, highlightbackground=ACCENT)
         self.update_label = tk.Label(self.update_bar, bg=CARD, fg=TEXT, anchor="w", padx=10, pady=6)
         self.update_label.pack(side="left", fill="x", expand=True)
@@ -3264,6 +3545,122 @@ class App(tk.Tk):
         self.stop_event.set()
         self._save_config(quiet=True)
         self.destroy()
+
+    # ---------- what's new / settings export + import ----------
+    def show_whats_new(self):
+        win = tk.Toplevel(self)
+        win.title("What's new")
+        win.configure(bg=BG)
+        fit_window(win, 640, 560, 460, 360)
+        box = tk.Text(win, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10),
+                      padx=14, pady=10, highlightthickness=0)
+        box.pack(fill="both", expand=True, padx=12, pady=(12, 6))
+        box.tag_configure("h", foreground=ACCENT, font=("Segoe UI Semibold", 11), spacing1=8, spacing3=2)
+        for title, items in WHATS_NEW:
+            box.insert("end", title + "\n", "h")
+            for it in items:
+                box.insert("end", "  \u2022 " + it + "\n")
+        box.config(state="disabled")
+        ttk.Button(win, text="Got it", command=win.destroy).pack(pady=(0, 12))
+        self.whats_new_seen = WHATS_NEW_ID
+        self._save_config(quiet=True)
+
+    def _export_settings(self):
+        self._save_config(quiet=True)
+        path = filedialog.asksaveasfilename(parent=self, defaultextension=".json",
+                                            initialfile="MapChaosRoller-settings.json",
+                                            filetypes=[("Settings file", "*.json")])
+        if not path:
+            return
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            data.pop("whats_new_seen", None)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            messagebox.showinfo("Export settings", f"Saved to {path}", parent=self)
+        except Exception as e:
+            messagebox.showerror("Export settings", f"Could not save: {e}", parent=self)
+
+    def _import_settings(self):
+        path = filedialog.askopenfilename(parent=self, filetypes=[("Settings file", "*.json")])
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("not a settings file")
+        except Exception as e:
+            messagebox.showerror("Import settings", f"Could not read that file: {e}", parent=self)
+            return
+        if self.craft.busy() or self.run_active:
+            messagebox.showinfo("Import settings", "Stop the current run first.", parent=self)
+            return
+        pos = messagebox.askyesno(
+            "Import settings",
+            "Also import the screen positions (where the orbs and items are)?\n\n"
+            "Choose No if this file came from another computer or screen size.", parent=self)
+        n = self.apply_imported_settings(data, pos)
+        messagebox.showinfo("Import settings", f"Imported {n} settings and presets.", parent=self)
+
+    POS_KEY = re.compile(r"(_x|_y)\d*$")
+
+    def apply_imported_settings(self, data, with_positions=False):
+        """Applies a settings file: known options with the right type, plus presets. Returns a count."""
+        n = 0
+        for k, v in data.items():
+            if k not in DEFAULTS or k not in self.vars:
+                continue
+            if not with_positions and self.POS_KEY.search(k):
+                continue
+            d = DEFAULTS[k]
+            ok = isinstance(v, bool) if isinstance(d, bool) else (
+                isinstance(v, (int, float)) and not isinstance(v, bool) if isinstance(d, (int, float))
+                else isinstance(v, str))
+            if not ok:
+                continue
+            try:
+                self.vars[k].set(v)
+                n += 1
+            except Exception:
+                pass
+        rp = data.get("regex_presets")
+        if isinstance(rp, list):
+            have = {nm for nm, _ in self.presets}
+            for it in rp:
+                if isinstance(it, list) and len(it) == 2 and all(isinstance(x, str) for x in it) \
+                        and it[0] not in have:
+                    self.presets.append((it[0][:60], it[1][:2000]))
+                    have.add(it[0])
+                    n += 1
+            self._refresh_presets()
+        cp = data.get("craft_presets")
+        if isinstance(cp, list):
+            have = {p["name"] for p in self.craft_presets}
+            for d in cp:
+                p = CraftTab.clean_preset(d)
+                if p and p["name"] not in have:
+                    self.craft_presets.append(p)
+                    have.add(p["name"])
+                    n += 1
+            try:
+                self.craft._refresh_presets()
+            except Exception:
+                pass
+        rx = data.get("regex")
+        if isinstance(rx, str) and rx.strip():
+            self.regex_text.delete("1.0", "end")
+            self.regex_text.insert("1.0", rx[:4000])
+            n += 1
+        for key, attr, typ in (("builder_state", "builder_state", dict), ("craft_editor_state", "craft_state", dict),
+                               ("builder_custom_mods", "custom_mods", list),
+                               ("builder_imported", "imported_affixes", list)):
+            if isinstance(data.get(key), typ):
+                setattr(self, attr, data[key])
+                n += 1
+        self._save_config(quiet=True)
+        return n
 
     # ---------- auto update ----------
     def _check_update(self):
@@ -4783,7 +5180,7 @@ def craft_calc(rows, states, ntiers, mode, ilvl, sub=""):
                     continue
                 ek, tiers = ent[vn]
                 eks.add(ek)
-                top = craft_tier_pick(sorted(tiers, key=lambda t: -t[0]), ntiers)
+                top = craft_tier_pick(sorted(tiers, key=lambda t: -t[0]), tier_for(ntiers, r))
                 sel = sum(wt for lvl, wt in top if lvl <= ilvl)
                 allw = at(tiers)
                 used[r[3]] += allw
@@ -4868,6 +5265,67 @@ def craft_calc(rows, states, ntiers, mode, ilvl, sub=""):
     return out
 
 
+def craft_finish(rows, states, fin, ntiers, ilvl, sub=""):
+    """Chance that Regal (then Exalt) lands the stat(s) you marked as Regal/Exalt stats, once the
+    item already holds the Alteration targets (states). Returns None without data, else a dict
+    with p_regal (Regal alone finishes it), p_re (Regal, then Exalt if needed) and the chance
+    that the Exalt was needed. A random Regal/Exalt mod is drawn from every mod of the item type
+    except the groups already on the item."""
+    w = craft_weights()
+    alt = [r for r in rows if states.get(craft_row_key(r)) == "want"]
+    if not fin:
+        return None
+    ci = str(fin[0][0])
+    if ci not in w["t"]:
+        return None
+
+    def ent_of(r):
+        names = [t[2] for t in (r[6], r[7] if len(r) > 7 else None) if t]
+        return w["r"].get(f"{r[0]}|{r[2]}|{r[3]}|{r[4]}|{names[0] if names else ''}")
+
+    at = lambda lst: sum(wt for lvl, wt in lst if lvl <= ilvl)
+    allv = list(w["t"][ci])
+    picks = [sub] if sub in allv else allv
+    res = []
+    for vn in picks:
+        tot = w["t"][ci][vn]
+        eks, excl, fs, ok = set(), 0.0, [], True
+        for r in alt + fin:
+            ent = ent_of(r)
+            if ent is None or vn not in ent:
+                if r in fin:
+                    ok = False
+                continue
+            ek, tiers = ent[vn]
+            eks.add(ek)
+            if r in fin:
+                top = craft_tier_pick(sorted(tiers, key=lambda t: -t[0]), tier_for(ntiers, r))
+                fs.append((sum(wt for lvl, wt in top if lvl <= ilvl), at(tiers)))
+            else:
+                excl += at(tiers)
+        if not ok or not fs or any(f[0] <= 0 for f in fs):
+            res.append((0.0, 0.0, 1.0))
+            continue
+        T = (at(tot.get("", {}).get("P", [])) + at(tot.get("", {}).get("S", []))
+             + sum(at(tot[e]["P"]) + at(tot[e]["S"]) for e in eks if e and e in tot))
+        pool = T - excl
+        if pool <= 0:
+            res.append((0.0, 0.0, 1.0))
+            continue
+        if len(fs) == 1:
+            p = fs[0][0] / pool
+            res.append((p, 1 - (1 - p) ** 2, 1 - p))
+        elif len(fs) == 2:
+            (a, aw), (b, bw) = fs
+            pe = a / pool * (b / max(pool - aw, 1e-9)) + b / pool * (a / max(pool - bw, 1e-9))
+            res.append((0.0, pe, 1.0))
+        else:
+            res.append((0.0, 0.0, 1.0))            # more than two cannot land from one Regal + one Exalt
+    n = len(res)
+    return {"p_regal": sum(r[0] for r in res) / n, "p_re": sum(r[1] for r in res) / n,
+            "exalt_used": sum(r[2] for r in res) / n, "n_fin": len(fin)}
+
+
 def craft_min_ilvl(want, ntiers, mode, sub=""):
     """(lowest item level that can roll the chosen tiers, item level of the very best tier), using
     the item levels shown in the list. OR: the easiest wanted stat. AND: every wanted stat has to
@@ -4905,9 +5363,106 @@ def craft_example_item(cls, enchant, ilvl, want, mode, ntiers):
     return "\n".join(head + ["--------"] + lines)
 
 
+_STAT_NOTE = re.compile(r"\s*\((?:implicit|crafted|fractured|enchant|augmented|unscalable value)\)\s*$", re.I)
+
+
+def craft_norm_stat(line):
+    """A stat line with its numbers and ranges replaced by #, so an item's roll compares with a list row.
+    Handles 85(80-89) (Ctrl+Alt+C) and (80-89) (the list) alike."""
+    t = _STAT_NOTE.sub("", str(line)).lower().strip()
+    rng = r"\(\s*-?[\d.]+\s*[-\u2013]\s*-?[\d.]+\s*\)"
+    t = re.sub(r"-?\d+(?:\.\d+)?\s*" + rng, "#", t)
+    t = re.sub(rng, "#", t)
+    t = re.sub(r"-?\d+(?:\.\d+)?", "#", t)
+    return re.sub(r"\s+", " ", t)
+
+
+def _craft_sigs(r):
+    return [tuple(craft_norm_stat(p) for p in t[0].split(" / ")) for t in craft_all(r)]
+
+
+def craft_match_item(text, by_class, ench, cur_cls, cur_ench=""):
+    """Finds the list rows that a copied item's modifiers correspond to (Ctrl+C or Ctrl+Alt+C text).
+    Returns {"cls", "enchant", "rows", "mods"}."""
+    lines = [l.rstrip() for l in str(text or "").splitlines()]
+    low = (text or "").lower()
+    cls = cur_cls
+    m = re.search(r"^Item Class:\s*(.+)$", text or "", re.M)
+    want_cls = m.group(1).strip().lower() if m else ""
+    cm = re.search(r"\b(large|medium|small) cluster jewel", low)
+    if cm:
+        cls = f"{cm.group(1).title()} Cluster Jewels"
+    elif want_cls:
+        for c in by_class:
+            if c.lower() == want_cls or c.lower().rstrip("s") == want_cls.rstrip("s"):
+                cls = c
+                break
+    if cls not in by_class:
+        cls = cur_cls
+    mods = []                         # (side, name or None, [stat lines]) from Ctrl+Alt+C headers
+    hdr = re.compile(r'^\{\s*(?:[\w ]*?)(Prefix|Suffix) Modifier(?: "([^"]+)")?')
+    cur = None
+    for l in lines:
+        t = l.strip()
+        if t.startswith("{"):
+            h = hdr.match(t)
+            cur = (h.group(1)[0], h.group(2), []) if h else None
+            if cur:
+                mods.append(cur)
+        elif t.startswith("--------"):
+            cur = None
+        elif cur is not None and t and not (t.startswith("(") and t.endswith(")")):
+            cur[2].append(t)
+    plain = {craft_norm_stat(l) for l in lines if l.strip() and not l.strip().startswith(("{", "-"))}
+    regular_first = lambda rs: sorted(rs, key=lambda r: r[2] != "Regular")
+
+    def evaluate(c, en):
+        rows = [r for r in by_class.get(c, []) if (c not in CRAFT_CLUSTERS or not en or r[1] == en)]
+        out = []
+        if mods:
+            for sd, nm, ls in mods:
+                cands = [r for r in rows if not sd or sd == r[3]]
+                if nm:
+                    cands = [r for r in cands if any(nm.lower() == (t[2] or "").lower() for t in craft_all(r))]
+                sig = tuple(craft_norm_stat(x) for x in ls)
+                narrow = [r for r in cands if sig in _craft_sigs(r)] if ls else []
+                pick = narrow or (cands if nm else [])
+                if pick:
+                    out.append(regular_first(pick)[0])
+        else:
+            seen = {}
+            for r in rows:
+                for sg in _craft_sigs(r):
+                    if sg and all(p in plain for p in sg):
+                        k = (r[3], sg)
+                        if k not in seen or (r[2] == "Regular" and seen[k][2] != "Regular"):
+                            seen[k] = r
+                        break
+            out = list(seen.values())
+        return list({craft_row_key(r): r for r in out}.values())
+    en_use = cur_ench
+    found = evaluate(cls, en_use)
+    if cls in CRAFT_CLUSTERS:                  # the jewel's enchant decides which notables exist
+        top = len(found)
+        for en in (ench.get(cls) or {}):
+            f2 = evaluate(cls, en)
+            if len(f2) > top:
+                top, found, en_use = len(f2), f2, en
+    return {"cls": cls, "enchant": en_use if cls in CRAFT_CLUSTERS else "", "rows": found,
+            "mods": len(mods)}
+
+
 def craft_all(r):
     """Every tier present on the row (a few rows, mostly essence mods, have no T1)."""
     return [t for t in r[6:10] if t]
+
+
+def tier_for(spec, r):
+    """The tier spec for one stat row. spec may be a plain count / set of tiers, or a dict holding a
+    default under "*" plus per-stat overrides keyed by row key."""
+    if isinstance(spec, dict):
+        return spec.get(craft_row_key(r), spec["*"])
+    return spec
 
 
 def craft_tier_pick(seq, spec):
@@ -4920,6 +5475,7 @@ def craft_tier_pick(seq, spec):
 def craft_ts(r, tiers):
     """The tiers a regex should cover: a count (T1 only, T1 + T2) or a set of tier numbers (cluster
     jewels). A row that lacks the tiers asked for still counts, using the best one it has."""
+    tiers = tier_for(tiers, r)
     ts = [t for t in craft_tier_pick(list(r[6:10]) + [None] * (10 - len(r[6:10])), tiers) if t]
     return ts or craft_all(r)[:1]
 
@@ -4988,7 +5544,8 @@ def craft_shortest(n, others):
     return n
 
 
-def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None, in_enchant=False):
+def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None, in_enchant=False,
+                sides_out=None):
     """Build the regex text. states maps row key -> 'want' / 'avoid'. Returns (regex, shared)."""
     pool = {}
     for r in rows_all:
@@ -5009,6 +5566,7 @@ def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None
     for v in (enchants or {}).values():
         texts.add(v.lower())
     want, avoid, shared = [], [], []      # one list of name pieces per stat (its tiers)
+    want_sides = []                        # P or S for each entry of want
     by_key = {craft_row_key(r): r for r in rows_all}
     for k, st in states.items():
         r = by_key.get(k)
@@ -5032,6 +5590,8 @@ def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None
             bits.append(esc)
         if bits:
             (want if st == "want" else avoid).append(list(dict.fromkeys(bits)))
+            if st == "want":
+                want_sides.append(r[3])
 
     def uniq(a):
         return list(dict.fromkeys(a))
@@ -5046,6 +5606,11 @@ def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None
         # needs each stat (at any of its chosen tiers), not every tier of the same stat.
         out.append(q("|".join(flat(want))) if mode == "any"
                    else " ".join(q(x) for x in uniq(["|".join(g) for g in want])))
+        if sides_out is not None and mode != "any":
+            seen = {}
+            for g, sd in zip(want, want_sides):
+                seen.setdefault("|".join(g), sd)
+            sides_out.extend(seen.values())
     if avoid:
         out.append(q("|".join(flat(avoid)), True))
     return " ".join(out), uniq(shared)
@@ -5113,13 +5678,47 @@ class CraftOddsWindow(tk.Toplevel):
         ttk.Entry(prices, textvariable=v["c_price_alt"], width=7).grid(row=1, column=1, padx=(6, 14))
         ttk.Label(prices, text="Augment").grid(row=1, column=2, sticky="w")
         ttk.Entry(prices, textvariable=v["c_price_aug"], width=7).grid(row=1, column=3, padx=(6, 0))
-        for k in ("c_price_alt", "c_price_aug", "c_price_mode"):
+        ttk.Label(prices, text="Regal").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Entry(prices, textvariable=v["c_price_regal"], width=7).grid(row=2, column=1, padx=(6, 14))
+        ttk.Label(prices, text="Exalt").grid(row=2, column=2, sticky="w")
+        ttk.Entry(prices, textvariable=v["c_price_exalt"], width=7).grid(row=2, column=3, padx=(6, 0))
+        ttk.Label(prices, text="Scour").grid(row=3, column=0, sticky="w", pady=2)
+        ttk.Entry(prices, textvariable=v["c_price_scour"], width=7).grid(row=3, column=1, padx=(6, 14))
+        ttk.Label(prices, text="Transmute").grid(row=3, column=2, sticky="w")
+        ttk.Entry(prices, textvariable=v["c_price_trans"], width=7).grid(row=3, column=3, padx=(6, 0))
+        frow = ttk.Frame(prices, style="Card.TFrame")
+        frow.grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        self.fetch_btn = tipped(
+            frow, ttk.Button,
+            "Fills in today's prices (in chaos each) from poe.ninja for the league named here; leave the "
+            "league blank for the current challenge league. It only asks when you press the button, and "
+            "reuses the answer for 15 minutes. Needs internet.",
+            text="Fetch prices", command=self._fetch_prices)
+        self.fetch_btn.pack(side="left")
+        ttk.Label(frow, text="League").pack(side="left", padx=(10, 4))
+        ttk.Entry(frow, textvariable=v["c_price_league"], width=14).pack(side="left")
+        self.fetch_msg = ttk.Label(prices, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.fetch_msg.grid(row=5, column=0, columnspan=4, sticky="w")
+        for k in ("c_price_alt", "c_price_aug", "c_price_mode", "c_price_regal", "c_price_exalt",
+                  "c_price_scour", "c_price_trans"):
             v[k].trace_add("write", lambda *a: self._price_changed())
         self.cost = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 10),
                              anchor="w", justify="left", wraplength=300)
         self.cost.grid(row=6, column=0, sticky="w", pady=(0, 8))
         self.note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=300, justify="left")
         self.note.grid(row=7, column=0, sticky="w")
+        self.fc_card, ff = builder_card(root, "FULL CRAFT (REGAL + EXALT)")
+        self.fc_card.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        ff.columnconfigure(0, weight=1)
+        self.fbig = tk.Label(ff, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 13),
+                             anchor="w", justify="left", wraplength=300)
+        self.fbig.grid(row=1, column=0, sticky="w")
+        self.fsub = ttk.Label(ff, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.fsub.grid(row=2, column=0, sticky="w", pady=(0, 6))
+        self.fcost = tk.Label(ff, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 10),
+                              anchor="w", justify="left", wraplength=300)
+        self.fcost.grid(row=3, column=0, sticky="w")
+        self.fc_card.grid_remove()
         self.protocol("WM_DELETE_WINDOW", self.withdraw)
         self.after(120, self.place_beside)
         self.update_view()
@@ -5156,13 +5755,87 @@ class CraftOddsWindow(tk.Toplevel):
 
     def _price(self, key):
         """Chaos cost of ONE orb, from what was typed (orbs per chaos, or chaos each)."""
+        return price_chaos(self.editor.app.vars, key)
+
+    def _fetch_prices(self):
+        if getattr(self, "_fetching", False):
+            return
+        self._fetching = True
+        self.fetch_btn.w.config(state="disabled")
+        self.fetch_msg.config(text="Fetching...", foreground=MUTED)
+        league = str(self.editor.app.vars["c_price_league"].get()).strip()
+        box = {}
+
+        def work():
+            try:
+                box["ok"] = fetch_prices(league)
+            except Exception as e:
+                box["err"] = e
+        threading.Thread(target=work, daemon=True).start()
+        self.after(200, lambda: self._fetch_done(box))
+
+    def _fetch_done(self, box):
+        if not box:
+            try:
+                if self.winfo_exists():
+                    self.after(250, lambda: self._fetch_done(box))
+            except Exception:
+                pass
+            return
+        self._fetching = False
         try:
-            val = float(str(self.editor.app.vars[key].get()).replace(",", ".").strip())
-            if str(self.editor.app.vars["c_price_mode"].get()) == "per":
-                return 1.0 / val if val > 0 else None
-            return val if val >= 0 else None
+            self.fetch_btn.w.config(state="normal")
         except Exception:
-            return None
+            pass
+        if "err" in box:
+            self.fetch_msg.config(text=f"Could not fetch prices: {box['err']}. Type them by hand instead.",
+                                  foreground=RED)
+            return
+        lg, prices = box["ok"]
+        v = self.editor.app.vars
+        v["c_price_mode"].set("each")
+        for k, val in prices.items():
+            v[f"c_price_{k}"].set(f"{val:.4g}")
+        self.fetch_msg.config(text=f"Prices for {lg} filled in (chaos each).", foreground=GREEN)
+
+    def _full_craft(self, res, alt_states, fin, ntiers, ilvl, sub):
+        ed = self.editor
+        self.fc_card.grid()
+        fr = craft_finish(ed._rows(), alt_states, fin, ntiers, ilvl, sub)
+        if fr is None or fr["p_re"] <= 0:
+            self.fbig.config(text="Cannot land it", fg=RED)
+            self.fsub.config(text="Regal and Exalt cannot add the marked stat(s) at this item level, or "
+                                  "there are more than two of them (one Regal + one Exalt adds two mods).")
+            self.fcost.config(text="")
+            return
+        a = res.get("s_alts", res.get("alts"))
+        g = res.get("s_augs", 0.0)
+        if a is None:
+            self.fbig.config(text="-", fg=MUTED)
+            self.fsub.config(text="Fix the Alteration stats above first.")
+            self.fcost.config(text="")
+            return
+        n_fin = fr["n_fin"]
+        cycles = 1 / fr["p_re"]
+        ex = fr["exalt_used"]
+        per = {"alt": a, "aug": g, "regal": 1.0, "exalt": ex, "scour": 1.0, "trans": 1.0}
+        tot = {k: v * cycles for k, v in per.items()}
+        tot["scour"] = tot["trans"] = max(cycles - 1, 0)
+        self.fbig.config(text=f"1 in {self.one_in(cycles)} tries", fg=ACCENT)
+        self.fsub.config(text=f"Chance Regal alone lands it: {fr['p_regal'] * 100:.1f}%. With the Exalt: "
+                              f"{fr['p_re'] * 100:.1f}%. Per finished item: about {self.one_in(tot['alt'])} "
+                              f"Alterations, {self.one_in(tot['aug'])} Augments, {self.one_in(tot['regal'])} "
+                              f"Regals, {self.one_in(tot['exalt'])} Exalts, {self.one_in(tot['scour'])} "
+                              f"Scours and {self.one_in(tot['trans'])} Transmutes.")
+        pr = {k: self._price(f"c_price_{k}") for k in ("alt", "aug", "regal", "exalt", "scour", "trans")}
+        missing = [n for n, k in (("Alteration", "alt"), ("Augment", "aug"), ("Regal", "regal"),
+                                  ("Exalt", "exalt"), ("Scour", "scour"), ("Transmute", "trans"))
+                   if pr[k] is None and tot[k] > 0.005]
+        if missing:
+            self.fcost.config(text="Type the price of " + ", ".join(missing) + " to see the cost.", fg=MUTED)
+        else:
+            cost = sum(tot[k] * pr[k] for k in tot)
+            self.fcost.config(text=f"Expected cost for the whole item: about {cost:,.1f} chaos", fg=ACCENT)
 
     def _text(self, widget, text):
         widget.config(state="normal")
@@ -5174,11 +5847,15 @@ class CraftOddsWindow(tk.Toplevel):
         ed = self.editor
         try:
             rows, states = ed._rows(), ed._states()
-            ntiers, mode = ed._tier_spec(), ed.mode.get()
+            ntiers, mode = ed._tier_map(), ed.mode.get()
             ilvl = int(ed.ilvl.get())
             sub = ed._cur_sub()
-            res = craft_calc(rows, states, ntiers, mode, ilvl, sub)
+            fk = ed._fin_keys()
+            alt_states = {k: v for k, v in states.items() if not (v == "want" and k in fk)}
+            res = craft_calc(rows, alt_states, ntiers, mode, ilvl, sub)
             want = [r for r in rows if states.get(craft_row_key(r)) == "want"]
+            fin = [r for r in want if craft_row_key(r) in fk]
+            alt_want = [r for r in want if r not in fin]
         except Exception as e:
             self.big.config(text="")
             self.note.config(text=f"Could not work this out: {e}")
@@ -5186,12 +5863,13 @@ class CraftOddsWindow(tk.Toplevel):
         self.ctx.config(text=f"{ed.cls}" + (f" ({ed.enchant})" if ed.enchant else "") +
                              f"  |  item level {ilvl}  |  {'ALL' if mode == 'all' else 'ANY ONE'} of the wanted stats")
         if want:
-            self._text(self.item, craft_example_item(ed.cls, ed.enchant, ilvl, want, mode, ntiers))
+            self._text(self.item, craft_example_item(ed.cls, ed.enchant, ilvl, want, mode if not fin else "all", ntiers))
         else:
             self._text(self.item, "Click stats in the list to Want them and an example item appears here.")
         for lab in (self.big, self.sub, self.big2, self.sub2, self.cost, self.minl):
             lab.config(text="")
-        mi = craft_min_ilvl(want, ntiers, mode, sub) if want else None
+        self.fc_card.grid_remove()
+        mi = craft_min_ilvl(want, ntiers, mode if not fin else "all", sub) if want else None
         if mi:
             lo, top = mi
             txt = f"Minimum item level: {lo}"
@@ -5225,6 +5903,8 @@ class CraftOddsWindow(tk.Toplevel):
         else:
             self.cost.config(text="Type your Alteration price above to see the cost in chaos (Augment too, for Smart augment).",
                              fg=MUTED)
+        if fin:
+            self._full_craft(res, alt_states, fin, ntiers, ilvl, sub)
         notes = ["An estimate from the game's mod weights. It assumes an Alteration gives one or two "
                  "mods equally often, and counts only the tiers you chose (T1 only / T1 + T2)."]
         if res.get("avg"):
@@ -5266,6 +5946,14 @@ class CraftRegexEditor(tk.Toplevel):
             saved_ct = [1, 2]
         self.ctier_vars = {i: tk.BooleanVar(value=(i in saved_ct) if isinstance(saved_ct, list) else i <= 2)
                            for i in (1, 2, 3, 4)}
+        raw_rt = st.get("rowtiers", {}) if isinstance(st.get("rowtiers", {}), dict) else {}
+        def _ok_tiers(v):
+            return sorted({i for i in v if isinstance(i, int) and i in (1, 2, 3, 4)}) if isinstance(v, list) else []
+        self.rt = {b: {k: t for k, t in ((k, _ok_tiers(v)) for k, v in d.items()) if t}
+                   for b, d in raw_rt.items() if isinstance(d, dict)}
+        raw_fin = st.get("finish", {}) if isinstance(st.get("finish", {}), dict) else {}
+        self.fin = {b: {k for k in v if isinstance(k, str)} for b, v in raw_fin.items() if isinstance(v, list)}
+        self.rt_key = None
         self.mode = tk.StringVar(value=st.get("mode", "any"))
         self.short = tk.BooleanVar(value=bool(st.get("short", True)))
         self.off_pools = set(st.get("off", ["Essence"]))
@@ -5300,6 +5988,8 @@ class CraftRegexEditor(tk.Toplevel):
                                 "tiers": self.tiers.get(), "mode": self.mode.get(),
                                 "ctiers": [i for i, v in self.ctier_vars.items() if v.get()],
                                 "short": bool(self.short.get()), "off": sorted(self.off_pools),
+                                "rowtiers": {b: d for b, d in self.rt.items() if d},
+                                "finish": {b: sorted(v) for b, v in self.fin.items() if v},
                                 "ilvl": il}
         self.app._save_config(quiet=True)
 
@@ -5401,6 +6091,30 @@ class CraftRegexEditor(tk.Toplevel):
             tipped(ctier_row, ttk.Checkbutton, tip, text=f"T{i}", variable=self.ctier_vars[i],
                    command=self._tier_changed).pack(side="left", padx=(0 if i == 1 else 12, 0))
         ctier_row.grid_remove()
+        rt_row = ttk.Frame(tier_box, style="Card.TFrame")
+        rt_row.grid(row=3, column=0, sticky="w", pady=(4, 0))
+        self.rt_label = ttk.Label(rt_row, text="This stat only: click a stat in the list", style="Muted.TLabel")
+        self.rt_label.pack(side="left")
+        self.rt_vars = {i: tk.BooleanVar(value=False) for i in (1, 2, 3, 4)}
+        self.rt_boxes = []
+        for i in (1, 2, 3, 4):
+            cb = tipped(rt_row, ttk.Checkbutton,
+                        "Tiers to match for the stat you last clicked, instead of the ticks above. "
+                        "Example: T1 only on your must-have stat, T1-T3 on the others.",
+                        text=f"T{i}", variable=self.rt_vars[i], command=self._rt_apply)
+            cb.pack(side="left", padx=(8, 0))
+            self.rt_boxes.append(cb)
+        self.rt_reset = tipped(rt_row, ttk.Button, "Go back to the tiers ticked above for this stat.",
+                               text="Reset", command=self._rt_reset)
+        self.rt_reset.pack(side="left", padx=(10, 0))
+        self.fin_var = tk.BooleanVar(value=False)
+        self.fin_box = tipped(
+            tier_box, ttk.Checkbutton,
+            "Land this stat with Regal / Exalt instead of Alterations. It is left out of the TARGET "
+            "regex (the Alteration phase) but stays in the FINAL regex, and the odds window adds a "
+            "full-craft estimate: Alterations for the other stats, then Regal and Exalt for this one.",
+            text="Land this stat with Regal / Exalt", variable=self.fin_var, command=self._fin_toggle)
+        self.fin_box.grid(row=4, column=0, sticky="w", pady=(2, 0))
         il_row = ttk.Frame(tier_box, style="Card.TFrame")
         il_row.grid(row=2, column=0, sticky="w", pady=(4, 0))
         ttk.Label(il_row, text="Item level").pack(side="left")
@@ -5419,7 +6133,12 @@ class CraftRegexEditor(tk.Toplevel):
         tipped(pool_wrap, ttk.Button, 'Ticks every item-type filter so all mods are listed.', text="Select all", command=lambda: self._all_pools(True)
                    ).pack(side="left", padx=(0, 4))
         tipped(pool_wrap, ttk.Button, 'Unticks every item-type filter.', text="Deselect all", command=lambda: self._all_pools(False)
-                   ).pack(side="left", padx=(0, 10))
+                   ).pack(side="left", padx=(0, 4))
+        tipped(pool_wrap, ttk.Button,
+               "Copy an item in the game (Ctrl+Alt+C shows the affix names, plain Ctrl+C works too), "
+               "then press this. The item type is picked for you and the stats on the item are ticked "
+               "as Want. Handy for 'make me another one of these'. Existing picks are kept.",
+               text="Paste item", command=self._paste_item).pack(side="left", padx=(0, 10))
         self.pool_scroll = HScrollFrame(pool_wrap)
         self.pool_scroll.pack(side="left", fill="x", expand=True)
         self.pool_row = self.pool_scroll.inner
@@ -5485,6 +6204,75 @@ class CraftRegexEditor(tk.Toplevel):
                     if r[1] in ("", "All") or self.enchant in r[1].split("; ")]
         return rows
 
+    def _row_tiers(self):
+        return self.rt.setdefault(self._bucket(), {})
+
+    def _default_set(self):
+        spec = self._tier_spec()
+        return set(range(1, spec + 1)) if isinstance(spec, int) else set(spec)
+
+    def _tier_map(self):
+        """The default tier spec plus any per-stat overrides, in the form tier_for() reads."""
+        ov = {k: set(v) for k, v in self._row_tiers().items() if v}
+        if not ov:
+            return self._tier_spec()
+        d = {"*": self._tier_spec()}
+        d.update(ov)
+        return d
+
+    def _rt_select(self, k):
+        """Show the clicked stat's tiers in the This-stat-only boxes."""
+        self.rt_key = k
+        r = next((x for x in self._rows() if craft_row_key(x) == k), None)
+        if r is None:
+            return
+        cl = self.cls in CRAFT_CLUSTERS
+        have = self._row_tiers().get(k) or sorted(self._default_set())
+        nm = craft_term_of(craft_all(r)[0])
+        self.rt_label.config(text=f"{nm[:22]}:")
+        self.fin_var.set(k in self._fin_keys())
+        for i, v in self.rt_vars.items():
+            v.set(i in have)
+        for i, cb in zip((1, 2, 3, 4), self.rt_boxes):
+            try:
+                cb.w.config(state="normal" if (cl or i <= 2) else "disabled")
+            except Exception:
+                pass
+
+    def _fin_keys(self):
+        return self.fin.setdefault(self._bucket(), set())
+
+    def _fin_toggle(self):
+        k = self.rt_key
+        if not k:
+            self.fin_var.set(False)
+            return
+        if self.fin_var.get():
+            self._fin_keys().add(k)
+        else:
+            self._fin_keys().discard(k)
+        self._refresh()
+
+    def _rt_apply(self):
+        k = self.rt_key
+        if not k:
+            return
+        chosen = {i for i, v in self.rt_vars.items() if v.get()}
+        if not chosen:
+            chosen = {1}
+            self.rt_vars[1].set(True)
+        if chosen == self._default_set():
+            self._row_tiers().pop(k, None)
+        else:
+            self._row_tiers()[k] = sorted(chosen)
+        self._tier_changed()
+
+    def _rt_reset(self):
+        if self.rt_key:
+            self._row_tiers().pop(self.rt_key, None)
+            self._rt_select(self.rt_key)
+            self._tier_changed()
+
     def _tier_spec(self):
         """Tiers to match: a count for normal items, a set of tier numbers for cluster jewels."""
         if self.cls in CRAFT_CLUSTERS:
@@ -5495,6 +6283,8 @@ class CraftRegexEditor(tk.Toplevel):
     def _tier_changed(self):
         self._show_tier_controls()
         self._refresh()
+        if self.rt_key:
+            self._rt_select(self.rt_key)
 
     def _show_tier_controls(self):
         cl = self.cls in CRAFT_CLUSTERS
@@ -5517,6 +6307,7 @@ class CraftRegexEditor(tk.Toplevel):
 
     def _load_class(self, cls, enchant=""):
         self.cls, self.enchant = cls, enchant
+        self.rt_key = None
         self._show_tier_controls()
         rows = self.by_class[cls]
         subs = sorted({s for r in rows for s in (r[1].split("; ") if r[1] and r[1] != "All" else [])})
@@ -5552,6 +6343,42 @@ class CraftRegexEditor(tk.Toplevel):
         except Exception:
             pass
         self._refresh()
+
+    def _paste_item(self):
+        try:
+            text = pyperclip.paste()
+        except Exception:
+            text = ""
+        if not text or len(text) > 20000:
+            messagebox.showinfo("Paste item", "Copy an item in the game first (hover it and press "
+                                              "Ctrl+Alt+C), then press Paste item.", parent=self)
+            return
+        res = craft_match_item(text, self.by_class, self.ench, self.cls, self.enchant)
+        if not res["rows"]:
+            messagebox.showinfo("Paste item", "No modifiers on that item matched the list for "
+                                              f"{res['cls']}. Is it the right item type?", parent=self)
+            return
+        if res["cls"] != self.cls:
+            self._load_class(res["cls"], res["enchant"])
+            try:
+                self.types.selection_set(f"c:{res['cls']}")
+                self.types.see(f"c:{res['cls']}")
+            except Exception:
+                pass
+        elif res["enchant"] != self.enchant:
+            self.enchant = res["enchant"]
+            self.ench_var.set(self.enchant)
+        states = self._states()
+        added = 0
+        for r in res["rows"]:
+            if states.get(craft_row_key(r)) != "want":
+                states[craft_row_key(r)] = "want"
+                added += 1
+        self._refresh()
+        names = ", ".join(craft_term_of(craft_all(r)[0]) for r in res["rows"])
+        self.note.config(text=f"Pasted item: {res['cls']}"
+                              + (f" ({res['enchant']})" if res["enchant"] else "")
+                              + f". Ticked {len(res['rows'])} stat(s): {names}.")
 
     def _on_type(self, event=None):
         sel = self.types.selection()
@@ -5679,7 +6506,7 @@ class CraftRegexEditor(tk.Toplevel):
 
     def _values(self, r, st):
         label = {"want": "WANT", "avoid": "AVOID"}.get(st, "")
-        spec = self._tier_spec()
+        spec = tier_for(self._tier_map(), r)
         shown = craft_ts(r, spec)
         names = [craft_term_of(t) for t in shown]
         if not names:
@@ -5695,6 +6522,10 @@ class CraftRegexEditor(tk.Toplevel):
         tier = lambda i: r[5 + i] if len(r) > 5 + i else None
         wanted = (lambda i: i in spec) if not isinstance(spec, int) else (lambda i: i <= spec)
         cell = lambda i: self._range(tier(i)) if (i == 1 or wanted(i)) else ""
+        if craft_row_key(r) in self._row_tiers():
+            names[0] = "* " + names[0]          # this stat has its own tier choice
+        if craft_row_key(r) in self._fin_keys() and st == "want":
+            names[0] = "(R/E) " + names[0]      # landed with Regal / Exalt
         return (label, r[2], " / ".join(names), cell(1), cell(2), cell(3), cell(4), wt, odds,
                 craft_all(r)[0][0].split(" / ")[0])
 
@@ -5736,6 +6567,7 @@ class CraftRegexEditor(tk.Toplevel):
             states.pop(k, None)
         r = next(x for x in self._rows() if craft_row_key(x) == k)
         self.tree.item(iid, values=self._values(r, nxt), tags=((nxt,) if nxt else ()))
+        self._rt_select(k)
         self._regen()
         return "break"
 
@@ -5747,11 +6579,13 @@ class CraftRegexEditor(tk.Toplevel):
 
     def _clear(self):
         self.sel[self._bucket()] = {}
+        self.rt[self._bucket()] = {}
+        self.fin[self._bucket()] = set()
         self._refresh()
 
     # ---------- regex ----------
     def _regen(self):
-        rx, shared = craft_regex(self._rows(), self._states(), self._tier_spec(), self.mode.get(),
+        rx, shared = craft_regex(self._rows(), self._states(), self._tier_map(), self.mode.get(),
                                  bool(self.short.get()), self.ench.get(self.cls), bool(self.enchant))
         self.rx_box.delete("1.0", "end")
         self.rx_box.insert("1.0", rx or "Click stats in the list to add them")
@@ -5765,6 +6599,14 @@ class CraftRegexEditor(tk.Toplevel):
         self.note.config(text=msg + "Terms are affix names, so the crafting tab copies items "
                                     "with Ctrl+Alt+C to see them.")
         self._current = rx
+        fk = self._fin_keys()
+        tstates = {k: v for k, v in self._states().items() if not (v == "want" and k in fk)}
+        if len(tstates) != len(self._states()):
+            self._current_target = craft_regex(self._rows(), tstates, self._tier_map(), self.mode.get(),
+                                               bool(self.short.get()), self.ench.get(self.cls),
+                                               bool(self.enchant))[0]
+        else:
+            self._current_target = rx
         self._save()
         self._update_odds()
 
@@ -5772,7 +6614,19 @@ class CraftRegexEditor(tk.Toplevel):
         if not getattr(self, "_current", ""):
             messagebox.showinfo("Regex", "Pick at least one stat first.", parent=self)
             return
-        self.app.vars[var].set(self._current)
+        if var == "c_regex" and self._fin_keys() and not getattr(self, "_current_target", ""):
+            messagebox.showinfo("Regex", "Every stat you picked is set to land with Regal / Exalt, so "
+                                         "there is nothing for the Alterations to aim at. Leave at "
+                                         "least one stat unmarked.", parent=self)
+            return
+        self.app.vars[var].set(self._current_target if var == "c_regex" and self._fin_keys()
+                               else self._current)
+        if var == "c_final_regex":
+            sides = []
+            craft_regex(self._rows(), self._states(), self._tier_map(), self.mode.get(),
+                        bool(self.short.get()), self.ench.get(self.cls), bool(self.enchant), sides)
+            self.app.vars["c_final_sides"].set("".join(sides))
+            self.app.vars["c_final_sides_rx"].set(self._current)
         if var == "c_regex":
             self.app.vars["c_target_class"].set(self.cls)
         self.craft._log(f"Regex editor: set the {'target' if var == 'c_regex' else 'final'} regex.", BLUE)
