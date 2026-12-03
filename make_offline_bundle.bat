@@ -28,8 +28,8 @@ if errorlevel 1 goto :fail
 if exist _bundle rmdir /s /q _bundle
 mkdir _bundle\MapChaosRoller
 copy /y chaos_map_ui.py _bundle\MapChaosRoller\ >nul
-copy /y Start_MapChaosRoller.bat _bundle\MapChaosRoller\ >nul
-copy /y Start-MapChaosRoller.ps1 _bundle\MapChaosRoller\ >nul
+copy /y Start_PoERoller.bat _bundle\MapChaosRoller\ >nul
+copy /y Start-PoERoller.ps1 _bundle\MapChaosRoller\ >nul
 copy /y README_FIRST.txt _bundle\MapChaosRoller\ >nul
 xcopy /e /i /q wheels _bundle\MapChaosRoller\wheels >nul
 powershell -NoProfile -Command "Compress-Archive -Path '_bundle\MapChaosRoller' -DestinationPath 'MapChaosRoller-offline.zip' -Force"

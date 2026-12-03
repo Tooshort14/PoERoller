@@ -1,8 +1,15 @@
-# PoE Map Chaos Roller
+# PoE Roller
 
-A Windows desktop tool for **Path of Exile 1** that rolls rare maps with Chaos Orbs until each one
-matches the regex you choose. It works through a whole inventory at a time, with a pause button, a
-built-in map regex builder, and a modifier reference.
+A Windows desktop tool for **Path of Exile 1** that repeats crafts until the item matches the regex you
+choose. Tabs: **Map chaos** (rolls rare maps with Chaos Orbs, a whole inventory at a time),
+**Alteration crafting**, **Horticrafting**, **Essence crafting** and **Settings** (rebind the Start,
+Stop and Pause keys and the options shared by every tab). It includes a map regex builder, an item
+regex editor and odds / cost calculators.
+
+> **Beta (v1.1.0): please report bugs.** The Horticrafting, Essence, Annul/Exalt fix-up, Settings and
+> odds windows are new and have not been checked against many real crafts. Odds are estimates from the
+> game data (3.30) and Craft of Exile's model. Try a few items first, and open an issue with what you
+> did, what you expected and the log (Copy log) if something looks wrong.
 
 > **Status: experimental.** The logic is covered by simulated tests, but behaviour in the live game can
 > differ with your screen, UI scale and connection. Start with a few maps.
@@ -31,7 +38,7 @@ built-in map regex builder, and a modifier reference.
 ## Quick start
 
 1. Download the latest zip from the **Releases** page and unzip it.
-2. Double-click `Start_MapChaosRoller.bat`.
+2. Double-click `Start_PoERoller.bat`.
    On the first launch it finds Python, or offers to download it from python.org, and sets up its
    libraries. This needs an internet connection and takes a minute or two. After that it opens
    straight away.
