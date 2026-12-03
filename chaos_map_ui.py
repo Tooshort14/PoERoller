@@ -36,7 +36,8 @@ WHATS_NEW = [
         "Repeats a Horticrafting Station craft until the item in the station matches your regex.",
         "Set the station item slot and the craft button, set the craft up by hand, press F9.",
         "Stops on a match, at your max crafts, or when the item stops changing (out of lifeforce / uses).",
-        "New Essence crafting tab: essence, check the regex, Scour, repeat. Any essence works. Its odds and cost "
+        "New Essence crafting tab: essence, check the regex, repeat. Deafening essences reroll a Rare directly; "
+        "lower tiers are Scoured between tries (Auto reads the essence to decide). Its odds and cost "
         "window gives expected essences and Scourings and the chaos cost (type prices or fetch them).",
         "Pick any of the 73 station crafts: the tab shows its lifeforce cost and totals what a run used.",
         "Odds and cost window: chance per craft, expected crafts and lifeforce / chaos cost for tag reforges, "
@@ -100,7 +101,7 @@ DEFAULTS = {
     "stall_limit": 4,
     "h_item_x": 900, "h_item_y": 500, "h_btn_x": 900, "h_btn_y": 800, "h_max": 200, "h_stall": 4, "h_delay": 0.5,
     "e_ess_x": 300, "e_ess_y": 400, "e_scour_x": 400, "e_scour_y": 300, "e_item_x": 900, "e_item_y": 500,
-    "e_max": 100, "e_stall": 3, "e_regex": "", "e_adv": True, "e_settle": 0,
+    "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "",
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
     "h_o_inf1": False, "h_o_inf2": False, "h_o_inf3": False, "h_o_inf4": False, "h_o_inf5": False, "h_o_inf6": False,
@@ -3094,13 +3095,24 @@ class EssenceTab(HortiTab):
                 InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 0))
             ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="e", padx=(30, 0))
-        r = 8
+        mf = ttk.Frame(f2, style="Card.TFrame")
+        mf.grid(row=8, column=0, columnspan=6, sticky="w", pady=(8, 0))
+        ttk.Label(mf, text="Between tries:").pack(anchor="w")
+        for val, txt, tp in (("auto", "Auto (read the essence)",
+                              "Reads the essence stack. Deafening essences reforge a Rare item directly, so no "
+                              "Scouring is used. Every other tier is Scoured between tries."),
+                             ("scour", "Scour back to Normal",
+                              "For Whispering to Shrieking essences, which only work on Normal items."),
+                             ("direct", "Reroll the Rare directly (no Scouring)",
+                              "For Deafening essences, which reforge a Rare item.")):
+            tipped(mf, ttk.Radiobutton, tp, text=txt, value=val, variable=self.vars["e_mode"]).pack(anchor="w")
+        r = 9
         for var, text in (("e_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),
                           ("focus_guard", "Only run while Path of Exile is the active window"),
                           ("alert_on", "Sound and taskbar flash when a run finishes")):
             tipped(f2, ttk.Checkbutton, HORTI_TIPS.get(var, HORTI_TIPS["h_adv"]), text=text,
                    variable=self.vars[var]).grid(row=r, column=0, columnspan=6, sticky="w",
-                                                 pady=(8 if r == 8 else 2, 0))
+                                                 pady=(8 if r == 9 else 2, 0))
             r += 1
         self._controls(left)
         tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type.",
@@ -3161,7 +3173,7 @@ class EssenceTab(HortiTab):
                    "dmin": float(self.vars["delay_min"].get()), "dmax": float(self.vars["delay_max"].get()),
                    "countdown": int(self.vars["start_delay"].get()), "adv": bool(self.vars["e_adv"].get()),
                    "focus": bool(self.vars["focus_guard"].get()), "regex": self.vars["e_regex"].get(),
-                   "settle": max(0, int(self.vars["e_settle"].get() or 0))}
+                   "settle": max(0, int(self.vars["e_settle"].get() or 0)), "mode": self.vars["e_mode"].get()}
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
             return
@@ -3255,6 +3267,21 @@ class EssenceTab(HortiTab):
                     return
                 put("status", "STARTING", ACCENT, f"Click into the game window... {s}")
                 app._sleep(1)
+            direct = cfg.get("mode") == "direct"
+            if cfg.get("mode", "auto") == "auto":
+                pyperclip.copy("")
+                cur_pos = cfg["item"]
+                move(cfg["ess"])
+                app._sleep(0.15)
+                pyautogui.hotkey("ctrl", "c")
+                app._sleep(0.3)
+                et = pyperclip.paste()
+                if "Essence" in et:
+                    direct = "Deafening" in et
+                    put("log", ("Deafening essence: rerolls the Rare directly, no Scouring." if direct else
+                                "This essence only works on Normal items: Scouring between tries."), BLUE)
+                else:
+                    put("log", "Could not read the essence stack. Scouring between tries.", ACCENT)
             text = read()
             if not text:
                 finish("ERROR", RED, "Nothing could be read at the Item position.")
@@ -3265,7 +3292,10 @@ class EssenceTab(HortiTab):
                     finish("STOPPED", MUTED, f"Stopped after {st['ess']} essences.")
                     return
                 paused()
-                if craft_rarity(text) not in ("Normal", ""):
+                if craft_rarity(text) in ("Unique", "Currency"):
+                    finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
+                    return
+                if not direct and craft_rarity(text) not in ("Normal", ""):
                     if craft_rarity(text) in ("Unique", "Currency"):
                         finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
                         return
@@ -3302,7 +3332,7 @@ class EssenceTab(HortiTab):
                 if matches(new):
                     finish("MATCH", GREEN, f"Matched after {st['ess']} essences and {st['scour']} scours.")
                     return
-                if craft_rarity(new) in ("Normal", "") and new == text:
+                if new == text or (not direct and craft_rarity(new) in ("Normal", "") and new == text):
                     stalls += 1
                     if stalls >= cfg["stall"]:
                         finish("STALLED", RED, "The essence did nothing. Out of essences, the wrong "
@@ -3945,13 +3975,22 @@ class EssenceOddsWindow(HortiOddsWindow):
     def _cost_lines(self, c, exp, p):
         import math
         n90 = math.ceil(math.log(0.1) / math.log(1 - p)) if p < 1 else 1
-        lines = [("", ""), (f"Expected: {exp:,.1f} essences and {max(exp - 1, 0):,.1f} Scouring orbs", "g"),
-                 (f"For a 90% chance: {n90:,} essences and {n90 - 1:,} Scouring orbs", "")]
+        direct = c["text"].startswith("Deafening")
+        sc, sc90 = (0.0, 0) if direct else (max(exp - 1, 0), n90 - 1)
+        lines = [("", "")]
+        if direct:
+            lines.append(("Deafening essences reforge a Rare item, so no Scouring orbs are needed.", "m"))
+            lines.append((f"Expected: {exp:,.1f} essences", "g"))
+            lines.append((f"For a 90% chance: {n90:,} essences", ""))
+        else:
+            lines.append((f"Expected: {exp:,.1f} essences and {sc:,.1f} Scouring orbs", "g"))
+            lines.append((f"For a 90% chance: {n90:,} essences and {sc90:,} Scouring orbs", ""))
         v = self.app.vars
         pe, ps = price_chaos(v, "e_price_ess"), price_chaos(v, "c_price_scour")
-        if pe is not None and ps is not None:
-            tot = exp * pe + max(exp - 1, 0) * ps
-            lines.append((f"About {tot:,.0f} chaos expected at your prices ({n90 * pe + (n90 - 1) * ps:,.0f} for 90%).", "g"))
+        if pe is not None and (ps is not None or direct):
+            ps = ps or 0.0
+            lines.append((f"About {exp * pe + sc * ps:,.0f} chaos expected at your prices "
+                          f"({n90 * pe + sc90 * ps:,.0f} for 90%).", "g"))
         else:
             lines.append(("Type the essence and Scouring prices on the right to see the chaos cost.", "m"))
         return lines
