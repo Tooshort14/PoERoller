@@ -30,8 +30,13 @@ pyautogui.PAUSE = 0
 
 APP_VERSION = "1.0.1"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-02"
+WHATS_NEW_ID = "2026-12-02b"
 WHATS_NEW = [
+    ("Horticrafting (new tab)", [
+        "Repeats a Horticrafting Station craft until the item in the station matches your regex.",
+        "Set the station item slot and the craft button, set the craft up by hand, press F9.",
+        "Stops on a match, at your max crafts, or when the item stops changing (out of lifeforce / uses).",
+    ]),
     ("Alteration crafting", [
         "Crafting odds window: how many Alterations / Augments for your stats, the item level you need, "
         "and the cost in chaos. Prices can be typed (orbs per chaos or chaos each) or fetched with one button.",
@@ -87,6 +92,8 @@ DEFAULTS = {
     "regex": '"as d.*(9.|\\d..)%" "m rar.*(9.|\\d..)%" "cy:.*(9.|\\d..)%"',
     "max_rolls": 1000,
     "stall_limit": 4,
+    "h_item_x": 900, "h_item_y": 500, "h_btn_x": 900, "h_btn_y": 800, "h_max": 200, "h_stall": 4, "h_delay": 0.5,
+    "h_regex": "", "h_adv": True,
     "delay_min": 0.12,
     "delay_max": 0.25,
     "start_delay": 5,
@@ -351,6 +358,12 @@ CRAFT_ACTION_TIPS = {
     "regal_exalt_check": "Like the Regal option, but also adds an Exalted orb before checking the final regex. Use this to chase a third stat: Alteration/Augment for two stats, then Regal + Exalt for the last. Misses are Scoured and restarted until the final regex matches or the Scouring Max is reached.",
     "scour": "Keeps the match, then Scours the item back to Normal, Transmutes it and spams Alterations again. Repeats until the Scouring Max is reached (then it moves to the next item) or you press Stop.",
 }
+HORTI_TIPS = {
+    "h_adv": "Copies the item with Ctrl+Alt+C so affix names can be matched as well as stat lines.",
+    "focus_guard": "Pauses automatically when Path of Exile is not the active window so clicks never land in another program.",
+    "alert_on": "Plays a sound and flashes the taskbar icon when a run finishes, so you can look away while it works.",
+}
+
 EXTRA_TIPS = {
     "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
     "c_smart_pair": "For a target of two or more stats (for example a prefix AND a suffix): an Augmentation orb is used only when the item shows one of your stats and the open slot is where the other lives.",
@@ -780,6 +793,8 @@ class HistoryWindow(tk.Toplevel):
             c = {}
         if "chaos" in c:
             return f"{c['chaos']} Chaos"
+        if "crafts" in c:
+            return f"{c['crafts']} station crafts"
         parts = [f"{c[k]} {CRAFT_ORB_LABEL[k]}" for k in CRAFT_COUNT_KEYS if c.get(k)]
         return ", ".join(parts) or "-"
 
@@ -789,7 +804,7 @@ class HistoryWindow(tk.Toplevel):
             self.tree.delete(iid)
         for i, e in enumerate(self.entries):
             self.tree.insert("", "end", iid=str(i), values=(
-                e.get("time", ""), "Map" if e.get("mode") == "map" else "Craft",
+                e.get("time", ""), {"map": "Map", "horti": "Horti"}.get(e.get("mode"), "Craft"),
                 e.get("result", ""), self.orbs_text(e)))
         self._put("Select a run to see its details.")
         self._show_stats()
@@ -1583,7 +1598,7 @@ class CraftTab(ttk.Frame):
     # ---------- run control ----------
     def start(self):
         app = self.app
-        if self.busy() or (app.worker and app.worker.is_alive()):
+        if self.busy() or (app.worker and app.worker.is_alive()) or app.horti.busy():
             return
         if not self._check():
             return
@@ -2075,6 +2090,408 @@ class CraftTab(ttk.Frame):
             finish("ERROR", RED, f"Error: {e}")
 
 
+class HortiTab(ttk.Frame):
+    """Horticrafting tab. Repeats one station craft until the item in the station matches the
+    target regex. Loop: read the item (Ctrl+C), check the regex, click the craft button, repeat.
+    The program cannot see lifeforce or remaining craft uses, so it stops when the item stops
+    changing (stall limit) or when the maximum number of crafts is reached."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="Card.TFrame")
+        self.app = app
+        self.vars = app.vars
+        self.worker = None
+        self.crafts = 0
+        self._build()
+
+    def _build(self):
+        app = self.app
+        self.configure(style="TFrame")
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(1, weight=1)
+        root.rowconfigure(1, weight=1)
+        head = tk.Frame(root, bg=BG)
+        head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
+        ttk.Label(head, text="Horticrafting", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(head, text="Repeats a Horticrafting Station craft until the item matches your regex.  "
+                             "F9 = start   |   F8 = stop   |   F10 = pause",
+                  style="Sub.TLabel").pack(anchor="w")
+        left = tk.Frame(root, bg=BG)
+        left.grid(row=1, column=0, sticky="ns", padx=(0, 14))
+        right = tk.Frame(root, bg=BG)
+        right.grid(row=1, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(2, weight=1)
+
+        c1, f1 = app._card(left, "SCREEN POSITIONS")
+        c1.pack(fill="x", pady=(0, 12))
+        self._pos_row(f1, 1, "Station item slot", "h_item_x", "h_item_y",
+                      "The item you are crafting, inside the Horticrafting Station.")
+        self._pos_row(f1, 2, "Craft button", "h_btn_x", "h_btn_y",
+                      "The craft you repeat (select it in the station first), or its button.")
+        self.pos_hint = ttk.Label(
+            f1, style="Muted.TLabel", wraplength=270, justify="left",
+            text="Click Pick, then hover the target in-game. Set the craft up in the station by hand "
+                 "(choose the craft, put the item in) before pressing Start.")
+        self.pos_hint.grid(row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
+
+        c2, f2 = app._card(left, "SETTINGS")
+        c2.pack(fill="x", pady=(0, 12))
+        rows = (("Max crafts", "h_max", 1, 100000, 10, "The most crafts to do in one run."),
+                ("Stall limit", "h_stall", 2, 50, 1,
+                 "Stops when the item has not changed after this many crafts in a row (usually out of "
+                 "lifeforce or craft uses, or the click is missing)."),
+                ("Delay after craft (s)", "h_delay", 0.05, 5.0, 0.05,
+                 "Pause after each click so the station can update the item."),
+                ("Start countdown (s)", "start_delay", 1, 30, 1, ""))
+        for i, (lab, key, lo, hi, st, tp) in enumerate(rows, start=1):
+            ttk.Label(f2, text=lab).grid(row=i, column=0, sticky="w", pady=3)
+            if tp:
+                InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 0))
+            ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
+                        width=8).grid(row=i, column=2, sticky="e", padx=(30, 0))
+        r = 5
+        for var, text in (("h_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),
+                          ("focus_guard", "Only run while Path of Exile is the active window"),
+                          ("alert_on", "Sound and taskbar flash when a run finishes")):
+            tipped(f2, ttk.Checkbutton, HORTI_TIPS[var], text=text, variable=self.vars[var]
+                   ).grid(row=r, column=0, columnspan=6, sticky="w", pady=(8 if r == 5 else 2, 0))
+            r += 1
+
+        ctl = tk.Frame(left, bg=BG)
+        ctl.pack(fill="x")
+        self.start_btn = ttk.Button(ctl, text="▶  Start (F9)", style="Start.TButton", command=self.start)
+        self.start_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.pause_btn = ttk.Button(ctl, text="Pause (F10)", style="Pause.TButton",
+                                    command=self.toggle_pause, state="disabled")
+        self.pause_btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.stop_btn = ttk.Button(ctl, text="■  Stop (F8)", style="Stop.TButton",
+                                   command=app.stop, state="disabled")
+        self.stop_btn.pack(side="left", fill="x", expand=True)
+        diag = tk.Frame(left, bg=BG)
+        diag.pack(fill="x", pady=(8, 0))
+        tipped(diag, ttk.Button, "Moves the cursor to each saved position (no clicks).",
+               text="Test positions", command=self.test_positions).pack(side="left", padx=(0, 6))
+        tipped(diag, ttk.Button, "Copies the item in the station and checks it against the regex.",
+               text="Test read", command=self.test_read).pack(side="left")
+
+        # right: status, target, log
+        c3, f3 = app._card(right, "STATUS")
+        c3.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        self.status_lbl = tk.Label(f3, text="IDLE", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 16))
+        self.status_lbl.grid(row=1, column=0, sticky="w")
+        self.detail_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.detail_lbl.grid(row=2, column=0, sticky="w")
+        self.count_lbl = ttk.Label(f3, text="Crafts: 0")
+        self.count_lbl.grid(row=3, column=0, sticky="w", pady=(6, 0))
+
+        c4, f4 = app._card(right, "TARGET")
+        c4.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        f4.columnconfigure(0, weight=1)
+        ttk.Label(f4, text="Craft until the item matches:").grid(row=1, column=0, sticky="w")
+        tr = ttk.Frame(f4, style="Card.TFrame")
+        tr.grid(row=2, column=0, sticky="ew", pady=(4, 4))
+        ttk.Entry(tr, textvariable=self.vars["h_regex"], font=("Consolas", 10)).pack(
+            side="left", fill="x", expand=True)
+        tipped(tr, ttk.Button, "Copies the target regex from the Alteration crafting tab.",
+               text="Use Alteration target", command=lambda: self.vars["h_regex"].set(
+                   self.vars["c_regex"].get())).pack(side="left", padx=(6, 0))
+        tipped(tr, ttk.Button, "Erases the target regex.", text="Clear", width=6,
+               command=lambda: self.vars["h_regex"].set("")).pack(side="left", padx=(6, 0))
+        ttk.Label(f4, style="Muted.TLabel", wraplength=520, justify="left",
+                  text='Quoted terms must all match, | means or, a leading ! avoids a stat. Example: '
+                       '"increased Physical Damage" "Critical Strike Chance"').grid(
+            row=3, column=0, sticky="w")
+        self.regex_status = ttk.Label(f4, text="", style="Muted.TLabel")
+        self.regex_status.grid(row=4, column=0, sticky="w")
+
+        c5, f5 = app._card(right, "LOG")
+        c5.grid(row=2, column=0, sticky="nsew")
+        f5.columnconfigure(0, weight=1)
+        f5.rowconfigure(1, weight=1)
+        self.log_box = tk.Text(f5, bg=FIELD, fg=TEXT, relief="flat", font=("Consolas", 9),
+                               height=12, state="disabled", highlightthickness=0, wrap="word")
+        self.log_box.grid(row=1, column=0, sticky="nsew")
+        for tag, col in (("muted", MUTED), ("green", GREEN), ("red", RED), ("gold", ACCENT), ("blue", BLUE)):
+            self.log_box.tag_config(tag, foreground=col)
+
+    def _pos_row(self, parent, row, label, xk, yk, note=""):
+        lf = ttk.Frame(parent, style="Card.TFrame")
+        lf.grid(row=row, column=0, sticky="w", pady=3)
+        ttk.Label(lf, text=label).pack(anchor="w")
+        if note:
+            ttk.Label(lf, text=f"({note})", style="Muted.TLabel", font=("Segoe UI", 8),
+                      wraplength=170, justify="left").pack(anchor="w")
+        ttk.Label(parent, text="X", style="Muted.TLabel").grid(row=row, column=1, padx=(10, 2))
+        ttk.Entry(parent, textvariable=self.vars[xk], width=6).grid(row=row, column=2)
+        ttk.Label(parent, text="Y", style="Muted.TLabel").grid(row=row, column=3, padx=(8, 2))
+        ttk.Entry(parent, textvariable=self.vars[yk], width=6).grid(row=row, column=4)
+        ttk.Button(parent, text="Pick", width=6,
+                   command=lambda: self._pick(label, xk, yk)).grid(row=row, column=5, padx=(10, 0))
+
+    def _pick(self, label, xk, yk, n=3):
+        if n > 0:
+            self.pos_hint.config(text=f"Hover the {label.lower()} in-game... capturing in {n}",
+                                 foreground=ACCENT)
+            self.after(1000, lambda: self._pick(label, xk, yk, n - 1))
+        else:
+            x, y = pyautogui.position()
+            self.vars[xk].set(x)
+            self.vars[yk].set(y)
+            self.pos_hint.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
+
+    def _log(self, msg, color=TEXT):
+        tag = {MUTED: "muted", GREEN: "green", RED: "red", ACCENT: "gold", BLUE: "blue"}.get(color)
+        self.log_box.config(state="normal")
+        self.log_box.insert("end", time.strftime("%H:%M:%S ") + msg + "\n", tag)
+        self.log_box.see("end")
+        self.log_box.config(state="disabled")
+
+    def _set_status(self, label, color, detail=""):
+        self.status_lbl.config(text=label, fg=color)
+        self.detail_lbl.config(text=detail)
+
+    def _pos(self, key):
+        return (int(self.vars[key + "_x"].get()), int(self.vars[key + "_y"].get()))
+
+    def busy(self):
+        return bool(self.worker and self.worker.is_alive())
+
+    def _check(self):
+        try:
+            _, raw = parse_terms(self.vars["h_regex"].get())
+            if not raw:
+                self.regex_status.config(text="No target regex entered", foreground=RED)
+                return False
+            self.regex_status.config(text=f"{len(raw)} target term(s) parsed, valid", foreground=GREEN)
+            return True
+        except re.error as e:
+            self.regex_status.config(text=f"Invalid regex: {e}", foreground=RED)
+            return False
+
+    # ---------- tests ----------
+    def test_positions(self):
+        app = self.app
+        if self.busy() or (app.worker and app.worker.is_alive()) or app.craft.busy():
+            return
+        try:
+            stops = [("Station item slot", self._pos("h_item")), ("Craft button", self._pos("h_btn"))]
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Settings", "One of the positions is invalid.")
+            return
+        self._log("Moving to each position in 3 seconds. Click into the game window...", BLUE)
+
+        def work():
+            try:
+                for _ in range(3):
+                    time.sleep(1)
+                for name, (x, y) in stops:
+                    self.app.q.put(("horti", "log", f"Cursor to {name} ({x}, {y})", MUTED))
+                    pyautogui.moveTo(x, y, duration=0.3)
+                    time.sleep(1.2)
+                self.app.q.put(("horti", "diag_done", "Position test finished."))
+            except pyautogui.FailSafeException:
+                self.app.q.put(("horti", "diag_done", "Position test aborted."))
+        threading.Thread(target=work, daemon=True).start()
+
+    def test_read(self):
+        if not self._check() or self.busy():
+            return
+        terms, raw = parse_terms(self.vars["h_regex"].get(), craft_match_text)
+        item = self._pos("h_item")
+        adv = bool(self.vars["h_adv"].get())
+        self._log("Test read in 3 seconds. Click into the game window...", BLUE)
+
+        def work():
+            for _ in range(3):
+                time.sleep(1)
+            pyperclip.copy("")
+            pyautogui.moveTo(item[0], item[1], duration=0.1)
+            time.sleep(0.3)
+            pyautogui.hotkey(*(("ctrl", "alt", "c") if adv else ("ctrl", "c")))
+            time.sleep(0.4)
+            self.app.q.put(("horti", "testread", pyperclip.paste(), terms, raw))
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- run control ----------
+    def start(self):
+        app = self.app
+        if self.busy() or (app.worker and app.worker.is_alive()) or app.craft.busy():
+            return
+        if not self._check():
+            return
+        try:
+            cfg = {
+                "item": self._pos("h_item"), "btn": self._pos("h_btn"),
+                "max": max(1, int(self.vars["h_max"].get())),
+                "stall": max(2, int(self.vars["h_stall"].get())),
+                "delay": max(0.05, float(self.vars["h_delay"].get())),
+                "countdown": int(self.vars["start_delay"].get()),
+                "adv": bool(self.vars["h_adv"].get()),
+                "focus": bool(self.vars["focus_guard"].get()),
+                "regex": self.vars["h_regex"].get(),
+            }
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Settings", "One of the numeric settings is invalid.")
+            return
+        terms, _ = parse_terms(cfg["regex"], craft_match_text)
+        app.stop_event.clear()
+        app.pause_event.clear()
+        app.run_active = False
+        self.crafts = 0
+        self.count_lbl.config(text="Crafts: 0")
+        self.start_btn.config(state="disabled")
+        self.stop_btn.config(state="normal")
+        self.pause_btn.config(state="normal", text="Pause (F10)")
+        self._log(f"Starting: craft up to {cfg['max']} times until the item matches.", BLUE)
+        self.worker = threading.Thread(target=self._run, args=(terms, cfg), daemon=True)
+        self.worker.start()
+
+    def toggle_pause(self):
+        if not self.busy():
+            return
+        ev = self.app.pause_event
+        if ev.is_set():
+            ev.clear()
+            self.pause_btn.config(text="Pause (F10)")
+        else:
+            ev.set()
+            self.pause_btn.config(text="Resume (F10)")
+
+    def handle(self, msg):
+        kind = msg[0]
+        if kind == "status":
+            self._set_status(msg[1], msg[2], msg[3])
+        elif kind == "crafts":
+            self.crafts = msg[1]
+            self.count_lbl.config(text=f"Crafts: {msg[1]}")
+        elif kind == "log":
+            self._log(msg[1], msg[2])
+        elif kind == "testread":
+            _, text, terms, raw = msg
+            if not text.strip():
+                self._log("Nothing copied. Is the game focused and the item under the Station item slot?", RED)
+                return
+            results = [bool(t.search(text)) for t in terms]
+            for r_, ok in zip(raw, results):
+                self._log(f"  {'PASS' if ok else 'FAIL'}  {r_}", GREEN if ok else RED)
+            self._log("=> MATCH" if all(results) else "=> no match", ACCENT if all(results) else MUTED)
+        elif kind == "diag_done":
+            self._set_status("IDLE", MUTED, msg[1])
+            self._log(msg[1], BLUE)
+        elif kind == "done":
+            self._set_status(msg[2], msg[3], msg[1])
+            self._log(msg[1], msg[3])
+            self.start_btn.config(state="normal")
+            self.stop_btn.config(state="disabled")
+            self.pause_btn.config(state="disabled", text="Pause (F10)")
+            self.app.pause_event.clear()
+            self.app.alert(msg[2] == "MATCH")
+
+    # ---------- worker ----------
+    def _run(self, terms, cfg):
+        app, q = self.app, self.app.q
+        started = time.time()
+        state = {"n": 0, "item": ""}
+
+        def put(*m):
+            q.put(("horti",) + m)
+
+        def finish(label, color, detail):
+            history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "horti",
+                         "result": label, "detail": detail, "counts": {"crafts": state["n"]},
+                         "hits": 1 if label == "MATCH" else 0,
+                         "secs": round(time.time() - started, 1), "regex": cfg.get("regex", ""),
+                         "items": state["item"] if label == "MATCH" else ""})
+            put("done", detail, label, color)
+
+        def wait_game():
+            if not cfg.get("focus"):
+                return
+            shown = False
+            while not app.stop_event.is_set() and not game_in_focus():
+                if not shown:
+                    put("status", "WAITING FOR GAME", ACCENT,
+                        "Path of Exile is not the active window. Click back into it to continue.")
+                    shown = True
+                time.sleep(0.2)
+
+        def paused():
+            wait_game()
+            if not app.pause_event.is_set():
+                return
+            put("status", "PAUSED", ACCENT, "Paused. Press F10 or Resume to continue.")
+            while app.pause_event.is_set() and not app.stop_event.is_set():
+                time.sleep(0.05)
+
+        def move(pos):
+            pyautogui.moveTo(pos[0] + random.randint(-3, 3), pos[1] + random.randint(-3, 3),
+                             duration=random.uniform(0.05, 0.12))
+
+        def read():
+            pyperclip.copy("")
+            move(cfg["item"])
+            app._sleep(0.12)
+            pyautogui.hotkey(*(("ctrl", "alt", "c") if cfg.get("adv") else ("ctrl", "c")))
+            text = ""
+            end = time.time() + 0.6
+            while time.time() < end and not app.stop_event.is_set():
+                app._sleep(0.03)
+                text = pyperclip.paste()
+                if text:
+                    break
+            return text
+
+        try:
+            for s in range(cfg["countdown"], 0, -1):
+                if app.stop_event.is_set():
+                    finish("STOPPED", MUTED, "Stopped before start.")
+                    return
+                put("status", "STARTING", ACCENT, f"Click into the game window... {s}")
+                app._sleep(1)
+            last, stalls = None, 0
+            while True:
+                if app.stop_event.is_set():
+                    finish("STOPPED", MUTED, f"Stopped after {state['n']} crafts.")
+                    return
+                paused()
+                if app.stop_event.is_set():
+                    continue
+                text = read()
+                if not text:
+                    finish("ERROR", RED, "Nothing could be read at the Station item slot. Check the "
+                                         "position (Test positions) and that the game is in front.")
+                    return
+                state["item"] = text
+                if terms and all(t.search(text) for t in terms):
+                    finish("MATCH", GREEN, f"Matched after {state['n']} crafts.")
+                    return
+                if state["n"] >= cfg["max"]:
+                    finish("LIMIT", ACCENT, f"Reached the maximum of {cfg['max']} crafts.")
+                    return
+                stalls = stalls + 1 if text == last else 0
+                last = text
+                if stalls >= cfg["stall"]:
+                    finish("STALLED", RED, f"The item has not changed in {stalls} crafts. Probably out of "
+                                           f"lifeforce or craft uses, or the craft button click is missing.")
+                    return
+                put("status", "CRAFTING", GREEN, f"Craft {state['n'] + 1} of up to {cfg['max']}")
+                wait_game()
+                move(cfg["btn"])
+                app._sleep(0.1)
+                pyautogui.click(button="left")
+                app._sleep(cfg["delay"])
+                state["n"] += 1
+                put("crafts", state["n"])
+        except pyautogui.FailSafeException:
+            finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
+        except Exception as e:
+            finish("ERROR", RED, f"Error: {e}")
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -2529,6 +2946,8 @@ class App(tk.Tk):
         # crafting tab (built last: it uses the inventory grid size set up above)
         self.craft = CraftTab(self.tabs, self)
         self.tabs.add(self.craft, text="  Alteration crafting  ")
+        self.horti = HortiTab(self.tabs, self)
+        self.tabs.add(self.horti, text="  Horticrafting  ")
 
     def _textbox(self, parent, row, col):
         box = tk.Text(parent, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=8, pady=6,
@@ -3018,6 +3437,13 @@ class App(tk.Tk):
         elif key == keyboard.Key.f10:
             self.q.put(("hotkey_pause",))   # handled on the UI thread in _poll
 
+    def _active_runner(self):
+        try:
+            i = self.tabs.index(self.tabs.select())
+        except Exception:
+            i = 0
+        return (self, self.craft, self.horti)[i] if 0 <= i < 3 else self
+
     def _on_craft_tab(self):
         try:
             return self.tabs.index(self.tabs.select()) == 1
@@ -3101,7 +3527,7 @@ class App(tk.Tk):
 
     # ---------- run control ----------
     def start(self):
-        if self.worker and self.worker.is_alive():
+        if (self.worker and self.worker.is_alive()) or self.craft.busy() or self.horti.busy():
             return
         if not self._check_regex():
             return
@@ -3450,6 +3876,8 @@ class App(tk.Tk):
                 kind = msg[0]
                 if kind == "craft":
                     self.craft.handle(msg[1:])
+                elif kind == "horti":
+                    self.horti.handle(msg[1:])
                 elif kind == "update_found":
                     self._show_update(msg[1])
                 elif kind == "update_progress":
@@ -3462,9 +3890,9 @@ class App(tk.Tk):
                     self._close()
                     return
                 elif kind == "hotkey_start":
-                    (self.craft if self._on_craft_tab() else self).start()
+                    self._active_runner().start()
                 elif kind == "hotkey_pause":
-                    (self.craft if self._on_craft_tab() else self).toggle_pause()
+                    self._active_runner().toggle_pause()
                 elif kind == "paused":
                     self._on_paused(msg[1])
                 elif kind == "resumed":
@@ -3594,7 +4022,7 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("Import settings", f"Could not read that file: {e}", parent=self)
             return
-        if self.craft.busy() or self.run_active:
+        if self.craft.busy() or self.horti.busy() or self.run_active:
             messagebox.showinfo("Import settings", "Stop the current run first.", parent=self)
             return
         pos = messagebox.askyesno(
