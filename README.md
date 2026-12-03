@@ -117,3 +117,11 @@ itself and restarts. Your settings and presets are kept. If it ever fails, use *
 
 **Publishing a new version:** raise `APP_VERSION` in `chaos_map_ui.py`, push, then run the
 *Build exe* workflow from the Actions tab. It publishes the release the updater reads.
+
+## Alteration crafting tab
+
+The second tab spams Alteration orbs on one magic item until your target regex matches, then does
+what you choose: stop, Augmentation, Regal (optionally followed by an Exalted orb), Annulment or
+Scouring. With Augmentation or Annulment you can set a *final regex*: if the item doesn't match it
+after the follow-up, the run goes back to Alterations. Set the position of each orb you use, plus
+the item, with the Pick buttons. F8 stops, F9 starts, F10 pauses, as on the first tab.
