@@ -46,7 +46,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
-          name: Map Chaos Roller v${{ steps.ver.outputs.v }}
+          name: PoE Roller v${{ steps.ver.outputs.v }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           make_latest: true
