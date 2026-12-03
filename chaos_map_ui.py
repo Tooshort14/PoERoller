@@ -75,7 +75,7 @@ WHATS_NEW = [
         "Run history now shows totals, orbs per hit, time per hit and chaos spent.",
     ]),
     ("Settings", [
-        "Export settings / Import settings (top right) share your presets and options with a friend. "
+        "Export settings / Import settings (Settings tab) share your presets and options with a friend. "
         "Importing asks whether to include screen positions.",
         "Hover the (i) icons for what each option does.",
     ]),
@@ -2907,7 +2907,7 @@ class HortiTab(ttk.Frame):
                    self.vars["c_regex"].get())).pack(side="left", padx=(6, 0))
         tipped(tr, ttk.Button, "Erases the target regex.", text="Clear", width=6,
                command=lambda: self.vars[var].set("")).pack(side="left", padx=(6, 0))
-        ttk.Label(f4, style="Muted.TLabel", wraplength=520, justify="left",
+        ttk.Label(f4, style="Muted.TLabel", wraplength=440, justify="left",
                   text='Quoted terms must all match, | means or, a leading ! avoids a stat. Example: '
                        '"increased Physical Damage" "Critical Strike Chance"').grid(
             row=3, column=0, sticky="w")
@@ -3375,6 +3375,8 @@ class EssenceTab(HortiTab):
                                        "(white) item; a Rare one is Scoured first.")
         self.pos_hint.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
 
+        tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type.",
+               text="Odds and cost...", style="Accent.TButton", command=self.open_odds).pack(anchor="w", pady=(0, 12))
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
         rows = (("Max essences", "e_max", 1, 100000, 10, "The most essences to use in one run."),
@@ -3406,8 +3408,6 @@ class EssenceTab(HortiTab):
             r += 1
         self._fix_card(left, "e")
         self._controls(left)
-        tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type.",
-               text="Odds and cost...", style="Accent.TButton", command=self.open_odds).pack(anchor="w", pady=(8, 0))
 
         c3, f3 = app._card(right, "STATUS")
         c3.grid(row=0, column=0, sticky="ew", pady=(0, 12))
@@ -3799,7 +3799,7 @@ class HortiOddsWindow(tk.Toplevel):
         tipped(btns, ttk.Button, "Sends the Want stats to the Horticrafting tab as the target regex (and the "
                "'Need at least' number).", text="Use as target regex", command=self._send).pack(side="left", padx=(8, 0))
         tipped(btns, ttk.Checkbutton, "Every click on a stat also updates the tab's target regex.",
-               text="Update regex as I click", variable=v["h_o_auto"]).pack(side="left", padx=(10, 0))
+               text="Auto-update regex", variable=v["h_o_auto"]).pack(side="left", padx=(10, 0))
         self._price_card(right, v)
         self._init_values()
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -4686,14 +4686,6 @@ class App(tk.Tk):
                              + hk_help("start", "stop") + "   |   mouse to screen corner = abort",
                   style="Sub.TLabel").pack(anchor="w")
 
-        hb = tk.Frame(head, bg=BG)
-        hb.place(relx=1.0, y=22, anchor="ne")
-        tipped(hb, ttk.Button, "Shows what changed in recent updates.", text="What's new",
-               command=self.show_whats_new).pack(side="left", padx=(0, 4))
-        tipped(hb, ttk.Button, "Saves your settings and presets to a file you can keep or send to a friend.",
-               text="Export settings", command=self._export_settings).pack(side="left", padx=(0, 4))
-        tipped(hb, ttk.Button, "Loads settings and presets from a file made by Export settings.",
-               text="Import settings", command=self._import_settings).pack(side="left")
         self.update_bar = tk.Frame(head, bg=CARD, highlightthickness=1, highlightbackground=ACCENT)
         self.update_label = tk.Label(self.update_bar, bg=CARD, fg=TEXT, anchor="w", padx=10, pady=6)
         self.update_label.pack(side="left", fill="x", expand=True)
