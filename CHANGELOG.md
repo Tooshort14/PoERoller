@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Fixes found while testing on a real screen: Run history, What's new, the poedb import and the regex cheat sheet
+  opened hidden behind the main window when "Keep this window on top" was on; the Alteration saved-craft buttons
+  needed sideways scrolling (now a grid); the odds windows' result box was too short to show Compare crafts and its
+  Auto-update checkbox was cut off; the Map Regex Builder, Item Regex Editor and Crafting odds windows opened
+  too short and clipped their lower panels; the Map tab regex status and selection count were cut off.
 - Settings: **Dry run** (moves the mouse and reads items, never clicks; stops after a few would-be clicks),
   **Stop when spent** budget in chaos or divines (uses the price boxes; Annulment orbs have no price box and are not
   counted), and **Copy bug report** (version, settings without screen positions, last log lines, last item read).

@@ -48,8 +48,23 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04a"
+WHATS_NEW_ID = "2026-12-04b"
 WHATS_NEW = [
+    ("Safety and testing (Settings)", [
+        "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
+        "First-run checklist, Stop when spent (a chaos or divine budget), and Copy bug report.",
+        "Test positions now also reads the item back, and every run ends with a session summary and its cost.",
+    ]),
+    ("Odds windows", [
+        "Click the Odds or Modifier header to sort. Save and load Want / Avoid / Have presets per item type.",
+        "Compare crafts ranks every craft (Horticrafting) or every matching essence for your stats, cheapest first.",
+        "Prices refresh when the window opens, and the League box lists poe.ninja's leagues.",
+    ]),
+    ("Map chaos and Alteration tabs", [
+        "Map chaos: Chaos in stash, and a Matched maps list (click one to find its slot).",
+        "Alteration: fewer boxes on screen (Show all positions brings them back), a Limits card with In stash, "
+        "Quick recipes, a Finished items list, and a worst-case cost line.",
+    ]),
     ("Essence odds window and prices", [
         "Pick the item type first. The Craft list then shows only the essences that work on it. Hover an essence "
         "to see the modifier it guarantees.",
@@ -663,6 +678,14 @@ del "%~f0"
 # =====================================================================
 #  LAYOUT HELPERS
 # =====================================================================
+def follow_topmost(win, app):
+    """A window opened from the app has to sit above it when the app is kept on top, or it opens hidden behind."""
+    try:
+        win.attributes("-topmost", bool(app.vars["on_top"].get()))
+    except Exception:
+        pass
+
+
 def fit_window(win, width, height, min_w=720, min_h=520):
     """Size a window to the wanted size, but never larger than the screen, and centre it."""
     try:
@@ -1261,6 +1284,7 @@ class HistoryWindow(tk.Toplevel):
         super().__init__(app)
         self.title("Run history")
         self.configure(bg=BG)
+        follow_topmost(self, app)
         fit_window(self, 980, 640, 760, 480)
         self.entries = []
         root = tk.Frame(self, bg=BG)
@@ -4775,7 +4799,7 @@ class HortiOddsWindow(tk.Toplevel):
         v = self.app.vars
         self.title("Horticrafting odds and cost")
         self.configure(bg=BG)
-        fit_window(self, 1100, 720, 820, 520)
+        fit_window(self, 1100, 900, 820, 560)
         try:
             self.attributes("-topmost", bool(v["on_top"].get()))
         except Exception:
@@ -4913,8 +4937,8 @@ class HortiOddsWindow(tk.Toplevel):
             tipped(btns, ttk.Button, "Works out every craft for the same Want / Avoid stats and lists them by "
                    "expected cost, cheapest first. Crafts that need a Have mark use the marks you set.",
                    text="Compare crafts", command=self._compare).pack(side="left", padx=(8, 0))
-        tipped(btns, ttk.Checkbutton, "Every click on a stat also updates the tab's target regex.",
-               text="Auto-update regex", variable=v["h_o_auto"]).pack(side="left", padx=(10, 0))
+        tipped(f3, ttk.Checkbutton, "Every click on a stat also updates the tab's target regex.",
+               text="Auto-update regex", variable=v["h_o_auto"]).grid(row=4, column=0, sticky="w", pady=(6, 0))
         self._price_card(right, v)
         self._init_values()
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -5390,7 +5414,8 @@ class HortiOddsWindow(tk.Toplevel):
         self.calc_btn.config(state="normal")
         rows = box["rows"]
         if not rows:
-            self._show("No craft", [("None of the crafts can make that result (or they need a Have mark).", "h")])
+            self._show("No craft", [("None of the crafts can make that result (or they need a Have mark).", "h")]
+                       + ([("", ""), (self.COMPARE_NOTE, "m")] if self.COMPARE_NOTE else []))
             return
         v = self.app.vars
         scored = []
@@ -6511,8 +6536,8 @@ class App(tk.Tk):
         self.regex_text.grid(row=2, column=0, columnspan=6, sticky="ew")
         self.regex_text.insert("1.0", self.vars["regex"].get())
         self.regex_text.bind("<KeyRelease>", lambda e: self._check_regex())
-        self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel")
-        self.regex_status.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=560, justify="left")
+        self.regex_status.grid(row=4, column=0, columnspan=6, sticky="w", pady=(4, 0))
         tipped(f3, ttk.Button, 'Opens the Map Regex Builder: tick the modifiers you want or want to avoid and it writes the regex for you.', text="Regex builder...", style="Accent.TButton", command=self.open_builder).grid(
             row=3, column=3, sticky="e", pady=(8, 0), padx=(0, 6))
         tipped(f3, ttk.Button, 'Checks the item text on your clipboard against the regex above. Hover an item in-game and press Ctrl+C first.', text="Test on clipboard", command=self.test_clipboard).grid(
@@ -6592,8 +6617,8 @@ class App(tk.Tk):
         tipped(sel_row, ttk.Button, 'Deselects every inventory slot.', text="Clear", command=self._select_none).pack(side="left", padx=6)
         tipped(sel_row, ttk.Checkbutton, 'On: only the slots you painted on the grid are rolled. Off: every slot in the inventory area is used.', text="Only roll selected slots", variable=self.vars["use_selection"],
                         command=self._refresh_selection_view).pack(side="left", padx=(6, 0))
-        self.sel_label = ttk.Label(sel_row, text="", style="Muted.TLabel")
-        self.sel_label.pack(side="left", padx=(8, 0))
+        self.sel_label = ttk.Label(f4b, text="", style="Muted.TLabel")
+        self.sel_label.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
         self._refresh_selection_view()
 
         # item + log
@@ -7891,6 +7916,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title("What's new")
         win.configure(bg=BG)
+        follow_topmost(win, self)
         fit_window(win, 640, 560, 460, 360)
         box = tk.Text(win, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10),
                       padx=14, pady=10, highlightthickness=0)
@@ -8821,7 +8847,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.app = app
         self.title("Map Regex Builder")
         self.configure(bg=BG)
-        fit_window(self, 1140, 860, 960, 560)
+        fit_window(self, 1140, 990, 960, 560)
         try:
             self.attributes("-topmost", bool(app.vars["on_top"].get()))
         except Exception:
@@ -8907,7 +8933,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.cat_box.bind("<<ComboboxSelected>>", lambda e: self._refresh_list())
 
         self.tree = ttk.Treeview(lf, columns=("state", "danger", "drops", "mod"), show="headings",
-                                 selectmode="extended", height=18)
+                                 selectmode="extended", height=12)
         self.tree.heading("state", text="Pick")
         self.tree.heading("danger", text="Danger")
         self.tree.heading("drops", text="Drops % (atlas/rar/pack)")
@@ -8951,7 +8977,7 @@ class MapRegexBuilder(tk.Toplevel):
         dc, df = builder_card(right, "WHAT IT DOES")
         dc.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         df.columnconfigure(0, weight=1)
-        self.detail = self._textbox(df, 1, 0, height=8)
+        self.detail = self._textbox(df, 1, 0, height=5)
         self._tags(self.detail)
 
         nc, nf = builder_card(right, "STAT MINIMUMS  (leave blank to ignore)")
@@ -8986,7 +9012,7 @@ class MapRegexBuilder(tk.Toplevel):
         bc.grid(row=3, column=0, sticky="nsew")
         bf.columnconfigure(0, weight=1)
         bf.rowconfigure(1, weight=1)
-        self.breakdown = self._textbox(bf, 1, 0, height=6)
+        self.breakdown = self._textbox(bf, 1, 0, height=5)
         self._tags(self.breakdown)
 
     def _textbox(self, parent, row, col, height=6, mono=False):
@@ -9327,6 +9353,7 @@ class MapRegexBuilder(tk.Toplevel):
         win = tk.Toplevel(self)
         win.title("Import poedb text")
         win.configure(bg=BG)
+        follow_topmost(win, self.app)
         win.geometry("720x520")
         ttk.Label(win, style="Sub.TLabel", wraplength=680, justify="left",
                   text="Open a poedb modifier table (for example the Suffix tab), press Ctrl+A then "
@@ -9370,6 +9397,7 @@ class MapRegexBuilder(tk.Toplevel):
         win = tk.Toplevel(self)
         win.title("Regex cheat sheet")
         win.configure(bg=BG)
+        follow_topmost(win, self.app)
         win.geometry("640x420")
         box = tk.Text(win, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=12, pady=10,
                       font=("Segoe UI", 10))
@@ -10141,7 +10169,9 @@ class CraftOddsWindow(tk.Toplevel):
             ed = self.editor
             ed.update_idletasks()
             self.update_idletasks()
-            w, h = max(self.winfo_reqwidth(), 340), max(self.winfo_reqheight(), 440)
+            w = max(self.winfo_reqwidth(), 340)
+            h = max(self.winfo_reqheight(), 440, ed.winfo_height())
+            h = min(h, self.winfo_screenheight() - 100)
             x = ed.winfo_rootx() + ed.winfo_width() + 8
             y = ed.winfo_rooty()
             sw = self.winfo_screenwidth()
@@ -10337,7 +10367,7 @@ class CraftRegexEditor(tk.Toplevel):
         self.app, self.craft = app, craft
         self.title("Item Regex Editor")
         self.configure(bg=BG)
-        fit_window(self, 1180, 820, 960, 560)
+        fit_window(self, 1180, 920, 960, 600)
         try:
             self.attributes("-topmost", bool(app.vars["on_top"].get()))
         except Exception:
@@ -10591,12 +10621,12 @@ class CraftRegexEditor(tk.Toplevel):
         tipped(opts, ttk.Radiobutton, 'The item matches if it has ANY ONE of the selected stats.', text="OR  (any one of them)", value="any", variable=self.mode,
                         command=self._regen).pack(side="left")
         tipped(opts, ttk.Radiobutton, 'The item matches only if it has ALL of the selected stats.', text="AND  (all of them)", value="all", variable=self.mode,
-                        command=self._regen).pack(side="left", padx=(8, 16))
+                        command=self._regen).pack(side="left", padx=(8, 8))
         tipped(opts, ttk.Checkbutton, 'Uses the shortest unique piece of each mod name, keeping the regex short.', text="Shorten names", variable=self.short,
                         command=self._regen).pack(side="left")
         self.count_lbl = ttk.Label(opts, text="0 / 250", style="Muted.TLabel")
-        self.count_lbl.pack(side="left", padx=(16, 0))
-        tipped(opts, ttk.Button, 'Clears the selected stats and the regex.', text="Clear", command=self._clear).pack(side="left", padx=(16, 0))
+        self.count_lbl.pack(side="left", padx=(8, 0))
+        tipped(opts, ttk.Button, 'Clears the selected stats and the regex.', text="Clear", command=self._clear, width=6).pack(side="left", padx=(8, 0))
         tipped(opts, ttk.Button, 'Opens the odds window: an example item and how many Alterations and Augmentations your picked stats should take.', text="Odds window", command=self.show_odds).pack(side="left", padx=(8, 0))
         self.rx_box = tk.Text(rf, height=3, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
                               font=("Consolas", 10), padx=8, pady=6, highlightthickness=1,
