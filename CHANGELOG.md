@@ -13,6 +13,9 @@
 - Odds windows: click the Odds or Modifier header to sort; save, load and delete Want / Avoid / Have presets per item
   type; prices refresh when the window opens (option "Refresh on open", kept 15 minutes); the League box is a drop-down
   of poe.ninja's leagues; Horticrafting gets **Compare crafts** (every craft for the same stats, cheapest first).
+- Essence odds window: **Compare crafts** ranks the essences that guarantee one of your Want stats (cost uses the one
+  essence price in the price box for all of them).
+- Settings: **First-run checklist** (set positions, Test positions, Test read, Dry run); steps 2-4 tick themselves.
 - `chaos_map_history.json` is no longer tracked in the repository (it is written by the program, and is now ignored).
 
 ## 1.1.3 (beta)

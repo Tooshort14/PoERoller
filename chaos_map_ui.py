@@ -176,7 +176,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -4961,6 +4961,14 @@ class HortiOddsWindow(tk.Toplevel):
             self._preset_fill()
 
     # ---------- compare crafts ----------
+    COMPARE_NOTE = ""
+
+    def _compare_crafts(self, want):
+        return list(self._crafts())
+
+    def _compare_cost(self, c, exp):
+        return self._chaos(c["cost"], exp)
+
     def _compare(self):
         c0, _model, want, avoid, have = self._inputs()
         if not want:
@@ -4974,14 +4982,15 @@ class HortiOddsWindow(tk.Toplevel):
         cn = self.cls_var.get()
         mp, ms = horti_max_affixes(cn)
         pool, infl = self.pool, self._influences()
-        crafts = list(self._crafts())
+        crafts = [(c, self._fixed(c["model"]) if c.get("model") else None)
+                  for c in self._compare_crafts(want)]     # fixed mods are looked up here, on the main thread
         self.calc_btn.config(state="disabled")
         self.big.config(text="Comparing...")
         box = {}
 
         def work():
             rows, skipped = [], 0
-            for c in crafts:
+            for c, fixed in crafts:
                 model = c.get("model")
                 if not model or model[0] == "swap":
                     continue
@@ -4991,9 +5000,9 @@ class HortiOddsWindow(tk.Toplevel):
                     continue
                 try:
                     r = horti_simulate(pool, craft=kind, want=want, avoid=avoid, need=need, have=have,
-                                       tag=model[1], fixed=self._fixed(model),
+                                       tag=model[1], fixed=fixed,
                                        k_dist=horti_k_dist(cn) if kind != "essence" else {4: 1.0},
-                                       max_p=mp, max_s=ms, infl_item=infl, trials=400000, time_cap=0.8)
+                                       max_p=mp, max_s=ms, infl_item=infl, trials=400000, time_cap=0.6)
                 except Exception:
                     continue
                 pr = r.get("p", 0)
@@ -5020,20 +5029,24 @@ class HortiOddsWindow(tk.Toplevel):
         scored = []
         for c, pr in rows:
             exp = 1 / pr
-            ch = self._chaos(c["cost"], exp)
+            ch = self._compare_cost(c, exp)
             scored.append((ch if ch is not None else float("inf"), exp, c, pr))
         priced = any(x[0] != float("inf") for x in scored)
         scored.sort(key=lambda x: (x[0], x[1]) if priced else (x[1], x[0]))
         lines = [("Cheapest first (cost per success). Odds are estimates from short simulations.", "m"), ("", "")]
         for ch, exp, c, pr in scored[:12]:
-            cost = f"{ch:,.1f} chaos{with_divine(v, ch)}" if ch != float("inf") else horti_cost_text(c["cost"], exp)
+            cost = (f"{ch:,.1f} chaos{with_divine(v, ch)}" if ch != float("inf")
+                    else (horti_cost_text(c["cost"], exp) or f"{exp:,.1f} crafts"))
             lines.append((c["text"], "h"))
             lines.append((f"   {pr * 100:.3g}% per craft, 1 in {exp:,.1f}   ->   {cost}", ""))
         if box.get("skipped"):
             lines.append(("", ""))
             lines.append((f"{box['skipped']} craft(s) skipped: they need the item's current mods under Have.", "m"))
         if not priced:
-            lines.append(("Fetch or type your lifeforce prices to rank by chaos instead of crafts.", "m"))
+            lines.append(("Fetch or type your prices to rank by chaos instead of crafts.", "m"))
+        if self.COMPARE_NOTE:
+            lines.append(("", ""))
+            lines.append((self.COMPARE_NOTE, "m"))
         self._show(scored[0][2]["text"][:40], lines)
 
     # ---------- the list ----------
@@ -5353,7 +5366,31 @@ class EssenceOddsWindow(HortiOddsWindow):
     CRAFT_VAR = "e_craft"
     REGEX_VAR = "e_regex"
     SETTLE_VAR = "e_settle"
-    CAN_COMPARE = False
+    COMPARE_NOTE = ("Only essences that guarantee one of your Want stats are compared. Every essence is priced with "
+                    "the one essence price in the box on the right, so the chaos figures are only a guide.")
+
+    def _compare_crafts(self, want):
+        cn = self.cls_var.get()
+        out = []
+        for i, c in enumerate(self._crafts()):
+            ent = self._ess_entry(i, cn)
+            if not ent:
+                continue
+            fx = self._fixed(c["model"])
+            if fx and fx[0] in want:
+                out.append(c)
+        return out
+
+    def _compare_cost(self, c, exp):
+        v = self.app.vars
+        pe = essence_price_chaos(v)
+        if pe is None:
+            return None
+        direct = c["text"].startswith("Deafening")
+        ps = price_chaos(v, "c_price_scour")
+        if not direct and ps is None:
+            return None
+        return exp * pe + (0.0 if direct else max(exp - 1, 0) * ps)
 
     def __init__(self, tab):
         super().__init__(tab)
@@ -5646,6 +5683,23 @@ class SettingsTab(ttk.Frame):
                   text="Click Change, then press the key you want. Esc cancels. Avoid keys the game uses. "
                        "The keys work while the game is in front.").grid(
             row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        c0, f0 = app._card(root, "FIRST-RUN CHECKLIST")
+        c0.pack(fill="x", pady=(0, 12))
+        ttk.Label(f0, style="Muted.TLabel", wraplength=520, justify="left",
+                  text="Do these once before spending currency. The first three tick themselves when the test "
+                       "finishes; tick them by hand if you like.").grid(row=1, column=0, sticky="w", pady=(0, 6))
+        for i, (var, text, tp) in enumerate((
+                ("chk_set", "1. Set every position on the tab you will use (orbs, item, buttons)",
+                 "Pick each spot with the position buttons on the tab. Use your real stash and inventory layout."),
+                ("chk_pos", "2. Press Test positions and watch the cursor land on each spot",
+                 "Moves the cursor to every saved position. No clicks. Also reads the item back at the item spot."),
+                ("chk_read", "3. Press Test read on an item and check the regex matches it",
+                 "Copies the item under the item position and shows whether your regex matches it."),
+                ("chk_dry", "4. Do a Dry run (Settings > Every tab) and watch the log",
+                 "Runs the real loop with every click swallowed, so you see what it would do without spending anything.")),
+                start=2):
+            tipped(f0, ttk.Checkbutton, tp, text=text, variable=self.vars[var]).grid(
+                row=i, column=0, sticky="w", pady=2)
         c2, f2 = app._card(root, "EVERY TAB")
         c2.pack(fill="x", pady=(0, 12))
         f2.columnconfigure(3, weight=1)
@@ -6747,6 +6801,21 @@ class App(tk.Tk):
         finally:
             self.settings.refresh()
 
+    def _chk_auto(self, msg):
+        """Tick the first-run checklist when the matching test or dry run finishes."""
+        try:
+            if msg[0] not in ("craft", "horti", "essence") or len(msg) < 3:
+                return
+            what = msg[2] if msg[1] in ("diag_done", "testread", "done") else None
+            if msg[1] == "diag_done" and "finished" in str(what):
+                self.vars["chk_pos"].set(True)
+            elif msg[1] == "testread" and str(what).strip():
+                self.vars["chk_read"].set(True)
+            elif msg[1] == "done" and DRY.get("on"):
+                self.vars["chk_dry"].set(True)
+        except Exception:
+            pass
+
     def dry_begin(self, log=None):
         """Called when a run starts. In dry-run mode clicks are swallowed and the run stops after a few."""
         on = bool(self.vars["dry_run"].get())
@@ -7259,6 +7328,7 @@ class App(tk.Tk):
             while True:
                 msg = self.q.get_nowait()
                 kind = msg[0]
+                self._chk_auto(msg)
                 if kind == "craft":
                     self.craft.handle(msg[1:])
                 elif kind == "horti":
