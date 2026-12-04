@@ -139,6 +139,7 @@ DEFAULTS = {
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
     "h_o_inf1": False, "h_o_inf2": False, "h_o_inf3": False, "h_o_inf4": False, "h_o_inf5": False, "h_o_inf6": False,
+    "h_have_W": "", "h_have_V": "", "h_have_P": "", "h_have_R": "", "h_have_S": "",
     "h_price_W": "", "h_price_V": "", "h_price_P": "", "h_price_R": "", "h_price_S": "",
     "delay_min": 0.12,
     "delay_max": 0.25,
@@ -2396,7 +2397,7 @@ class _Cum:
 
 def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_dist=None, fixed=None,
                    max_p=3, max_s=3, mult=HORTI_MORELIKE, infl_item=(), trials=200000,
-                   seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None):
+                   seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None):
     """Monte Carlo of one station craft. Returns a dict with p (chance one craft gives a result that
     satisfies the wanted stats), se (standard error), trials, and notes.
 
@@ -2405,7 +2406,8 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
            'augment' (add a tagged mod, remove another), 'influence' (guaranteed influence mod).
     want:  {group: set of accepted tier numbers or None for any tier}
     avoid: groups that must not be on the item.   need: how many wanted stats are enough (None = all)
-    have:  groups on the item before the craft (needed by more / less / augment)."""
+    have:  groups on the item before the craft (needed by more / less / augment).
+    tally: optional list (one slot per pool entry) that counts how often each modifier ends up on the item."""
     import random as _r
     import time as _t
     rng = _r.Random(seed)
@@ -2525,6 +2527,9 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 new = c.draw(rnd)
                 rem = rng.choice(cur) if cur else None
                 mods = {i for i in cur if i != rem} | {new}
+                if tally is not None:
+                    for j in mods:
+                        tally[j] += 1
                 if new in want_i and not tier_ok(new):
                     mods.discard(new)
                     mods.add(-1)            # placeholder keeps the mod count, never matches
@@ -2556,6 +2561,10 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                     ok_tiers[i] = False
                 mods.add(i)
                 cnt[sides[i]] += 1
+            if tally is not None:
+                for j in mods:
+                    if j >= 0:
+                        tally[j] += 1
             good = {i for i in mods if not ok_tiers.get(i) is False}
             got = sum(1 for i in want_i if i in good)
             if not (mods & avoid_i) and got >= need:
@@ -2751,6 +2760,22 @@ def with_divine(app_vars, chaos):
     """' (= 1.23 divine)' for a chaos amount when the Divine price is known, else ''."""
     d = div_chaos(app_vars)
     return f"  (= {chaos / d:,.2f} divine)" if d and chaos is not None else ""
+
+
+def horti_affordable(cost, vars_):
+    """How many crafts the lifeforce typed into the 'you have' boxes pays for (None = no limit typed in).
+    Types left blank are not limited."""
+    n = None
+    for k, amt in cost.items():
+        if not amt:
+            continue
+        try:
+            have = float(str(vars_["h_have_" + k].get()).replace(",", "").replace(" ", "").strip())
+        except (ValueError, TypeError, tk.TclError, KeyError):
+            continue
+        c = int(have // amt) if have >= 0 else 0
+        n = c if n is None else min(n, c)
+    return n
 
 
 def horti_cost_text(cost, times=1):
@@ -3163,6 +3188,17 @@ class HortiTab(ttk.Frame):
         tipped(f0, ttk.Button, "Odds, expected crafts and lifeforce cost for this craft on your item.",
                text="Odds and cost...", style="Accent.TButton", command=self.open_odds
                ).grid(row=3, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(f0, text="Lifeforce you have (blank = no limit)", style="Muted.TLabel").grid(
+            row=4, column=0, sticky="w", pady=(10, 2))
+        hv = ttk.Frame(f0, style="Card.TFrame")
+        hv.grid(row=5, column=0, sticky="w")
+        for i_, (k_, lab_) in enumerate((("W", "Wild"), ("V", "Vivid"), ("P", "Primal"), ("R", "Rancour"), ("S", "Sacred"))):
+            ttk.Label(hv, text=lab_).grid(row=0, column=i_, sticky="w", padx=(0 if i_ == 0 else 6, 0))
+            ttk.Entry(hv, textvariable=self.vars["h_have_" + k_], width=8).grid(row=1, column=i_, padx=(0 if i_ == 0 else 6, 0))
+        self.have_note = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.have_note.grid(row=6, column=0, sticky="w", pady=(4, 0))
+        for k_ in "WVPRS":
+            self.vars["h_have_" + k_].trace_add("write", lambda *a: self.after_idle(self._have_changed))
         self.craft_changed()
 
         c2, f2 = app._card(left, "SETTINGS")
@@ -3361,6 +3397,31 @@ class HortiTab(ttk.Frame):
             self.app.q.put((kind, "testread", pyperclip.paste(), terms, raw))
         threading.Thread(target=work, daemon=True).start()
 
+    def _spend_life(self):
+        """Take the lifeforce a finished run used off the 'you have' boxes (only the ones with a number in)."""
+        try:
+            cost = HORTI_CRAFTS[max(0, min(self.craft_cb.current(), len(HORTI_CRAFTS) - 1))]["cost"]
+            for k, amt in cost.items():
+                var = self.vars["h_have_" + k]
+                try:
+                    have = float(str(var.get()).replace(",", "").replace(" ", "").strip())
+                except ValueError:
+                    continue
+                left = max(0.0, have - amt * self.crafts)
+                var.set(str(int(left)) if left == int(left) else f"{left:g}")
+        except (tk.TclError, KeyError):
+            pass
+
+    def _have_changed(self):
+        try:
+            c = HORTI_CRAFTS[max(0, min(self.craft_cb.current(), len(HORTI_CRAFTS) - 1))]
+            n = horti_affordable(c["cost"], self.vars)
+            self.have_note.config(text="" if n is None else (
+                f"Enough lifeforce for {n:,} craft{'s' if n != 1 else ''}; the run stops there."
+                if n else "Not enough lifeforce for even one craft."))
+        except (tk.TclError, AttributeError):
+            pass
+
     def craft_changed(self, from_tab=False):
         try:
             i = self.craft_cb.current()
@@ -3379,6 +3440,7 @@ class HortiTab(ttk.Frame):
         c = HORTI_CRAFTS[i]
         self.craft_cost.config(text="Cost per craft: " + horti_cost_text(c["cost"])
                                + (f"\n{c['note']}" if c["note"] else ""))
+        self._have_changed()
         win = getattr(self, "odds", None)
         if from_tab and win is not None:
             try:
@@ -3522,6 +3584,15 @@ class HortiTab(ttk.Frame):
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
             return
+        afford = horti_affordable(cfg["cost"], self.vars)
+        if afford is not None:
+            if afford < 1:
+                messagebox.showinfo("Lifeforce", "The lifeforce you typed in is not enough for one craft of this "
+                                    "kind. Fix the amounts, or clear the boxes for no limit.")
+                return
+            if afford < cfg["max"]:
+                self._log(f"Lifeforce for {afford:,} crafts: the run will stop after {afford:,}.", BLUE)
+                cfg["max"] = afford
         terms, _ = parse_terms(cfg["regex"], craft_match_text)
         app.stop_event.clear()
         app.pause_event.clear()
@@ -3583,6 +3654,8 @@ class HortiTab(ttk.Frame):
             self.stop_btn.config(state="disabled")
             self.pause_btn.config(state="disabled", text=hk_text("pause"))
             self.app.pause_event.clear()
+            if self.q_kind == "horti":
+                self._spend_life()
             self.app.alert(msg[2] == "MATCH")
 
     # ---------- worker ----------
@@ -4133,11 +4206,12 @@ class HortiOddsWindow(tk.Toplevel):
                text="Paste item", command=self._paste).pack(side="right")
         tipped(bar, ttk.Button, "Clears every Want / Avoid / Have mark.", text="Clear all",
                command=self._clear).pack(side="right", padx=(0, 6))
-        cols = ("want", "avoid", "have", "side", "stat")
+        cols = ("want", "avoid", "have", "side", "odds", "stat")
         self.tree = ttk.Treeview(f2, columns=cols, show="headings", selectmode="browse")
         for col, text, w, anc in (("want", "Want", 60, "center"), ("avoid", "Avoid", 52, "center"),
                                   ("have", "Have", 48, "center"), ("side", "P/S", 36, "center"),
-                                  ("stat", "Modifier (best tier)", 420, "w")):
+                                  ("odds", "Odds", 60, "e"),
+                                  ("stat", "Modifier (best tier)", 400, "w")):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=w, anchor=anc, stretch=(col == "stat"))
         sb = ttk.Scrollbar(f2, orient="vertical", command=self.tree.yview)
@@ -4147,7 +4221,8 @@ class HortiOddsWindow(tk.Toplevel):
         self.tree.bind("<Button-1>", self._click)
         ttk.Label(f2, style="Muted.TLabel", wraplength=560, justify="left",
                   text="Want: cycles any tier, T1, T1-2, T1-3. Avoid: must not be on the result. Have: the item "
-                       "already has it (needed by the more / less likely and add-and-remove crafts).").grid(
+                       "already has it (needed by the more / less likely and add-and-remove crafts). Odds: the "
+                       "chance one craft leaves that modifier on the item (any tier).").grid(
             row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         # ---- right: results ----
@@ -4404,7 +4479,77 @@ class HortiOddsWindow(tk.Toplevel):
         self.app.vars["h_o_base"].set(str(max(0, self.base_cb.current())))
         self._fill_note_bases()
         self.pool = self._pool()
+        self._odds = {}
         self._fill()
+        self._start_odds()
+
+    # ---------- per-stat odds ----------
+    def _start_odds(self, delay=300):
+        """Work out, in the background, how often each modifier ends up on the item after one craft."""
+        job = self.__dict__.get("_odds_job")
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._odds_job = self.after(delay, self._run_odds)
+
+    def _run_odds(self):
+        self._odds_job = None
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        c, model, _want, _avoid, have = self._inputs()
+        if not model or model[0] == "swap":
+            return
+        kind = model[0]
+        if kind in ("more", "less", "augment") and not have:
+            self._odds = {}
+            self._paint_odds()
+            return
+        cn = self.cls_var.get()
+        mp, ms = horti_max_affixes(cn)
+        pool = self.pool
+        tally = [0] * pool.n
+        tok = self._odds_tok = self.__dict__.get("_odds_tok", 0) + 1
+        res = {}
+        try:
+            args = dict(craft=kind, want={}, have=have, tag=model[1], fixed=self._fixed(model),
+                        k_dist=horti_k_dist(cn) if kind != "essence" else {4: 1.0}, max_p=mp, max_s=ms,
+                        infl_item=self._influences(), trials=20000, min_trials=20000, time_cap=4.0, tally=tally)
+        except Exception:
+            return
+
+        def work():
+            try:
+                r = horti_simulate(pool, **args)
+                res["n"] = max(1, r.get("trials", 0))
+            except Exception:
+                res["n"] = 0
+        threading.Thread(target=work, daemon=True).start()
+        self.after(250, lambda: self._poll_odds(tok, pool, tally, res))
+
+    def _poll_odds(self, tok, pool, tally, res):
+        try:
+            if not self.winfo_exists() or tok != self._odds_tok or pool is not self.pool:
+                return
+        except Exception:
+            return
+        if not res:
+            self.after(250, lambda: self._poll_odds(tok, pool, tally, res))
+            return
+        n = res["n"]
+        self._odds = {i: tally[i] / n for i in range(pool.n)} if n else {}
+        self._paint_odds()
+
+    def _paint_odds(self):
+        for iid in self.tree.get_children():
+            try:
+                self.tree.item(iid, values=self._vals(int(iid)))
+            except tk.TclError:
+                pass
 
     # ---------- the list ----------
     @staticmethod
@@ -4465,7 +4610,10 @@ class HortiOddsWindow(tk.Toplevel):
         g, side = self.pool.entries[i][0], self.pool.entries[i][1]
         st = self.states.get(g, {})
         infl = self.pool.entries[i][5]
-        return (self.WANT_TEXT.get(st.get("w")), "x" if st.get("a") else "", "x" if st.get("h") else "", side,
+        od = self.__dict__.get("_odds") or {}
+        p_ = od.get(i)
+        otxt = "" if p_ is None else ("<0.1%" if 0 < p_ < 0.001 else f"{p_ * 100:.1f}%")
+        return (self.WANT_TEXT.get(st.get("w")), "x" if st.get("a") else "", "x" if st.get("h") else "", side, otxt,
                 (lab or self._label(i)) + (f"  [{HORTI_INFL[infl]}]" if infl else ""))
 
     def _click(self, event):
@@ -4492,6 +4640,8 @@ class HortiOddsWindow(tk.Toplevel):
         if st.get("w") is None and not st.get("a") and not st.get("h"):
             self.states.pop(g, None)
         self.tree.item(iid, values=self._vals(i))
+        if col == "#3":
+            self._start_odds()          # Have changes the odds of the more / less / add-and-remove crafts
         if self.app.vars["h_o_auto"].get():
             self._send(quiet=True)
 

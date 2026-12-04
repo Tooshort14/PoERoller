@@ -9,6 +9,10 @@
   missing Abyss Jewel "of Readiness" spell block suffix.
 - Fix-up: new option "Annul a useless mod first, then Exalt for the missing one". With one wanted mod missing and a
   useless mod on the item, it Annuls (if the wanted mod is removed the item is started over), then Exalts.
+- Horticrafting tab: "Lifeforce you have" boxes. The run stops when that lifeforce runs out (max crafts is capped to
+  what it pays for) and the amount is reduced after each run. Leave blank for no limit.
+- Horticrafting / Essence odds windows: new Odds column in the stats list, the chance one craft of the chosen kind
+  leaves that modifier on the item (any tier). Updates with the craft, item, level, influences and Have ticks.
 - Copy keys: Ctrl+C / Ctrl+Alt+C are now held key by key (the game could miss the Alt key). If Ctrl+Alt+C comes back
   as a plain copy the copy is retried once and the log says so; Test read reports whether it worked.
 
