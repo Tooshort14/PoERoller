@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Essence odds: the Craft list follows the item type, each essence shows its guaranteed modifier on hover, and the
+  search matches the essence name or the stat it gives on that item type.
+- Horticrafting odds: Fetch prices fills the lifeforce prices from poe.ninja.
+- Essence and lifeforce prices can be typed per divine; cost totals also show divines.
+
 ## 1.1.0 (beta)
 - Renamed to **PoE Roller**. Launcher files are now `Start_PoERoller.bat` / `Start-PoERoller.ps1`.
 - New "Alteration crafting" tab: spam Alterations to a regex, then Augment, Regal (+Exalt), Annul or Scour.
