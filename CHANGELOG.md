@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.3 (beta)
 - Odds windows: mods that share a group but give different stats (damage with Maces / Axes, added damage per
   weapon type, hybrid armour mods, ...) are now separate rows, each with its own tiers; they still exclude each
   other. Jewels now list 145 affixes (was 98) and Abyss Jewels 143.

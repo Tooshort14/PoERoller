@@ -6,7 +6,7 @@ choose. Tabs: **Map chaos** (rolls rare maps with Chaos Orbs, a whole inventory 
 Stop and Pause keys and the options shared by every tab). It includes a map regex builder, an item
 regex editor and odds / cost calculators.
 
-> **Beta (v1.1.2): please report bugs.** The Horticrafting, Essence, Annul/Exalt fix-up, Settings and
+> **Beta (v1.1.3): please report bugs.** The Horticrafting, Essence, Annul/Exalt fix-up, Settings and
 > odds windows are new and have not been checked against many real crafts. Odds are estimates from the
 > game data (3.30) and Craft of Exile's model. Try a few items first, and open an issue with what you
 > did, what you expected and the log (Copy log) if something looks wrong.
