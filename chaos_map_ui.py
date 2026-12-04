@@ -11243,13 +11243,13 @@ def run_plan(j, progress=None):
         for i, c in reforges:
             p = sim(pool, "reforge", tag=c["model"][1])
             tick("horticrafting")
-            add("Horticrafting", f"{c['text']} ({c['model'][1]})", p, j.get("horti_unit", {}).get(i))
+            add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else ""), p, j.get("horti_unit", {}).get(i))
         for i, c in enumerate(HORTI_CRAFTS):
             k = c["model"][0] if c["model"] else None
             if k in ("more", "less", "augment") and j.get("have"):
                 p = sim(pool, k, tag=c["model"][1], have=[g for g in j["have"] if g in pool.by_group])
                 tick("horticrafting")
-                add("Horticrafting", f"{c['text']} ({c['model'][1]}) on your item", p, j.get("horti_unit", {}).get(i))
+                add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else "") + " on your item", p, j.get("horti_unit", {}).get(i))
     # --- essences
     for c, fx, pr in essences:
         p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0})
@@ -11760,6 +11760,14 @@ class PlannerTab(ttk.Frame):
             return
         self.item_lbl.config(text=f"Read {len(have)} mod(s): " + "; ".join(labs)
                                   + (f". Fractured: {frac_label}." if frac else "."))
+        if not self.vars["pl_regex"].get().strip():       # nothing typed yet: want the mods the item has
+            terms = []
+            for lb in labs:
+                t = re.sub(r"\(-?[\d.]+-?[\d.]*\)|[+\-]?\d+(\.\d+)?", " ", lb)
+                t = " ".join(t.replace("%", " ").replace("+", " ").split()).lower()
+                if t:
+                    terms.append(f'"{t}"')
+            self.vars["pl_regex"].set(" ".join(terms))
         self._reparse()
 
     # ---------- the plan ----------
@@ -11787,6 +11795,12 @@ class PlannerTab(ttk.Frame):
         except (ValueError, tk.TclError):
             need = 0
         need = len(sets) if need <= 0 else min(need, len(sets))
+        hv = {g for g in self.have if g in pool.by_group}
+        if hv and sum(1 for s_ in sets if any(g in hv for g in s_)) >= need and not any(g in hv for g in avoid):
+            self.big.config(text="Your item already has what you want")
+            self._put([("The mods read from your item already satisfy the wanted stats, so there is nothing to craft.", "g"),
+                       ("To plan a different result, change the wanted stats or clear the item.", "m")])
+            return
         self._busy = True
         self.go.config(state="disabled")
         self.status.config(text="Fetching prices from poe.ninja...")
