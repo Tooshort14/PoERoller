@@ -7,6 +7,7 @@ dist/
 
 # settings and logs the program writes next to the script
 chaos_map_config.json
+chaos_map_history.json
 chaos_map_debug.log
 chaos_map_crash.log
 

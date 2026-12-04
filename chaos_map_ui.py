@@ -29,6 +29,23 @@ from pynput import keyboard
 pyautogui.FAILSAFE = True   # mouse into a screen corner aborts
 pyautogui.PAUSE = 0
 
+# Dry run: the program moves the mouse and reads items as normal, but every click is swallowed.
+DRY = {"on": False, "clicks": 0, "limit": 12, "stop": None, "hit": False}
+_real_click = pyautogui.click
+
+
+def _guarded_click(*a, **k):
+    if DRY["on"]:
+        DRY["clicks"] += 1
+        if DRY["clicks"] >= DRY["limit"] and DRY["stop"]:
+            DRY["hit"] = True
+            DRY["stop"]()
+        return None
+    return _real_click(*a, **k)
+
+
+pyautogui.click = _guarded_click
+
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
 WHATS_NEW_ID = "2026-12-04a"
@@ -159,11 +176,11 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
-                     _p + "_fix_ann": 6, _p + "_fix_exa": 1, _p + "_fix_annx": True,
+                     _p + "_fix_ann": 6, _p + "_fix_exa": 1, _p + "_fix_annx": True, _p + "_fix_miss": 1,
                      _p + "_ann_x": 500, _p + "_ann_y": 300, _p + "_exa_x": 600, _p + "_exa_y": 300})
 
 _MOD_HDR = re.compile(r"\{[^}\n]*?\b(Prefix|Suffix) Modifier", re.I)
@@ -217,6 +234,18 @@ def annul_keep_chance(total, keep):
     return 1.0 / math.comb(total, keep)
 
 
+def fixup_preview(keep, wanted, top=6):
+    """One line of odds for the fix-up card: the chance an Annul run keeps every wanted mod."""
+    k = keep or wanted
+    if k <= 0:
+        return "Put your wanted stats in the regex to see the odds."
+    parts = [f"{t} mods {annul_keep_chance(t, k) * 100:.1f}%" for t in range(k + 1, top + 1)]
+    if not parts:
+        return f"The item already cannot have more than {k} mods, so nothing is annulled."
+    return (f"Chance that annulling down to {k} mod(s) never removes a wanted one, by mods on the item: "
+            + ", ".join(parts) + ". If it does, the item is started over.")
+
+
 def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
     """Annul / Exalt fix-up for an item that has (nearly) the wanted mods. Returns
     (result, text, annuls, exalts); result is "match", "lost" (an Annul removed a wanted mod),
@@ -261,7 +290,7 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
             action, orb = "annul", cfg["fx_ann_pos"]
         else:
             miss = len(pos_terms) - sum(1 for t in pos_terms if t.search(text))
-            if not ok and (miss != 1 or have < 1):
+            if not ok and (miss > max(1, cfg.get("fx_miss", 1)) or have < 1):
                 return "unfixable", text, ann, exa
             if exa >= cfg["fx_exa"]:
                 return "unfixable", text, ann, exa
@@ -384,6 +413,26 @@ def press_copy(adv):
             time.sleep(0.015)
 
 
+def position_read_check(app, adv):
+    """With the cursor on the item spot, copy and say whether item text came back."""
+    try:
+        pyperclip.copy("")
+        time.sleep(0.2)
+        press_copy(adv)
+        time.sleep(0.5)
+        text = pyperclip.paste() or ""
+    except Exception as e:
+        return f"Read check failed: {e}"
+    if not text.strip():
+        return "Read check: NOTHING was copied. The Item position is not over an item, or the copy key is not working."
+    first = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("Item Class")]
+    name = first[1] if len(first) > 1 and first[0].startswith("Rarity") else (first[0] if first else "?")
+    extra = ""
+    if adv and "{ " not in text:
+        extra = " (no affix headers: Ctrl+Alt+C may not be on in the game options)"
+    return f"Read check: OK, read '{name.strip()[:40]}'{extra}"
+
+
 def read_clip(app, adv):
     """Press the copy keys and wait for the item text. With Ctrl+Alt+C, if the text comes back
     without affix headers the copy is tried once more; app.adv_missing says whether it still lacked them."""
@@ -501,6 +550,26 @@ def _ninja_exchange(league, kind, get=None):
         if nm and val > 0 and primary == "chaos":
             out[nm] = val
     return out
+
+
+_league_cache = {}
+
+
+def fetch_leagues(get=None):
+    """League names poe.ninja lists, current first. Cached for 15 minutes."""
+    now = time.time()
+    if _league_cache.get("t") and now - _league_cache["t"] < 900 and _league_cache.get("v"):
+        return _league_cache["v"]
+    data = _ninja_json(f"{PRICE_API}/leagues", get)
+    names = []
+    for it in data if isinstance(data, list) else []:
+        n = str((it or {}).get("id") or (it or {}).get("name") or "").strip()
+        if n and n not in names:
+            names.append(n)
+    if not names:
+        raise RuntimeError("poe.ninja returned no leagues.")
+    _league_cache.update(t=now, v=names)
+    return names
 
 
 def fetch_prices(league="", get=None):
@@ -991,6 +1060,96 @@ def history_stats(entries, prices=None):
         out["unpriced"] = [k for k in tot if tot[k] and prices.get(k) is None]
         if hits:
             out["spent_per_hit"] = out["spent"] / hits
+    return out
+
+
+def horti_chaos(v, cost, times):
+    """Chaos value of `times` crafts of lifeforce `cost`, from the lifeforce price boxes (None if not all priced)."""
+    div = str(v["h_price_unit"].get()) == "div"
+    d = div_chaos(v) if div else None
+    tot, any_, missing = 0.0, False, False
+    for k, amt in cost.items():
+        pr = _num(v["h_price_" + k])
+        if pr is None or (div and (not d or pr <= 0)):
+            missing = True
+            continue
+        any_ = True
+        tot += amt * times * (d / pr if div else (pr / 1000 if k in "WVP" else pr))
+    return tot if any_ and not missing else None
+
+
+def run_cost(v, mode, counts, cost=None):
+    """(chaos spent, [what had no price]) for a run, from the price boxes. Annulment orbs have no price box
+    and are listed as unpriced."""
+    spent, miss = 0.0, []
+
+    def add(n, price, label):
+        nonlocal spent
+        if not n:
+            return
+        if price is None:
+            miss.append(label)
+        else:
+            spent += n * price
+
+    if mode == "craft":
+        for k in CRAFT_COUNT_KEYS:
+            key = "c_price_" + ("aug" if k == "augment" else k)
+            add(counts.get(k, 0), price_chaos(v, key) if key in v else None, CRAFT_ORB_LABEL.get(k, k))
+    elif mode == "essence":
+        add(counts.get("essence", 0), essence_price_chaos(v), "essences")
+        add(counts.get("scour", 0), price_chaos(v, "c_price_scour"), "scours")
+        add(counts.get("exalt", 0), price_chaos(v, "c_price_exalt"), "exalts")
+        add(counts.get("annul", 0), None, "annuls")
+    else:
+        hc = horti_chaos(v, cost or {}, counts.get("crafts", 0)) if counts.get("crafts") else 0.0
+        if hc is None:
+            miss.append("lifeforce")
+        else:
+            spent += hc
+        add(counts.get("exalt", 0), price_chaos(v, "c_price_exalt"), "exalts")
+        add(counts.get("annul", 0), None, "annuls")
+    return spent, miss
+
+
+def budget_chaos(v):
+    """The spend budget in chaos (None when off or when it is in divines and the Divine price is unknown)."""
+    b = _num(v["budget_val"])
+    if not b or b <= 0:
+        return None
+    if str(v["budget_unit"].get()) == "div":
+        d = div_chaos(v)
+        return b * d if d else None
+    return b
+
+
+def session_lines(v, mode, counts, cost, secs, fx):
+    """The summary printed when a run ends."""
+    if v is None:
+        return []
+    try:
+        return _session_lines(v, mode, counts, cost, secs, fx)
+    except Exception:
+        return []
+
+
+def _session_lines(v, mode, counts, cost, secs, fx):
+    names = {"alt": "Alterations", "trans": "Transmutes", "augment": "Augments", "regal": "Regals",
+             "annul": "Annuls", "scour": "Scours", "exalt": "Exalts", "crafts": "Crafts",
+             "essence": "Essences"}
+    parts = [f"{n:,} {names.get(k, k)}" for k, n in counts.items() if n]
+    out = ["Session: " + (", ".join(parts) if parts else "nothing used") + f" in {secs / 60:.1f} min."]
+    if mode == "horti" and cost and counts.get("crafts"):
+        out.append("Lifeforce used: " + horti_cost_text(cost, counts["crafts"]) + ".")
+    spent, miss = run_cost(v, mode, counts, cost)
+    if spent:
+        out.append(f"Cost: {spent:,.1f} chaos{with_divine(v, spent)}"
+                   + (f" (no price for {', '.join(miss)})." if miss else "."))
+    elif miss:
+        out.append("Cost: not worked out (no price for " + ", ".join(miss) + ").")
+    if fx and fx.get("tried"):
+        out.append(f"Fix-ups: {fx['tried']} tried, {fx['fixed']} reached a match, {fx['lost']} lost a wanted mod "
+                   f"to an Annul, {fx['tried'] - fx['fixed'] - fx['lost']} gave up.")
     return out
 
 
@@ -1824,6 +1983,8 @@ class CraftTab(ttk.Frame):
                     q.put(("craft", "log", f"Test: {name} at ({x}, {y})", BLUE))
                     pyautogui.moveTo(x, y, duration=0.6)
                     time.sleep(1.4)
+                    if "item" in name.lower() and "inventory" not in name.lower():
+                        q.put(("craft", "log", position_read_check(app, bool(self.vars["c_adv"].get())), MUTED))
                 q.put(("craft", "diag_done", "Position test finished. No clicks were sent."))
             except pyautogui.FailSafeException:
                 q.put(("craft", "diag_done", "Position test aborted (mouse hit a screen corner)."))
@@ -1923,6 +2084,8 @@ class CraftTab(ttk.Frame):
             return
         app.stop_event.clear()
         app.pause_event.clear()
+        app.dry_begin(self._log)
+        cfg["budget"] = app.budget_start(self._log)
         app.run_active = False
         self.counts = {k: 0 for k in CRAFT_COUNT_KEYS}
         self._show_counts(self.counts)
@@ -2027,6 +2190,8 @@ class CraftTab(ttk.Frame):
             app._sleep(max(0.1, random.uniform(dmin, dmax)))
             return read_clip(app, cfg.get("adv"))
 
+        budget = {"hit": False, "chaos": cfg.get("budget")}
+
         class LimitHit(Exception):
             pass
 
@@ -2041,6 +2206,12 @@ class CraftTab(ttk.Frame):
             cur["ic"][orb] += 1
             counts[orb] += 1
             put("counts", dict(counts))
+            if budget["chaos"] and not budget["hit"]:
+                spent, _m = run_cost(app.vars, "craft", counts)
+                if spent >= budget["chaos"]:
+                    budget["hit"] = True
+                    put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
+                    app.stop_event.set()
 
         def paused():
             wait_game()
@@ -2079,7 +2250,9 @@ class CraftTab(ttk.Frame):
                          "hits": len(matched),
                          "secs": round(time.time() - started, 1), "regex": cfg.get("regex", ""),
                          "items": "\n\n".join(f"[{lb}]\n{tx}" for lb, tx in matched)})
-            put("done", detail, label, color)
+            for ln in session_lines(getattr(app, "vars", None), "craft", dict(counts), None, time.time() - started, None):
+                put("log", ln, MUTED)
+            put("done", detail + (" Budget reached." if budget["hit"] else ""), label, color)
 
         smart = {"on": False, "sides": {}}
         if cfg.get("smart"):
@@ -3298,7 +3471,11 @@ class HortiTab(ttk.Frame):
                 ("Max annuls per item", "_fix_ann", 1, 12, 1,
                  "Gives up on the item after this many Annulments."),
                 ("Max exalts per item", "_fix_exa", 0, 6, 1,
-                 "Exalted orbs to try when one wanted mod is missing and a slot is open. 0 = never Exalt."))
+                 "Exalted orbs to try when a wanted mod is missing and a slot is open. 0 = never Exalt."),
+                ("Wanted mods missing", "_fix_miss", 1, 5, 1,
+                 "Fix up an item that is up to this many wanted mods short (it must still have at least one). "
+                 "1 = only one missing. Use 2 or more for three or four wanted stats. Each Exalt adds a random "
+                 "mod, so more missing means more Exalts and lower odds."))
         for i, (lab, key, lo, hi, st, tp) in enumerate(rows, start=4):
             ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=3)
             InfoIcon(f, tp).grid(row=i, column=1, padx=(6, 0))
@@ -3310,7 +3487,22 @@ class HortiTab(ttk.Frame):
                "goes, Exalt to try to add the missing wanted mod. Repeats until the annul / exalt limits above. "
                "Example: you want two suffixes, the item has one of them plus a useless suffix.",
                text="Annul a useless mod first, then Exalt for the missing one",
-               variable=self.vars[p + "_fix_annx"]).grid(row=9, column=0, columnspan=6, sticky="w", pady=(6, 0))
+               variable=self.vars[p + "_fix_annx"]).grid(row=10, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        prev = ttk.Label(f, style="Muted.TLabel", wraplength=300, justify="left")
+        prev.grid(row=11, column=0, columnspan=6, sticky="w", pady=(6, 0))
+
+        def upd(*_):
+            try:
+                n = sum(1 for t in parse_terms(self.vars[p + "_regex"].get(), craft_match_text)[0] if not t.neg)
+                prev.config(text=fixup_preview(int(self.vars[p + "_fix_keep"].get() or 0), n))
+            except Exception:
+                prev.config(text="")
+        for key in (p + "_regex", p + "_fix_keep"):
+            try:
+                self.vars[key].trace_add("write", upd)
+            except Exception:
+                pass
+        upd()
         return c
 
     def _fix_cfg(self, p):
@@ -3322,6 +3514,7 @@ class HortiTab(ttk.Frame):
                 "fx_suf": max(0, int(v[p + "_fix_suf"].get() or 0)),
                 "fx_ann": max(1, int(v[p + "_fix_ann"].get() or 1)),
                 "fx_exa": max(0, int(v[p + "_fix_exa"].get() or 0)),
+                "fx_miss": max(1, int(v[p + "_fix_miss"].get() or 1)),
                 "fx_annx": bool(v[p + "_fix_annx"].get())}
 
     def _controls(self, left):
@@ -3400,6 +3593,7 @@ class HortiTab(ttk.Frame):
             return
         self._log("Moving to each position in 3 seconds. Click into the game window...", BLUE)
         kind = self.q_kind
+        adv = bool(self.vars[("h" if kind == "horti" else "e") + "_adv"].get())
 
         def work():
             try:
@@ -3409,6 +3603,8 @@ class HortiTab(ttk.Frame):
                     app.q.put((kind, "log", f"Cursor to {name} ({x}, {y})", MUTED))
                     pyautogui.moveTo(x, y, duration=0.3)
                     time.sleep(1.2)
+                    if "item" in name.lower() and "inventory" not in name.lower():
+                        app.q.put((kind, "log", position_read_check(self.app, adv), MUTED))
                 app.q.put((kind, "diag_done", "Position test finished."))
             except pyautogui.FailSafeException:
                 app.q.put((kind, "diag_done", "Position test aborted."))
@@ -3571,6 +3767,9 @@ class HortiTab(ttk.Frame):
                     self.app.q.put(("horti", "log", f"Cursor to {name} ({x}, {y})", MUTED))
                     pyautogui.moveTo(x, y, duration=0.3)
                     time.sleep(1.2)
+                    if name.startswith("Station item"):
+                        self.app.q.put(("horti", "log", position_read_check(
+                            self.app, bool(self.vars["h_adv"].get())), MUTED))
                 self.app.q.put(("horti", "diag_done", "Position test finished."))
             except pyautogui.FailSafeException:
                 self.app.q.put(("horti", "diag_done", "Position test aborted."))
@@ -3631,6 +3830,8 @@ class HortiTab(ttk.Frame):
         terms, _ = parse_terms(cfg["regex"], craft_match_text)
         app.stop_event.clear()
         app.pause_event.clear()
+        app.dry_begin(self._log)
+        cfg["budget"] = app.budget_start(self._log)
         app.run_active = False
         self.crafts = 0
         self.count_lbl.config(text="Crafts: 0")
@@ -3697,7 +3898,7 @@ class HortiTab(ttk.Frame):
     def _run(self, terms, cfg):
         app, q = self.app, self.app.q
         started = time.time()
-        state = {"n": 0, "item": "", "ann": 0, "exa": 0}
+        state = {"n": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0}
 
         def matches(text):
             pos = [t for t in terms if not t.neg]
@@ -3721,7 +3922,12 @@ class HortiTab(ttk.Frame):
                          "hits": 1 if label == "MATCH" else 0,
                          "secs": round(time.time() - started, 1), "regex": cfg.get("regex", ""),
                          "items": state["item"] if label == "MATCH" else ""})
-            put("done", detail, label, color)
+            for ln in session_lines(getattr(app, "vars", None), "horti", {"crafts": state["n"], "annul": state["ann"],
+                                                       "exalt": state["exa"]}, cfg.get("cost", {}),
+                                    time.time() - started,
+                                    {"tried": state["fxt"], "fixed": state["fxm"], "lost": state["fxl"]}):
+                put("log", ln, MUTED)
+            put("done", detail + (" Budget reached." if budget["hit"] else ""), label, color)
 
         def wait_game():
             if not cfg.get("focus"):
@@ -3734,8 +3940,20 @@ class HortiTab(ttk.Frame):
                     shown = True
                 time.sleep(0.2)
 
+        budget = {"hit": False, "chaos": cfg.get("budget")}
+
+        def budget_check():
+            if budget["chaos"] and not budget["hit"]:
+                spent, _m = run_cost(app.vars, "horti", {"crafts": state["n"], "annul": state["ann"],
+                                                         "exalt": state["exa"]}, cfg.get("cost", {}))
+                if spent >= budget["chaos"]:
+                    budget["hit"] = True
+                    put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
+                    app.stop_event.set()
+
         def paused():
             wait_game()
+            budget_check()
             if not app.pause_event.is_set():
                 return
             put("status", "PAUSED", ACCENT, f"Paused. Press {HK_DISPLAY['pause']} or Resume to continue.")
@@ -3794,6 +4012,9 @@ class HortiTab(ttk.Frame):
                     state["ann"] += na
                     state["exa"] += ne
                     if na or ne:
+                        state["fxt"] += 1
+                        state["fxm"] += res == "match"
+                        state["fxl"] += res == "lost"
                         state["item"] = text
                         last = None
                         put("log", f"Fix-up: {na} annul(s), {ne} exalt(s) -> {res}.", BLUE)
@@ -3967,6 +4188,8 @@ class EssenceTab(HortiTab):
         terms, _ = parse_terms(cfg["regex"], craft_match_text)
         app.stop_event.clear()
         app.pause_event.clear()
+        app.dry_begin(self._log)
+        cfg["budget"] = app.budget_start(self._log)
         app.run_active = False
         self.crafts = 0
         self.count_lbl.config(text="Essences: 0   Scours: 0")
@@ -3978,7 +4201,7 @@ class EssenceTab(HortiTab):
     def _run(self, terms, cfg):
         app, q = self.app, self.app.q
         started = time.time()
-        st = {"ess": 0, "scour": 0, "item": "", "ann": 0, "exa": 0}
+        st = {"ess": 0, "scour": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0}
 
         def put(*m):
             q.put(("essence",) + m)
@@ -3989,7 +4212,12 @@ class EssenceTab(HortiTab):
                                     "exalt": st["exa"]},
                          "hits": 1 if label == "MATCH" else 0, "secs": round(time.time() - started, 1),
                          "regex": cfg.get("regex", ""), "items": st["item"] if label == "MATCH" else ""})
-            put("done", detail, label, color)
+            for ln in session_lines(getattr(app, "vars", None), "essence", {"essence": st["ess"], "scour": st["scour"],
+                                                         "annul": st["ann"], "exalt": st["exa"]}, None,
+                                    time.time() - started,
+                                    {"tried": st["fxt"], "fixed": st["fxm"], "lost": st["fxl"]}):
+                put("log", ln, MUTED)
+            put("done", detail + (" Budget reached." if budget["hit"] else ""), label, color)
 
         def matches(text):
             pos = [t for t in terms if not t.neg]
@@ -4019,8 +4247,20 @@ class EssenceTab(HortiTab):
                     shown = True
                 time.sleep(0.2)
 
+        budget = {"hit": False, "chaos": cfg.get("budget")}
+
+        def budget_check():
+            if budget["chaos"] and not budget["hit"]:
+                spent, _m = run_cost(app.vars, "essence", {"essence": st["ess"], "scour": st["scour"],
+                                                           "annul": st["ann"], "exalt": st["exa"]})
+                if spent >= budget["chaos"]:
+                    budget["hit"] = True
+                    put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
+                    app.stop_event.set()
+
         def paused():
             wait_game()
+            budget_check()
             if not app.pause_event.is_set():
                 return
             put("status", "PAUSED", ACCENT, f"Paused. Press {HK_DISPLAY['pause']} or Resume to continue.")
@@ -4120,6 +4360,9 @@ class EssenceTab(HortiTab):
                     st["ann"] += na
                     st["exa"] += ne
                     if na or ne:
+                        st["fxt"] += 1
+                        st["fxm"] += res == "match"
+                        st["fxl"] += res == "lost"
                         st["item"] = new
                         put("log", f"Fix-up: {na} annul(s), {ne} exalt(s) -> {res}.", BLUE)
                     if res == "match":
@@ -4247,8 +4490,10 @@ class HortiOddsWindow(tk.Toplevel):
                                   ("have", "Have", 48, "center"), ("side", "P/S", 36, "center"),
                                   ("odds", "Odds", 60, "e"),
                                   ("stat", "Modifier (best tier)", 400, "w")):
-            self.tree.heading(col, text=text)
+            self.tree.heading(col, text=text,
+                              command=(lambda c_=col: self._sort_by(c_)) if col in ("odds", "stat") else "")
             self.tree.column(col, width=w, anchor=anc, stretch=(col == "stat"))
+        self._sort = None
         sb = ttk.Scrollbar(f2, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.grid(row=2, column=0, sticky="nsew")
@@ -4259,6 +4504,19 @@ class HortiOddsWindow(tk.Toplevel):
                        "already has it (needed by the more / less likely and add-and-remove crafts). Odds: the "
                        "chance one craft leaves that modifier on the item (any tier).").grid(
             row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        pbar = ttk.Frame(f2, style="Card.TFrame")
+        pbar.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(pbar, text="Preset").pack(side="left")
+        self.preset_var = tk.StringVar()
+        self.preset_cb = ttk.Combobox(pbar, textvariable=self.preset_var, width=24, values=[],
+                                      postcommand=self._preset_fill)
+        self.preset_cb.pack(side="left", padx=(6, 6))
+        tipped(pbar, ttk.Button, "Saves the current Want / Avoid / Have marks under a name, for this item type.",
+               text="Save", command=self._preset_save).pack(side="left", padx=(0, 4))
+        tipped(pbar, ttk.Button, "Loads the marks saved under the chosen name (replaces the current ones).",
+               text="Load", command=self._preset_load).pack(side="left", padx=(0, 4))
+        tipped(pbar, ttk.Button, "Deletes the chosen preset.", text="Delete",
+               command=self._preset_delete).pack(side="left")
 
         # ---- right: results ----
         right = tk.Frame(root, bg=BG)
@@ -4284,13 +4542,19 @@ class HortiOddsWindow(tk.Toplevel):
         self.calc_btn.pack(side="left")
         tipped(btns, ttk.Button, "Sends the Want stats to the Horticrafting tab as the target regex (and the "
                "'Need at least' number).", text="Use as target regex", command=self._send).pack(side="left", padx=(8, 0))
+        if self.CAN_COMPARE:
+            tipped(btns, ttk.Button, "Works out every craft for the same Want / Avoid stats and lists them by "
+                   "expected cost, cheapest first. Crafts that need a Have mark use the marks you set.",
+                   text="Compare crafts", command=self._compare).pack(side="left", padx=(8, 0))
         tipped(btns, ttk.Checkbutton, "Every click on a stat also updates the tab's target regex.",
                text="Auto-update regex", variable=v["h_o_auto"]).pack(side="left", padx=(10, 0))
         self._price_card(right, v)
         self._init_values()
         self.protocol("WM_DELETE_WINDOW", self._close)
+        self.after(600, self._auto_prices)
 
     # ---------- setup ----------
+    CAN_COMPARE = True
     LIFE_LABELS = {"W": "Wild", "V": "Vivid", "P": "Primal", "R": "Rancour", "S": "Sacred"}
 
     def _life_label(self, k):
@@ -4323,7 +4587,7 @@ class HortiOddsWindow(tk.Toplevel):
                                 command=self._fetch_prices)
         self.fetch_btn.pack(side="left")
         ttk.Label(frow, text="League").pack(side="left", padx=(10, 4))
-        ttk.Entry(frow, textvariable=v["c_price_league"], width=14).pack(side="left")
+        self._league_box(frow, v)
         self.fetch_msg = ttk.Label(f4, text="", style="Muted.TLabel", wraplength=380, justify="left")
         self.fetch_msg.grid(row=7, column=0, columnspan=4, sticky="w", pady=(4, 0))
         ttk.Label(f4, style="Muted.TLabel", wraplength=380, justify="left",
@@ -4332,6 +4596,53 @@ class HortiOddsWindow(tk.Toplevel):
                                                                       pady=(4, 0))
         v["h_price_unit"].trace_add("write", lambda *a: self.after_idle(self._relabel_life))
         self._watch_prices(["h_price_" + k for k in "WVPRS"] + ["h_price_unit", "c_price_div"])
+
+    # ---------- league list, auto refresh ----------
+    def _league_box(self, frow, v):
+        self.league_cb = ttk.Combobox(frow, textvariable=v["c_price_league"], width=22, values=[],
+                                      postcommand=self._load_leagues)
+        self.league_cb.pack(side="left")
+        tipped(frow, ttk.Checkbutton, "Fetches prices from poe.ninja each time this window opens (the answer is "
+               "kept for 15 minutes, so reopening does not ask again). Blank league = the current one.",
+               text="Refresh on open", variable=v["auto_prices"]).pack(side="left", padx=(10, 0))
+
+    def _load_leagues(self):
+        if getattr(self, "_leagues_busy", False):
+            return
+        self._leagues_busy = True
+        box = {}
+
+        def work():
+            try:
+                box["v"] = fetch_leagues()
+            except Exception as e:
+                box["e"] = e
+        threading.Thread(target=work, daemon=True).start()
+        self.after(250, lambda: self._leagues_done(box))
+
+    def _leagues_done(self, box):
+        if not box:
+            try:
+                if self.winfo_exists():
+                    self.after(250, lambda: self._leagues_done(box))
+            except Exception:
+                pass
+            return
+        self._leagues_busy = False
+        try:
+            if "v" in box:
+                self.league_cb.config(values=box["v"])
+            else:
+                self.fetch_msg.config(text=f"Could not load the league list: {box['e']}", foreground=RED)
+        except Exception:
+            pass
+
+    def _auto_prices(self):
+        try:
+            if self.winfo_exists() and self.app.vars["auto_prices"].get():
+                self._fetch_prices()
+        except Exception:
+            pass
 
     def _relabel_life(self):
         try:
@@ -4580,11 +4891,150 @@ class HortiOddsWindow(tk.Toplevel):
         self._paint_odds()
 
     def _paint_odds(self):
+        if self._sort == "odds":
+            self._fill()
+            return
         for iid in self.tree.get_children():
             try:
                 self.tree.item(iid, values=self._vals(int(iid)))
             except tk.TclError:
                 pass
+
+    def _sort_by(self, col):
+        """Click Odds to list the likeliest modifiers first, Modifier to list A-Z; click again for the P/S order."""
+        self._sort = None if self._sort == col else col
+        for c_, t_ in (("odds", "Odds"), ("stat", "Modifier (best tier)")):
+            self.tree.heading(c_, text=t_ + (" \u25bc" if self._sort == c_ else ""))
+        self._fill()
+
+    # ---------- presets ----------
+    def _preset_key(self):
+        return f"{self.CRAFT_VAR}:{self.cls_var.get()}"
+
+    def _preset_all(self):
+        try:
+            d = json.loads(self.app.vars["h_presets"].get() or "{}")
+            return d if isinstance(d, dict) else {}
+        except (ValueError, tk.TclError):
+            return {}
+
+    def _preset_fill(self):
+        self.preset_cb.config(values=sorted(self._preset_all().get(self._preset_key(), {})))
+
+    def _preset_save(self):
+        name = (self.preset_var.get() or "").strip()
+        if not name:
+            name = (simpledialog.askstring("Save preset", "Name for this preset:", parent=self) or "").strip()
+        if not name:
+            return
+        if not self.states:
+            messagebox.showinfo("Preset", "Mark at least one stat first.", parent=self)
+            return
+        d = self._preset_all()
+        d.setdefault(self._preset_key(), {})[name] = {g: dict(st) for g, st in self.states.items()}
+        self.app.vars["h_presets"].set(json.dumps(d))
+        self.preset_var.set(name)
+        self._preset_fill()
+
+    def _preset_load(self):
+        name = (self.preset_var.get() or "").strip()
+        pr = self._preset_all().get(self._preset_key(), {}).get(name)
+        if pr is None:
+            messagebox.showinfo("Preset", "Pick a saved preset first.", parent=self)
+            return
+        self.states.clear()
+        for g, st in pr.items():
+            if g in self.pool.by_group:
+                self.states[g] = dict(st)
+        self._fill()
+        self._start_odds()
+        if self.app.vars["h_o_auto"].get():
+            self._send(quiet=True)
+
+    def _preset_delete(self):
+        name = (self.preset_var.get() or "").strip()
+        d = self._preset_all()
+        if name in d.get(self._preset_key(), {}):
+            del d[self._preset_key()][name]
+            self.app.vars["h_presets"].set(json.dumps(d))
+            self.preset_var.set("")
+            self._preset_fill()
+
+    # ---------- compare crafts ----------
+    def _compare(self):
+        c0, _model, want, avoid, have = self._inputs()
+        if not want:
+            self._show("", [("Tick at least one stat under Want first.", "h")])
+            return
+        try:
+            need = int(self.app.vars[self.SETTLE_VAR].get() or 0)
+        except (ValueError, tk.TclError):
+            need = 0
+        need = len(want) if need <= 0 else min(need, len(want))
+        cn = self.cls_var.get()
+        mp, ms = horti_max_affixes(cn)
+        pool, infl = self.pool, self._influences()
+        crafts = list(self._crafts())
+        self.calc_btn.config(state="disabled")
+        self.big.config(text="Comparing...")
+        box = {}
+
+        def work():
+            rows, skipped = [], 0
+            for c in crafts:
+                model = c.get("model")
+                if not model or model[0] == "swap":
+                    continue
+                kind = model[0]
+                if kind in ("more", "less", "augment") and (not have or len(have) > mp + ms):
+                    skipped += 1
+                    continue
+                try:
+                    r = horti_simulate(pool, craft=kind, want=want, avoid=avoid, need=need, have=have,
+                                       tag=model[1], fixed=self._fixed(model),
+                                       k_dist=horti_k_dist(cn) if kind != "essence" else {4: 1.0},
+                                       max_p=mp, max_s=ms, infl_item=infl, trials=400000, time_cap=0.8)
+                except Exception:
+                    continue
+                pr = r.get("p", 0)
+                if pr and pr > 0:
+                    rows.append((c, pr))
+            box["rows"], box["skipped"] = rows, skipped
+        threading.Thread(target=work, daemon=True).start()
+        self.after(200, lambda: self._compare_done(box))
+
+    def _compare_done(self, box):
+        if not box:
+            try:
+                if self.winfo_exists():
+                    self.after(200, lambda: self._compare_done(box))
+            except Exception:
+                pass
+            return
+        self.calc_btn.config(state="normal")
+        rows = box["rows"]
+        if not rows:
+            self._show("No craft", [("None of the crafts can make that result (or they need a Have mark).", "h")])
+            return
+        v = self.app.vars
+        scored = []
+        for c, pr in rows:
+            exp = 1 / pr
+            ch = self._chaos(c["cost"], exp)
+            scored.append((ch if ch is not None else float("inf"), exp, c, pr))
+        priced = any(x[0] != float("inf") for x in scored)
+        scored.sort(key=lambda x: (x[0], x[1]) if priced else (x[1], x[0]))
+        lines = [("Cheapest first (cost per success). Odds are estimates from short simulations.", "m"), ("", "")]
+        for ch, exp, c, pr in scored[:12]:
+            cost = f"{ch:,.1f} chaos{with_divine(v, ch)}" if ch != float("inf") else horti_cost_text(c["cost"], exp)
+            lines.append((c["text"], "h"))
+            lines.append((f"   {pr * 100:.3g}% per craft, 1 in {exp:,.1f}   ->   {cost}", ""))
+        if box.get("skipped"):
+            lines.append(("", ""))
+            lines.append((f"{box['skipped']} craft(s) skipped: they need the item's current mods under Have.", "m"))
+        if not priced:
+            lines.append(("Fetch or type your lifeforce prices to rank by chaos instead of crafts.", "m"))
+        self._show(scored[0][2]["text"][:40], lines)
 
     # ---------- the list ----------
     @staticmethod
@@ -4629,7 +5079,13 @@ class HortiOddsWindow(tk.Toplevel):
             self.tree.delete(iid)
         q = self.search.get().strip().lower()
         sd = self.side_var.get()
-        order = sorted(range(self.pool.n), key=lambda i: (self.pool.entries[i][1], self._label(i).lower()))
+        od = self.__dict__.get("_odds") or {}
+        if self._sort == "odds":
+            order = sorted(range(self.pool.n), key=lambda i: (-(od.get(i) or 0.0), self._label(i).lower()))
+        elif self._sort == "stat":
+            order = sorted(range(self.pool.n), key=lambda i: self._label(i).lower())
+        else:
+            order = sorted(range(self.pool.n), key=lambda i: (self.pool.entries[i][1], self._label(i).lower()))
         for i in order:
             g, side = self.pool.entries[i][0], self.pool.entries[i][1]
             if sd != "Both" and side != sd[0]:
@@ -4842,24 +5298,7 @@ class HortiOddsWindow(tk.Toplevel):
             self.app.vars[k].trace_add("write", lambda *a: self.after_idle(self._reprice))
 
     def _chaos(self, cost, times):
-        v = self.app.vars
-        div = str(v["h_price_unit"].get()) == "div"
-        d = div_chaos(v) if div else None
-        tot, any_ = 0.0, False
-        for k, amt in cost.items():
-            pr = _num(v["h_price_" + k])
-            if pr is None:
-                continue
-            if div:
-                if not d or pr <= 0:
-                    continue
-                any_ = True
-                tot += amt * times * d / pr
-            else:
-                any_ = True
-                tot += amt * times * (pr / 1000 if k in "WVP" else pr)
-        missing = [k for k in cost if _num(v["h_price_" + k]) is None or (div and (not d or _num(v["h_price_" + k]) <= 0))]
-        return tot if any_ and not missing else None
+        return horti_chaos(self.app.vars, cost, times)
 
     def _show(self, big, lines):
         self.calc_btn.config(state="normal")
@@ -4914,6 +5353,7 @@ class EssenceOddsWindow(HortiOddsWindow):
     CRAFT_VAR = "e_craft"
     REGEX_VAR = "e_regex"
     SETTLE_VAR = "e_settle"
+    CAN_COMPARE = False
 
     def __init__(self, tab):
         super().__init__(tab)
@@ -5067,7 +5507,7 @@ class EssenceOddsWindow(HortiOddsWindow):
                                 text="Fetch prices", command=self._fetch_prices)
         self.fetch_btn.pack(side="left")
         ttk.Label(frow, text="League").pack(side="left", padx=(10, 4))
-        ttk.Entry(frow, textvariable=v["c_price_league"], width=14).pack(side="left")
+        self._league_box(frow, v)
         self.fetch_msg = ttk.Label(f4, text="", style="Muted.TLabel", wraplength=380, justify="left")
         self.fetch_msg.grid(row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
         self._watch_prices(("e_price_ess", "c_price_scour", "c_price_mode", "e_price_unit", "c_price_div"))
@@ -5217,17 +5657,34 @@ class SettingsTab(ttk.Frame):
             InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 12))
             ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="w")
+        ttk.Label(f2, text="Stop when spent").grid(row=4, column=0, sticky="w", pady=3)
+        InfoIcon(f2, "Stops a Horticrafting, Essence or Alteration run once this much has been spent, worked out "
+                     "from the price boxes in the odds windows (Annulment orbs are not priced). 0 = no budget. "
+                     "Crafts per item are still limited by each tab's own Max boxes.").grid(row=4, column=1,
+                                                                                         padx=(6, 12))
+        brow = ttk.Frame(f2, style="Card.TFrame")
+        brow.grid(row=4, column=2, columnspan=2, sticky="w")
+        ttk.Spinbox(brow, textvariable=self.vars["budget_val"], from_=0, to=100000, increment=1,
+                    width=8).pack(side="left")
+        ttk.Radiobutton(brow, text="chaos", value="chaos", variable=self.vars["budget_unit"]).pack(
+            side="left", padx=(8, 0))
+        ttk.Radiobutton(brow, text="divine", value="div", variable=self.vars["budget_unit"]).pack(
+            side="left", padx=(8, 0))
         for i, (var, text, tp) in enumerate((
                 ("focus_guard", "Only run while Path of Exile is the active window", EXTRA_TIPS["focus_guard"]),
                 ("alert_on", "Sound and taskbar flash when a run finishes", EXTRA_TIPS["alert_on"]),
                 ("on_top", "Keep this window on top",
                  "Keeps the program above other windows, including a windowed-fullscreen game."),
                 ("debug_log", "Write debug log file",
-                 "Writes a detailed log file next to the program. Only needed if you are troubleshooting.")),
-                start=4):
+                 "Writes a detailed log file next to the program. Only needed if you are troubleshooting."),
+                ("dry_run", "Dry run: move and read, but never click",
+                 "Every run moves the mouse and reads the item as normal, but all clicks are swallowed, so no "
+                 "currency is spent. The run stops after a few would-be clicks. Use it to check your positions "
+                 "and regex before a real run. The item never changes, so it will not match.")),
+                start=5):
             tipped(f2, ttk.Checkbutton, tp, text=text, variable=self.vars[var],
                    command=self._apply).grid(row=i, column=0, columnspan=4, sticky="w",
-                                             pady=(8 if i == 4 else 3, 0))
+                                             pady=(8 if i == 5 else 3, 0))
         c3, f3 = app._card(root, "SETTINGS FILE")
         c3.pack(fill="x")
         row = ttk.Frame(f3, style="Card.TFrame")
@@ -5236,7 +5693,10 @@ class SettingsTab(ttk.Frame):
                text="Export settings", command=app._export_settings).pack(side="left", padx=(0, 6))
         tipped(row, ttk.Button, "Loads settings and presets from a file made by Export settings.",
                text="Import settings", command=app._import_settings).pack(side="left", padx=(0, 6))
-        ttk.Button(row, text="What's new", command=app.show_whats_new).pack(side="left")
+        ttk.Button(row, text="What's new", command=app.show_whats_new).pack(side="left", padx=(0, 6))
+        tipped(row, ttk.Button, "Copies your version, settings (without screen positions), the last log lines and "
+               "the last item read, ready to paste into a bug report.",
+               text="Copy bug report", command=app.copy_bug_report).pack(side="left")
         self.refresh()
 
     def _apply(self):
@@ -6287,6 +6747,76 @@ class App(tk.Tk):
         finally:
             self.settings.refresh()
 
+    def dry_begin(self, log=None):
+        """Called when a run starts. In dry-run mode clicks are swallowed and the run stops after a few."""
+        on = bool(self.vars["dry_run"].get())
+        DRY.update(on=on, clicks=0, hit=False, stop=self.stop_event.set if on else None)
+        if on and log:
+            log("DRY RUN: the mouse moves and items are read, but nothing is clicked. "
+                f"Stops after {DRY['limit']} would-be clicks.", ACCENT)
+        return on
+
+    def budget_start(self, log):
+        """Chaos budget for the run, or None. Warns when it is set in divines but the Divine price is unknown."""
+        raw = _num(self.vars["budget_val"])
+        if not raw or raw <= 0:
+            return None
+        b = budget_chaos(self.vars)
+        if b is None:
+            log("Budget ignored: it is in divines but the Divine price is not filled in.", ACCENT)
+            return None
+        log(f"Budget: the run stops once {b:,.1f} chaos is spent (worked out from your price boxes; "
+            "Annulment orbs have no price box and are not counted).", BLUE)
+        return b
+
+    def bug_report_text(self):
+        """Text a tester can paste into a bug report: version, settings without screen positions,
+        the last log lines and the last item text. No prices, no positions."""
+        self._save_config(quiet=True)
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+        keep = {}
+        for k, v in sorted(data.items()):
+            if k.endswith(("_x", "_y")) or k in ("whats_new_seen",) or k.startswith("key_") \
+                    or k.startswith("pos_") or k.endswith("_pos"):
+                continue
+            keep[k] = v
+        out = [f"PoE Roller {APP_VERSION}", f"Python {sys.version.split()[0]} on {sys.platform}", ""]
+        out.append("== Settings (positions left out) ==")
+        out.append(json.dumps(keep, indent=1, ensure_ascii=False)[:6000])
+        for name, tab in (("Map", self), ("Alteration", self.craft), ("Horticrafting", self.horti),
+                          ("Essence", self.essence)):
+            for attr, label in (("log_box", "log"), ("item_box", "item")):
+                box = getattr(tab, attr, None)
+                if box is None:
+                    continue
+                try:
+                    txt = box.get("1.0", "end").strip().splitlines()
+                except Exception:
+                    continue
+                if not txt:
+                    continue
+                if label == "log":
+                    txt = txt[-25:]
+                else:
+                    txt = txt[:40]
+                out += ["", f"== {name} {label} ==", *txt]
+        return "\n".join(out)
+
+    def copy_bug_report(self):
+        text = self.bug_report_text()
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+        except Exception:
+            pass
+        messagebox.showinfo("Bug report", "Copied. Paste it into your message. It holds your version, "
+                            "settings (without screen positions), the last log lines and the last item read.",
+                            parent=self)
+
     def any_busy(self):
         return bool((self.worker and self.worker.is_alive()) or self.craft.busy()
                     or self.horti.busy() or self.essence.busy())
@@ -6437,6 +6967,7 @@ class App(tk.Tk):
         self._save_config(quiet=True)
         self.stop_event.clear()
         self.pause_event.clear()
+        self.dry_begin(self._log)
         self.pause_started = None
         self.paused_total = 0.0
         self.run_active = True

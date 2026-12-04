@@ -98,6 +98,22 @@ The builder's layout is modelled on [poe.re](https://poe.re/maps). Modifier text
 leagues, so check anything important in the game. A small number of entries are marked as not
 confirmed against poedb.
 
+## Known limits
+
+This is a beta, used at your own risk. Things worth knowing before you trust it:
+
+- **The odds are estimates.** The Horticrafting and Essence numbers follow Craft of Exile's model and 3.30 game data.
+  The station's real rules are not published, so check a few crafts in game before spending a lot.
+- **Fix-up clicks are unverified in the game.** Using an Annulment or Exalted orb on the station item relies on the
+  positions you set. Run Test positions and a Dry run first.
+- **Lifeforce units.** Prices from poe.ninja are read as per single unit and shown per 1,000 for Wild / Vivid / Primal.
+  If a fetched price looks wrong, type your own.
+- **Ctrl+Alt+C** must be enabled in the game's options for mod counting and the Fix-up. Test read says if it worked.
+- **Budget and cost** only count currencies that have a price box. Annulment orbs are not priced.
+- **Items with the same text** (for example an influenced and a normal version of a mod) can share a regex row.
+- The program has only been tried on a few screen setups. If positions land in the wrong place, check the display
+  scaling and the game's window mode, then use Copy bug report in Settings when asking for help.
+
 ## Troubleshooting
 
 - **Nothing happens or it only moves the mouse:** run **Test positions** to see where the cursor goes,

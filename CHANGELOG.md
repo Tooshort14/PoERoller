@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+- Settings: **Dry run** (moves the mouse and reads items, never clicks; stops after a few would-be clicks),
+  **Stop when spent** budget in chaos or divines (uses the price boxes; Annulment orbs have no price box and are not
+  counted), and **Copy bug report** (version, settings without screen positions, last log lines, last item read).
+- Test positions on the Alteration, Horticrafting and Essence tabs now also reads the item back at the item spot and
+  says whether item text (and affix headers with Ctrl+Alt+C) came through.
+- Every run ends with a session summary in the log: what was used, lifeforce, total cost in chaos / divines, and how
+  many fix-ups were tried, reached a match, lost a wanted mod or gave up.
+- Fix-up: new "Wanted mods missing" box (1 = as before) for three or four wanted stats, and an odds line on the card
+  showing the chance an Annul run keeps every wanted mod.
+- Odds windows: click the Odds or Modifier header to sort; save, load and delete Want / Avoid / Have presets per item
+  type; prices refresh when the window opens (option "Refresh on open", kept 15 minutes); the League box is a drop-down
+  of poe.ninja's leagues; Horticrafting gets **Compare crafts** (every craft for the same stats, cheapest first).
+- `chaos_map_history.json` is no longer tracked in the repository (it is written by the program, and is now ignored).
+
 ## 1.1.3 (beta)
 - Odds windows: mods that share a group but give different stats (damage with Maces / Axes, added damage per
   weapon type, hybrid armour mods, ...) are now separate rows, each with its own tiers; they still exclude each
