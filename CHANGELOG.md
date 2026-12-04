@@ -7,6 +7,8 @@
 - Mods that share a tier name (influence mods, Abyss "of Sin" on attacks vs spells) get their own label and regex row.
 - Item Regex Editor: Jewels and Abyss Jewels hide stats that cannot roll on them (or on the chosen base); added the
   missing Abyss Jewel "of Readiness" spell block suffix.
+- Fix-up: new option "Annul a useless mod first, then Exalt for the missing one". With one wanted mod missing and a
+  useless mod on the item, it Annuls (if the wanted mod is removed the item is started over), then Exalts.
 - Copy keys: Ctrl+C / Ctrl+Alt+C are now held key by key (the game could miss the Alt key). If Ctrl+Alt+C comes back
   as a plain copy the copy is retried once and the log says so; Test read reports whether it worked.
 

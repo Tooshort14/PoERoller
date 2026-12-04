@@ -162,7 +162,7 @@ DEFAULTS = {
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
-                     _p + "_fix_ann": 6, _p + "_fix_exa": 1,
+                     _p + "_fix_ann": 6, _p + "_fix_exa": 1, _p + "_fix_annx": True,
                      _p + "_ann_x": 500, _p + "_ann_y": 300, _p + "_exa_x": 600, _p + "_exa_y": 300})
 
 _MOD_HDR = re.compile(r"\{[^}\n]*?\b(Prefix|Suffix) Modifier", re.I)
@@ -194,7 +194,7 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
     ann = exa = 0
     keep = cfg["fx_keep"] or len(pos_terms)
     wp, ws = cfg["fx_pre"], cfg["fx_suf"]
-    was_ok, last = None, None
+    prev_have, last = None, None
     while True:
         if app.stop_event.is_set():
             return "stop", text, ann, exa
@@ -207,7 +207,8 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
                 log("Fix-up needs the Ctrl+Alt+C copy so mods can be counted (turn it on).")
             return ("match" if matches(text) else "unfixable"), text, ann, exa
         ok = matches(text)
-        if last == "annul" and was_ok and not ok:
+        have = sum(1 for t in pos_terms if t.search(text))      # wanted stats on the item now
+        if last == "annul" and prev_have is not None and have < prev_have:
             log(f"The Annulment removed a wanted mod (after {ann} annul(s)). Starting over.")
             return "lost", text, ann, exa
         split_bad = (wp and p != wp) or (ws and s_ != ws)
@@ -223,11 +224,23 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
                     f"{annul_keep_chance(total, keep) * 100:.1f}%.")
             action, orb = "annul", cfg["fx_ann_pos"]
         else:
-            miss = sum(1 for t in pos_terms if not t.search(text))
-            if (not ok and miss != 1) or exa >= cfg["fx_exa"] or (p >= pmax and s_ >= pmax):
+            miss = len(pos_terms) - have
+            if not ok and (miss != 1 or have < 1):
                 return "unfixable", text, ann, exa
-            action, orb = "exalt", cfg["fx_exa_pos"]
-        was_ok, last = ok, action
+            if exa >= cfg["fx_exa"]:
+                return "unfixable", text, ann, exa
+            useless = max(0, total - have)
+            if cfg.get("fx_annx") and useless > 0 and ann < cfg["fx_ann"]:
+                # make room: an Annulment removes one mod at random, so it may take a wanted one
+                if last != "annul":
+                    log(f"Annulling to remove a useless mod ({useless} of {total} mods): "
+                        f"{useless / total * 100:.0f}% chance it is the useless one, otherwise the item is started over.")
+                action, orb = "annul", cfg["fx_ann_pos"]
+            elif p >= pmax and s_ >= pmax:
+                return "unfixable", text, ann, exa
+            else:
+                action, orb = "exalt", cfg["fx_exa_pos"]
+        prev_have, last = have, action
         use_orb(orb)
         if action == "annul":
             ann += 1
@@ -3220,6 +3233,13 @@ class HortiTab(ttk.Frame):
             InfoIcon(f, tp).grid(row=i, column=1, padx=(6, 0))
             ttk.Spinbox(f, textvariable=self.vars[p + key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="e", padx=(30, 0))
+        tipped(f, ttk.Checkbutton,
+               "When one wanted mod is missing and the item has a useless mod: Annul first (it removes a random "
+               "mod, so it may remove the wanted one, and then the item is started over), and when a useless mod "
+               "goes, Exalt to try to add the missing wanted mod. Repeats until the annul / exalt limits above. "
+               "Example: you want two suffixes, the item has one of them plus a useless suffix.",
+               text="Annul a useless mod first, then Exalt for the missing one",
+               variable=self.vars[p + "_fix_annx"]).grid(row=9, column=0, columnspan=6, sticky="w", pady=(6, 0))
         return c
 
     def _fix_cfg(self, p):
@@ -3230,7 +3250,8 @@ class HortiTab(ttk.Frame):
                 "fx_pre": max(0, int(v[p + "_fix_pre"].get() or 0)),
                 "fx_suf": max(0, int(v[p + "_fix_suf"].get() or 0)),
                 "fx_ann": max(1, int(v[p + "_fix_ann"].get() or 1)),
-                "fx_exa": max(0, int(v[p + "_fix_exa"].get() or 0))}
+                "fx_exa": max(0, int(v[p + "_fix_exa"].get() or 0)),
+                "fx_annx": bool(v[p + "_fix_annx"].get())}
 
     def _controls(self, left):
         app = self.app
