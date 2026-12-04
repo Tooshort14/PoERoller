@@ -190,7 +190,8 @@ DEFAULTS = {
     "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
-    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_base_cost": "0",
+    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
+    "pl_ann_price": "", "pl_exa_price": "",
     "pl_use_fossil": True, "pl_use_horti": True, "pl_use_essence": True, "pl_use_fracture": True,
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
     "h_o_inf1": False, "h_o_inf2": False, "h_o_inf3": False, "h_o_inf4": False, "h_o_inf5": False, "h_o_inf6": False,
@@ -3185,7 +3186,7 @@ class _Cum:
 def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_dist=None, fixed=None,
                    max_p=3, max_s=3, mult=HORTI_MORELIKE, infl_item=(), trials=200000,
                    seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None, fracture=None,
-                   want_any=None):
+                   want_any=None, fixup=None):
     """Monte Carlo of one station craft. Returns a dict with p (chance one craft gives a result that
     satisfies the wanted stats), se (standard error), trials, and notes.
 
@@ -3319,6 +3320,8 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
         return got >= need
 
     hits = tot = 0
+    fx_hits = fx_ann = fx_exa = 0
+    fx = fixup if (fixup and craft != "augment") else None
     t0 = _t.time()
     chunk = 5000
     while tot < trials:
@@ -3406,6 +3409,64 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 got = sum(1 for i in want_i if i in good)
             if not (mods & avoid_i) and got >= need:
                 hits += 1
+            elif fx is not None and got >= max(1, need - fx["miss"]):
+                # keep one satisfying mod per wanted stat, annul the rest, exalt what is missing
+                if sets_i is not None:
+                    keep, left = set(), []
+                    for S in sets_i:
+                        m_ = next((i for i in S if i in good), None)
+                        if m_ is not None:
+                            keep.add(m_)
+                        else:
+                            left.append(S)
+                else:
+                    keep = {i for i in want_i if i in good}
+                    left = [[i] for i in want_i if i not in good]
+                removable = [i for i in mods if i != frac_i]
+                n_a = 0
+                lost = False
+                while len(removable) > len(keep) and not lost:
+                    if n_a >= fx["max_ann"]:
+                        lost = True
+                        break
+                    n_a += 1
+                    x_ = removable[int(rnd() * len(removable))]
+                    if x_ in keep:
+                        lost = True
+                    else:
+                        removable.remove(x_)
+                fx_ann += n_a
+                if lost:
+                    continue
+                cur = set(removable)
+                if frac_i is not None:
+                    cur.add(frac_i)
+                cnt2 = {"P": 0, "S": 0}
+                for i in cur:
+                    cnt2[sides[i]] += 1
+                if vside:
+                    cnt2[vside] += 1
+                n_e = 0
+                got2 = len(keep)
+                while got2 < need and not lost:
+                    if n_e >= fx["max_ex"]:
+                        lost = True
+                        break
+                    n_e += 1
+                    i = pick(cur, cnt2)
+                    hit_ = None
+                    if i is not None:
+                        hit_ = next((S for S in left if i in S), None)
+                    if i is None or hit_ is None or not tier_ok(i):
+                        lost = True
+                        break
+                    left.remove(hit_)
+                    cur.add(i)
+                    cnt2[sides[i]] += 1
+                    got2 += 1
+                fx_exa += n_e
+                if not lost and not (cur & avoid_i):
+                    fx_hits += 1
         p = hits / tot
         se = (p * (1 - p) / tot) ** 0.5
         if progress:
@@ -3416,7 +3477,10 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
             notes.append("Stopped at the time limit; the estimate is rougher than usual.")
             break
     p = hits / tot
-    return {"p": p, "se": (p * (1 - p) / tot) ** 0.5, "trials": tot, "hits": hits, "notes": notes}
+    out = {"p": p, "se": (p * (1 - p) / tot) ** 0.5, "trials": tot, "hits": hits, "notes": notes}
+    if fx is not None:
+        out.update(p_fix=(hits + fx_hits) / tot, ann=fx_ann / tot, exa=fx_exa / tot)
+    return out
 
 
 # ---- every Horticrafting Station craft (poedb.tw/Horticrafting). Costs: W Wild, V Vivid, P Primal,
@@ -11101,6 +11165,13 @@ def fossil_pool(pool, fossils):
     return new
 
 
+def _ival(var, default):
+    try:
+        return int(float(str(var.get()).strip()))
+    except (ValueError, tk.TclError):
+        return default
+
+
 def plan_wants(regex, pool, label):
     """Turns a target regex into wanted stats for this pool. Each quoted term is one wanted stat; any mod whose text
     matches it satisfies it. A term starting with ! is a stat to avoid.
@@ -11167,7 +11238,7 @@ def run_plan(j, progress=None):
         if progress:
             progress(msg)
 
-    def sim(pl, craft, S=None, **kw):
+    def sim(pl, craft, S=None, fx=False, **kw):
         """S given: chance the craft puts S on the item (land stage). Otherwise the full wanted result."""
         a = dict(craft=craft, tag=None, fixed=None, max_p=mp, max_s=ms, infl_item=(), trials=40000, min_trials=6000,
                  rel_err=0.08, time_cap=0.08, k_dist=kd)
@@ -11179,7 +11250,12 @@ def run_plan(j, progress=None):
         a.update(kw)
         if fixed_frac and "fracture" not in a:
             a["fracture"] = fixed_frac
-        return horti_simulate(pl, **a).get("p", 0.0)
+        if fx and S is None and j.get("fix"):
+            a["fixup"] = j["fix"]
+        r_ = horti_simulate(pl, **a)
+        sim.last = r_
+        return r_.get("p", 0.0)
+    sim.last = {}
 
     fp, rp = j.get("fossil_price", {}), j.get("reson_price", {})
 
@@ -11238,30 +11314,49 @@ def run_plan(j, progress=None):
                 pr = j.get("ess_price", {}).get(c["text"])
                 essences.append((c, fx, pr))
 
-    def add(cat, title, p, ac, extra=None):
-        if p <= 0:
+    def add(cat, title, p, ac, extra=None, fxr=None):
+        """fxr: the simulation result that also holds the Annul / Exalt fix-up numbers."""
+        fix = j.get("fix")
+        o = {"cat": cat, "title": title, "p": p, "ac": ac, "extra": list(extra or [])}
+        exp = (ac / p) if (ac is not None and p > 0) else None
+        o["exp"] = (exp + B) if exp is not None else None
+        o["crafts"] = 1 / p if p > 0 else None
+        if fix and fxr and fxr.get("p_fix", 0) > 0:
+            pf, na, ne = fxr["p_fix"], fxr["ann"], fxr["exa"]
+            ap, ep = j.get("annul_price"), j.get("exalt_price")
+            if pf > p * 1.0001 and ac is not None and (na == 0 or ap is not None) and (ne == 0 or ep is not None):
+                efix = (ac + na * (ap or 0) + ne * (ep or 0)) / pf
+                o["fix"] = {"p": pf, "ann": na, "exa": ne, "exp": efix + B, "base_exp": o["exp"], "base_p": p}
+                if o["exp"] is None or efix + B < o["exp"]:
+                    o["exp"], o["p"], o["crafts"] = efix + B, pf, 1 / pf
+                    o["ac"] = ac + na * (ap or 0) + ne * (ep or 0)
+            elif pf > p * 1.0001:
+                o["fix"] = {"p": pf, "ann": na, "exa": ne, "exp": None, "base_exp": o["exp"], "base_p": p}
+                if o["exp"] is None:
+                    o["p"], o["crafts"] = pf, 1 / pf
+        if p <= 0 and "fix" not in o:
             return
-        exp = (ac / p) if ac is not None else None
-        opts.append({"cat": cat, "title": title, "p": p, "ac": ac, "exp": (exp + B) if exp is not None else None,
-                     "crafts": 1 / p, "extra": extra or []})
+        opts.append(o)
 
     # --- Horticrafting reforges
     if use.get("horti", True):
         for i, c in reforges:
-            p = sim(pool, "reforge", tag=c["model"][1])
+            p = sim(pool, "reforge", tag=c["model"][1], fx=True)
             tick("horticrafting")
-            add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else ""), p, j.get("horti_unit", {}).get(i))
+            add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else ""), p,
+                j.get("horti_unit", {}).get(i), fxr=sim.last)
         for i, c in enumerate(HORTI_CRAFTS):
             k = c["model"][0] if c["model"] else None
             if k in ("more", "less", "augment") and j.get("have"):
-                p = sim(pool, k, tag=c["model"][1], have=[g for g in j["have"] if g in pool.by_group])
+                p = sim(pool, k, tag=c["model"][1], have=[g for g in j["have"] if g in pool.by_group], fx=True)
                 tick("horticrafting")
-                add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else "") + " on your item", p, j.get("horti_unit", {}).get(i))
+                add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else "") + " on your item",
+                    p, j.get("horti_unit", {}).get(i), fxr=sim.last)
     # --- essences
     for c, fx, pr in essences:
-        p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0})
+        p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0}, fx=True)
         tick("essences")
-        add("Essence", c["text"], p, pr)
+        add("Essence", c["text"], p, pr, fxr=sim.last)
     # --- fossils
     if use.get("fossil", True):
         res = fossil_beam(lambda pl: sim(pl, "chaos"), 4, 5)
@@ -11270,8 +11365,12 @@ def run_plan(j, progress=None):
             if p > 0 and (len(c) not in best_by_n):
                 best_by_n[len(c)] = (c, p, ac)
         for n, (c, p, ac) in sorted(best_by_n.items()):
+            fxr = None
+            if j.get("fix"):
+                sim(fossil_pool(pool, c) if c else pool, "chaos", fx=True)
+                fxr = sim.last
             add("Fossil", fossil_text(c), p, ac,
-                [f"{nm}: {fossil_effect_text(nm)}" for nm in c])
+                [f"{nm}: {fossil_effect_text(nm)}" for nm in c], fxr=fxr)
     # --- fracture first, then craft the rest
     if use.get("fracture", True) and not fixed_frac and F is not None:
         kd1 = {k: w for k, w in kd.items() if k >= 4}
@@ -11337,7 +11436,8 @@ def run_plan(j, progress=None):
 def planner_prices(league="", get=None):
     """Everything the planner prices, each part on its own so one failure does not stop the rest.
     Returns {league, fossil, reson, ess, frac, life, errors}."""
-    out = {"league": league, "fossil": {}, "reson": {}, "ess": {}, "frac": None, "life": None, "errors": []}
+    out = {"league": league, "fossil": {}, "reson": {}, "ess": {}, "frac": None, "life": None, "errors": [],
+           "annul": None, "exalt": None}
     try:
         lg, val = fetch_fracturing_price(league, get)
         out["league"], out["frac"] = lg, val
@@ -11363,6 +11463,14 @@ def planner_prices(league="", get=None):
             out["errors"].append("Resonator prices: poe.ninja listed none.")
     except Exception as e:
         out["errors"].append(f"Resonator prices: {e}")
+    try:
+        cx = _ninja_exchange(lg, "Currency", get)
+        out["annul"], out["exalt"] = cx.get("Orb of Annulment"), cx.get("Exalted Orb")
+        for k_, nm_ in (("annul", "Orb of Annulment"), ("exalt", "Exalted Orb")):
+            if not out[k_]:
+                out["errors"].append(f"{nm_} price: poe.ninja listed none (type one in the box).")
+    except Exception as e:
+        out["errors"].append(f"Annulment / Exalted prices: {e}")
     try:
         out["ess"] = fetch_essence_prices(lg, get)[1]
     except Exception as e:
@@ -11542,6 +11650,22 @@ class PlannerTab(ttk.Frame):
         for key, text in (("pl_use_fossil", "Fossils"), ("pl_use_horti", "Horticrafting"),
                           ("pl_use_essence", "Essences"), ("pl_use_fracture", "Fracture first")):
             ttk.Checkbutton(r_, text=text, variable=v[key]).pack(side="left", padx=(0, 14))
+        ttk.Checkbutton(r_, text="Annul / Exalt fix-up", variable=v["pl_use_fix"]).pack(side="left", padx=(0, 14))
+        fx_ = ttk.Frame(f4, style="Card.TFrame")
+        fx_.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        for lab, key, lo, hi, tip in (
+                ("Wanted stats missing up to", "pl_fix_miss", 1, 4, "Fix up an item that is this many wanted stats short."),
+                ("Max Exalts", "pl_fix_exa", 0, 4, "Exalted orbs to try per item when a wanted stat is missing."),
+                ("Max Annuls", "pl_fix_ann", 1, 12, "Gives up on the item after this many Annulment orbs.")):
+            ttk.Label(fx_, text=lab).pack(side="left")
+            tipped(fx_, ttk.Spinbox, tip, textvariable=v[key], from_=lo, to=hi, width=4).pack(side="left", padx=(6, 14))
+        fy_ = ttk.Frame(f4, style="Card.TFrame")
+        fy_.grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Label(fy_, text="Annulment orb (chaos)").pack(side="left")
+        ttk.Entry(fy_, textvariable=v["pl_ann_price"], width=7).pack(side="left", padx=(6, 14))
+        ttk.Label(fy_, text="Exalted orb (chaos)").pack(side="left")
+        ttk.Entry(fy_, textvariable=v["pl_exa_price"], width=7).pack(side="left", padx=(6, 14))
+        ttk.Label(fy_, text="blank = poe.ninja price", style="Muted.TLabel").pack(side="left")
         ttk.Label(f4, text="One base to craft on (chaos)").grid(row=2, column=0, sticky="w", pady=(8, 0))
         ttk.Entry(f4, textvariable=v["pl_base_cost"], width=8).grid(row=2, column=1, sticky="w", padx=(8, 18),
                                                                     pady=(8, 0))
@@ -11903,6 +12027,11 @@ class PlannerTab(ttk.Frame):
                    ess_price=pr["ess"], frac_price=pr["frac"], base=base,
                    horti_unit={i: horti_chaos(v, c["cost"], 1) for i, c in enumerate(HORTI_CRAFTS)},
                    labels={g: label(pool.by_group[g]) for g in want if g in pool.by_group},
+                   fix=(None if not v["pl_use_fix"].get() else
+                        {"miss": max(1, _ival(v["pl_fix_miss"], 1)), "max_ex": max(0, _ival(v["pl_fix_exa"], 2)),
+                         "max_ann": max(1, _ival(v["pl_fix_ann"], 6))}),
+                   annul_price=(_num(v["pl_ann_price"]) or pr.get("annul")),
+                   exalt_price=(_num(v["pl_exa_price"]) or pr.get("exalt")),
                    use={"fossil": bool(v["pl_use_fossil"].get()), "horti": bool(v["pl_use_horti"].get()),
                         "essence": bool(v["pl_use_essence"].get()), "fracture": bool(v["pl_use_fracture"].get())})
         self._prices = pr
@@ -11943,6 +12072,29 @@ class PlannerTab(ttk.Frame):
     def _money(self, ch):
         return f"{ch:,.1f} chaos" + with_divine(self.vars, ch)
 
+    def _fix_lines(self, o, full):
+        """The odds differential of the Annul / Exalt fix-up for one option."""
+        fx = o.get("fix")
+        if not fx:
+            return []
+        base = (f"{fx['base_exp']:,.1f} chaos" if fx["base_exp"] is not None else "no price")
+        orbs = f"{fx['ann']:.2f} Annuls and {fx['exa']:.2f} Exalts per attempt"
+        if fx["exp"] is None:
+            return [(f"   Fix-up: {fx['base_p'] * 100:.3g}% -> {fx['p'] * 100:.3g}% per attempt ({orbs}). "
+                     f"Type the orb prices to cost it.", "m")]
+        gain = ""
+        if fx["base_exp"]:
+            d = (1 - fx["exp"] / fx["base_exp"]) * 100
+            gain = f", {abs(d):.0f}% {'cheaper' if d >= 0 else 'dearer'}"
+        head = (f"   Annul / Exalt fix-up: {fx['base_p'] * 100:.3g}% -> {fx['p'] * 100:.3g}% per attempt; "
+                f"{fx['base_exp']:,.1f} -> {fx['exp'] - 0:,.1f} chaos"
+                if fx["base_exp"] is not None else
+                f"   Annul / Exalt fix-up: {fx['base_p'] * 100:.3g}% -> {fx['p'] * 100:.3g}% per attempt")
+        out = [(head + gain + ".", "g" if full else "m")]
+        if full:
+            out.append((f"   Without it: {base}, {fx['base_p'] * 100:.3g}% per attempt. The fix-up uses {orbs}.", "m"))
+        return out
+
     def _render(self, opts, job):
         pr = self._prices
         lines = []
@@ -11969,7 +12121,9 @@ class PlannerTab(ttk.Frame):
         for x in best["extra"]:
             lines.append(("   " + x, ""))
         if best.get("ac") is not None:
-            lines.append((f"   Each attempt costs {self._money(best['ac'])}.", ""))
+            lines.append((f"   Each attempt costs {self._money(best['ac'])}"
+                          + (" including the orbs of the fix-up." if best.get("fix") and best["fix"].get("exp") else "."), ""))
+        lines += self._fix_lines(best, True)
         lines.append(("", ""))
         lines.append(("Best of each method:", "h"))
         seen = set()
@@ -11981,6 +12135,7 @@ class PlannerTab(ttk.Frame):
             odds = f"{o['p'] * 100:.3g}% per attempt" if o.get("p") else "two-step route"
             lines.append((f"{o['cat']}: {o['title']}", "g" if o is best else ""))
             lines.append((f"   {cost}, {odds}", ""))
+            lines += self._fix_lines(o, False)
             if o is not best and best["exp"] is not None and o["exp"] is not None and best["exp"] > 0:
                 lines.append((f"   {(lambda r: f'{r:,.0f}' if r>=10 else f'{r:.1f}')(o['exp'] / best['exp'])}x the cost of the best", "m"))
         lines.append(("", ""))
