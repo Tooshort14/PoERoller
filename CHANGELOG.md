@@ -7,6 +7,7 @@
   column, Compare crafts and Best base all use it. Works for every craft type (Reforge, Essence, Influence, More / Less
   likely, Augment).
 - **Best base...** (the same windows): works out the odds on every base of the item type and lists them best first.
+- **Backup stacks for Annul and Exalt orbs** (Horticrafting and Essence fix-up): pick up to two extra inventory stacks for each orb. When a stack runs out (the item stops changing) the run switches to the next stack and remembers it; Test positions visits them too.
 - **Searches match every word** in any order and as part of a word ("max life" finds "increased maximum Life") in the odds windows, the Map regex builder and the Item regex editor.
 - **Veiled mods as the fractured mod** (Jewels and Abyss Jewels): the Fractured mod list also offers the 3.30 veiled jewel mods (30 and 22). A veiled mod takes one prefix or suffix slot like any fractured mod, but blocks no craftable group.
 - **Fracture cost...** (Horticrafting and Essence odds windows): for the stats you want, shows the average cost of plain crafting against fracturing one of them first (land it on a 4+ mod item, Fracturing Orb 1 in k, then craft the rest) or buying a base that is already fractured, in chaos and divine. The Fracturing Orb price is fetched from poe.ninja and can be typed. Shows the break-even price for a bought fractured base.

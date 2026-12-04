@@ -48,7 +48,7 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04h"
+WHATS_NEW_ID = "2026-12-04i"
 WHATS_NEW = [
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
@@ -87,6 +87,8 @@ WHATS_NEW = [
         "in divines once you fill in what a Divine is worth.",
     ]),
     ("Annul / Exalt fix-up (Horticrafting and Essence tabs)", [
+        "Annul and Exalt orbs can come from up to three inventory stacks each: Pick the extra stacks and the run "
+        "moves to the next one when a stack runs out (the item stops changing).",
         "Optional. When the item has your wanted mods but too many, Annul it down to only those mods; if an "
         "Annulment removes a wanted mod the run starts over. The log shows the chance of surviving.",
         "Set a required prefix / suffix split (e.g. 2 prefix 1 suffix on a cluster jewel) and the number of "
@@ -208,7 +210,9 @@ DEFAULTS = {
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
                      _p + "_fix_ann": 6, _p + "_fix_exa": 1, _p + "_fix_annx": True, _p + "_fix_miss": 1,
-                     _p + "_ann_x": 500, _p + "_ann_y": 300, _p + "_exa_x": 600, _p + "_exa_y": 300})
+                     _p + "_ann_x": 500, _p + "_ann_y": 300, _p + "_exa_x": 600, _p + "_exa_y": 300,
+                     _p + "_ann2_x": 0, _p + "_ann2_y": 0, _p + "_ann3_x": 0, _p + "_ann3_y": 0,
+                     _p + "_exa2_x": 0, _p + "_exa2_y": 0, _p + "_exa3_x": 0, _p + "_exa3_y": 0})
 
 _MOD_HDR = re.compile(r"\{[^}\n]*?\b(Prefix|Suffix) Modifier", re.I)
 
@@ -280,6 +284,11 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
     ann = exa = 0
     if not pos_terms:
         return ("match" if matches(text) else "unfixable"), text, ann, exa    # nothing to protect: never annul
+
+    def stacks(v):
+        """Orb positions for one kind: a single (x, y), or a list with backup stacks after the first."""
+        return list(v) if isinstance(v, list) else [v]
+    slot = cfg.setdefault("_slot", {"annul": 0, "exalt": 0})      # stack in use; kept for the whole run
     keep0 = cfg["fx_keep"] or len(pos_terms)
     wp, ws = cfg["fx_pre"], cfg["fx_suf"]
     prev_have, last = None, None
@@ -332,18 +341,28 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
                 return "unfixable", text, ann, exa
             else:
                 action, orb = "exalt", cfg["fx_exa_pos"]
+        old_have, old_last = prev_have, last
         prev_have, last = have, action
+        lst = stacks(cfg["fx_ann_pos"] if action == "annul" else cfg["fx_exa_pos"])
+        orb = lst[min(slot[action], len(lst) - 1)]
         use_orb(orb)
+        new = read()
+        if not new:
+            return "unfixable", text, ann + (action == "annul"), exa + (action == "exalt")
+        if new == text:
+            if slot[action] < len(lst) - 1:
+                slot[action] += 1
+                prev_have, last = old_have, old_last
+                log(f"The item did not change, so the {action} stack looks empty. Switching to stack "
+                    f"{slot[action] + 1} of {len(lst)}.")
+                continue                      # try the same step again from the next stack
+            log("The item did not change. Out of orbs" + (f" (all {len(lst)} stacks)" if len(lst) > 1 else "")
+                + " or a missed click.")
+            return "unfixable", text, ann + (action == "annul"), exa + (action == "exalt")
         if action == "annul":
             ann += 1
         else:
             exa += 1
-        new = read()
-        if not new:
-            return "unfixable", text, ann, exa
-        if new == text:
-            log("The item did not change. Out of orbs or a missed click.")
-            return "unfixable", text, ann, exa
         text = new
 
 
@@ -4047,6 +4066,15 @@ class HortiTab(ttk.Frame):
                variable=self.vars[p + "_fix"]).grid(row=1, column=0, columnspan=6, sticky="w")
         self._pos_row(f, 2, "Annulment orb", p + "_ann_x", p + "_ann_y")
         self._pos_row(f, 3, "Exalted orb", p + "_exa_x", p + "_exa_y")
+        for r_, (lab_, kind_) in enumerate((("Annulment, 2nd stack", "ann2"), ("Annulment, 3rd stack", "ann3"),
+                                            ("Exalted, 2nd stack", "exa2"), ("Exalted, 3rd stack", "exa3")),
+                                           start=4):
+            self._pos_row(f, r_, lab_, f"{p}_{kind_}_x", f"{p}_{kind_}_y")
+        ttk.Label(f, style="Muted.TLabel", wraplength=360, justify="left",
+                  text="Each Annul or Exalt uses one orb. If you keep the orbs in several inventory stacks, "
+                       "Pick where the extra stacks are (leave X and Y at 0 to skip). When the item stops "
+                       "changing because a stack ran out, the run moves on to the next stack by itself."
+                  ).grid(row=8, column=0, columnspan=6, sticky="w", pady=(2, 4))
         rows = (("Keep at most mods", "_fix_keep", 0, 6, 1,
                  "Annul until the item has only this many mods. 0 = the number of wanted terms in your "
                  "regex (e.g. 2 wanted stats: annul down to just those 2)."),
@@ -4061,7 +4089,7 @@ class HortiTab(ttk.Frame):
                  "Fix up an item that is up to this many wanted mods short (it must still have at least one). "
                  "1 = only one missing. Use 2 or more for three or four wanted stats. Each Exalt adds a random "
                  "mod, so more missing means more Exalts and lower odds."))
-        for i, (lab, key, lo, hi, st, tp) in enumerate(rows, start=4):
+        for i, (lab, key, lo, hi, st, tp) in enumerate(rows, start=9):
             ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=3)
             InfoIcon(f, tp).grid(row=i, column=1, padx=(6, 0))
             ttk.Spinbox(f, textvariable=self.vars[p + key], from_=lo, to=hi, increment=st,
@@ -4072,9 +4100,9 @@ class HortiTab(ttk.Frame):
                "goes, Exalt to try to add the missing wanted mod. Repeats until the annul / exalt limits above. "
                "Example: you want two suffixes, the item has one of them plus a useless suffix.",
                text="Annul a useless mod first, then Exalt for the missing one",
-               variable=self.vars[p + "_fix_annx"]).grid(row=10, column=0, columnspan=6, sticky="w", pady=(6, 0))
+               variable=self.vars[p + "_fix_annx"]).grid(row=15, column=0, columnspan=6, sticky="w", pady=(6, 0))
         prev = ttk.Label(f, style="Muted.TLabel", wraplength=300, justify="left")
-        prev.grid(row=11, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        prev.grid(row=16, column=0, columnspan=6, sticky="w", pady=(6, 0))
 
         def upd(*_):
             try:
@@ -4090,10 +4118,29 @@ class HortiTab(ttk.Frame):
         upd()
         return c
 
+    def _orb_stops(self, p):
+        out = []
+        for kind, name in (("ann", "Annulment orb"), ("exa", "Exalted orb")):
+            for i, pos in enumerate(self._stacks(p, kind), start=1):
+                out.append((name if i == 1 else f"{name}, stack {i}", pos))
+        return out
+
+    def _stacks(self, p, kind):
+        """The orb's position plus any backup stacks that have a position set (used when a stack runs out)."""
+        out = [self._pos(p + "_" + kind)]
+        for n in (2, 3):
+            try:
+                x, y = int(self.vars[f"{p}_{kind}{n}_x"].get()), int(self.vars[f"{p}_{kind}{n}_y"].get())
+            except (ValueError, tk.TclError):
+                continue
+            if x > 0 and y > 0:
+                out.append((x, y))
+        return out
+
     def _fix_cfg(self, p):
         v = self.vars
         return {"fx_on": bool(v[p + "_fix"].get()),
-                "fx_ann_pos": self._pos(p + "_ann"), "fx_exa_pos": self._pos(p + "_exa"),
+                "fx_ann_pos": self._stacks(p, "ann"), "fx_exa_pos": self._stacks(p, "exa"),
                 "fx_keep": max(0, int(v[p + "_fix_keep"].get() or 0)),
                 "fx_pre": max(0, int(v[p + "_fix_pre"].get() or 0)),
                 "fx_suf": max(0, int(v[p + "_fix_suf"].get() or 0)),
@@ -4338,7 +4385,7 @@ class HortiTab(ttk.Frame):
         try:
             stops = [("Station item slot", self._pos("h_item")), ("Craft button", self._pos("h_btn"))]
             if self.vars["h_fix"].get():
-                stops += [("Annulment orb", self._pos("h_ann")), ("Exalted orb", self._pos("h_exa"))]
+                stops += self._orb_stops("h")
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the positions is invalid.")
             return
@@ -4747,7 +4794,7 @@ class EssenceTab(HortiTab):
         stops = [("Essence", self._pos("e_ess")), ("Scouring orb", self._pos("e_scour")),
                  ("Item", self._pos("e_item"))]
         if self.vars["e_fix"].get():
-            stops += [("Annulment orb", self._pos("e_ann")), ("Exalted orb", self._pos("e_exa"))]
+            stops += self._orb_stops("e")
         self._test_positions(tuple(stops))
 
     def test_read(self):
