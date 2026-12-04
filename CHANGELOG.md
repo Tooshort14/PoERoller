@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- **Best base + fracture** (Horticrafting and Essence odds windows): for the Want stats you ticked it tries every base
+  of the item type, with nothing fractured and with each Want stat fractured in turn, and names the best base and the
+  best stat to fracture. Shows the odds per craft after the fracture, the rarest stat on each base, the whole route in
+  crafts / chaos (getting the stat onto a 4+ mod item, the Fracturing Orb picking it at random, then crafting on) and
+  the Fracturing Orbs needed. The Fracturing Orb's own price is not included. Reforge, Essence and Influence crafts only.
+- Alteration crafting odds window: "If you fracture one stat" card (Alterations per stat on its own, rarest first, and
+  the cost of getting the rarest one fractured).
 - Fixes found while testing on a real screen: Run history, What's new, the poedb import and the regex cheat sheet
   opened hidden behind the main window when "Keep this window on top" was on; the Alteration saved-craft buttons
   needed sideways scrolling (now a grid); the odds windows' result box was too short to show Compare crafts and its

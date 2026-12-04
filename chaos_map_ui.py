@@ -48,12 +48,20 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04b"
+WHATS_NEW_ID = "2026-12-04c"
 WHATS_NEW = [
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
         "First-run checklist, Stop when spent (a chaos or divine budget), and Copy bug report.",
         "Test positions now also reads the item back, and every run ends with a session summary and its cost.",
+    ]),
+    ("Best base and fractured stat", [
+        "Horticrafting and Essence odds windows: Best base + fracture... tries every base of the item type, with "
+        "nothing fractured and with each Want stat fractured in turn (a fractured mod stays through every later "
+        "craft), and names the best base and the best stat to fracture. It shows the odds after the fracture, "
+        "the whole route in crafts and chaos, and how many Fracturing Orbs it takes.",
+        "Alteration crafting odds window: an 'If you fracture one stat' card shows the Alterations needed for each "
+        "stat on its own, rarest first.",
     ]),
     ("Odds windows", [
         "Click the Odds or Modifier header to sort. Save and load Want / Avoid / Have presets per item type.",
@@ -2996,7 +3004,7 @@ class _Cum:
 
 def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_dist=None, fixed=None,
                    max_p=3, max_s=3, mult=HORTI_MORELIKE, infl_item=(), trials=200000,
-                   seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None):
+                   seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None, fracture=None):
     """Monte Carlo of one station craft. Returns a dict with p (chance one craft gives a result that
     satisfies the wanted stats), se (standard error), trials, and notes.
 
@@ -3006,7 +3014,9 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     want:  {group: set of accepted tier numbers or None for any tier}
     avoid: groups that must not be on the item.   need: how many wanted stats are enough (None = all)
     have:  groups on the item before the craft (needed by more / less / augment).
-    tally: optional list (one slot per pool entry) that counts how often each modifier ends up on the item."""
+    tally: optional list (one slot per pool entry) that counts how often each modifier ends up on the item.
+    fracture: group of a modifier that is fractured: it stays on the item through the craft (reforge, essence and
+           influence crafts only) and counts as one of the item's modifiers and as a met stat if it is wanted."""
     import random as _r
     import time as _t
     rng = _r.Random(seed)
@@ -3044,12 +3054,21 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     scum = _Cum([i for i in range(n) if sides[i] == "S"], w)
     first = None
     fixed_i = fixed_bad = None
+    frac_i = None
+    if fracture:
+        frac_i = pool.by_group.get(fracture)
+        if frac_i is None:
+            return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["The fractured modifier cannot roll on this base."]}
+        if craft not in ("reforge", "essence", "influence"):
+            return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["Fracture odds are worked out for reforge, essence and influence crafts."]}
     if craft == "essence":
         if not fixed:
             return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["This essence does nothing on this item type."]}
         fixed_i = pool.by_group.get(fixed[0])
         ts = want_i.get(fixed_i)
         fixed_bad = fixed_i is not None and ts is not None and fixed[2] not in ts
+        if frac_i is not None and fixed_i is not None and fixed_i != frac_i and pool.excl[fixed_i] == pool.excl[frac_i]:
+            return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["The essence's modifier cannot sit next to the fractured one."]}
     if craft == "reforge":
         sub = pool.tagged(tag)
         if not sub:
@@ -3139,19 +3158,30 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
             k = ks[_bisect.bisect_left(kc, r * kc[-1], 0, len(kc) - 1)]
             if craft in ("more", "less"):
                 k = max(k, len(have_i))
-            if craft == "essence":
-                mods.add(fixed_i if fixed_i is not None else -2)
-                cnt[fixed[1]] += 1
+            if frac_i is not None:
+                mods.add(frac_i)
+                cnt[sides[frac_i]] += 1
                 k -= 1
+            if craft == "essence":
+                if fixed_i is None or fixed_i not in mods:
+                    cnt[fixed[1]] += 1
+                    k -= 1
+                mods.add(fixed_i if fixed_i is not None else -2)
                 if fixed_bad:
                     ok_tiers[fixed_i] = False
             if first is not None:
                 i = first.draw(rnd)
-                if i in want_i and not tier_ok(i):
-                    ok_tiers[i] = False
-                mods.add(i)
-                cnt[sides[i]] += 1
-                k -= 1
+                if frac_i is not None:
+                    for _t2 in range(60):
+                        if i == frac_i or ex[i] != ex[frac_i]:
+                            break
+                        i = first.draw(rnd)
+                if i != frac_i:
+                    if i in want_i and not tier_ok(i):
+                        ok_tiers[i] = False
+                    mods.add(i)
+                    cnt[sides[i]] += 1
+                    k -= 1
             for _ in range(k):
                 i = pick(mods, cnt)
                 if i is None:
@@ -4937,8 +4967,14 @@ class HortiOddsWindow(tk.Toplevel):
             tipped(btns, ttk.Button, "Works out every craft for the same Want / Avoid stats and lists them by "
                    "expected cost, cheapest first. Crafts that need a Have mark use the marks you set.",
                    text="Compare crafts", command=self._compare).pack(side="left", padx=(8, 0))
-        tipped(f3, ttk.Checkbutton, "Every click on a stat also updates the tab's target regex.",
-               text="Auto-update regex", variable=v["h_o_auto"]).grid(row=4, column=0, sticky="w", pady=(6, 0))
+        row4 = ttk.Frame(f3, style="Card.TFrame")
+        row4.grid(row=4, column=0, sticky="w", pady=(6, 0))
+        tipped(row4, ttk.Checkbutton, "Every click on a stat also updates the tab's target regex.",
+               text="Auto-update regex", variable=v["h_o_auto"]).pack(side="left")
+        if self.CAN_COMPARE:
+            tipped(row4, ttk.Button, "Tries every base of this item type and each of your Want stats as the "
+                   "fractured one, and tells you the best base and the best stat to fracture.",
+                   text="Best base + fracture...", command=self._open_fracture).pack(side="left", padx=(14, 0))
         self._price_card(right, v)
         self._init_values()
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -5108,7 +5144,7 @@ class HortiOddsWindow(tk.Toplevel):
             else:
                 v["h_price_" + k].set(f"{pr[k] * (1000 if k in 'WVP' else 1):.4g}")
 
-    def _fixed(self, model):
+    def _fixed(self, model, vi=None):
         return None
 
     def _crafts(self):
@@ -5353,6 +5389,17 @@ class HortiOddsWindow(tk.Toplevel):
 
     # ---------- compare crafts ----------
     COMPARE_NOTE = ""
+
+    def _open_fracture(self):
+        w = getattr(self, "_frac_win", None)
+        try:
+            if w is not None and w.winfo_exists():
+                w.deiconify()
+                w.lift()
+                return
+        except Exception:
+            pass
+        self._frac_win = FractureWindow(self)
 
     def _compare_crafts(self, want):
         return list(self._crafts())
@@ -5867,7 +5914,7 @@ class EssenceOddsWindow(HortiOddsWindow):
         self._load_class()
         self._craft_changed()
 
-    def _fixed(self, model):
+    def _fixed(self, model, vi=None):
         e = horti_data()["ess"][model[1]]
         ent = e[3].get(self.cls_var.get())
         if not ent:
@@ -5875,7 +5922,8 @@ class EssenceOddsWindow(HortiOddsWindow):
         g, side, req = ent[0], ent[1], ent[2]
         sid = ent[3] if len(ent) > 3 else ""
         tiers = None
-        vi = max(0, self.base_cb.current())
+        if vi is None:
+            vi = max(0, self.base_cb.current())
         cand = []
         for gg, sd, infl, tg, tl, _nm, _nms, *x in horti_data()["c"][str(self._ci())]["m"]:
             if (x[0] if x else gg) == g and sd == side and not infl:
@@ -10057,6 +10105,273 @@ def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None
     return " ".join(out), uniq(shared)
 
 
+class FractureWindow(tk.Toplevel):
+    """Which base to craft on, and which wanted stat to fracture, for the stats ticked in an odds window.
+    Fracturing keeps one modifier through every later reroll, so the item only has to find the other stats."""
+
+    MIN_MODS = 4          # a Fracturing Orb needs a Rare item with at least this many modifiers
+
+    def __init__(self, odds):
+        super().__init__(odds)
+        self.odds = odds
+        self.title("Best base and fractured stat")
+        self.configure(bg=BG)
+        follow_topmost(self, odds.app)
+        fit_window(self, 980, 780, 780, 480)
+        self._res = None
+        self._prog = [0, 1]
+        root = tk.Frame(self, bg=BG)
+        root.pack(fill="both", expand=True, padx=12, pady=12)
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(1, weight=1)
+        c1, f1 = builder_card(root, "WHAT THIS DOES")
+        c1.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        f1.columnconfigure(0, weight=1)
+        ttk.Label(f1, style="Muted.TLabel", wraplength=900, justify="left",
+                  text="Uses the craft, item type, item level and Want / Avoid stats from the odds window. For every "
+                       "base of that item type it works out the odds with nothing fractured and with each Want stat "
+                       "fractured in turn (a fractured mod stays through every later craft, so the craft only has to "
+                       "find the other stats). Then it names the best base and the best stat to fracture.").grid(
+            row=1, column=0, sticky="w")
+        bar = ttk.Frame(f1, style="Card.TFrame")
+        bar.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.go = ttk.Button(bar, text="Find the best base", style="Accent.TButton", command=self._start)
+        self.go.pack(side="left")
+        self.status = ttk.Label(bar, text="", style="Muted.TLabel")
+        self.status.pack(side="left", padx=(12, 0))
+        c2, f2 = builder_card(root, "RESULT")
+        c2.grid(row=1, column=0, sticky="nsew")
+        f2.columnconfigure(0, weight=1)
+        f2.rowconfigure(2, weight=1)
+        self.big = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 15), anchor="w",
+                            justify="left", wraplength=900)
+        self.big.grid(row=1, column=0, sticky="w")
+        self.out = tk.Text(f2, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
+                           pady=6, highlightthickness=0, state="disabled")
+        self.out.grid(row=2, column=0, sticky="nsew", pady=(6, 0))
+        sb = ttk.Scrollbar(f2, orient="vertical", command=self.out.yview)
+        sb.grid(row=2, column=1, sticky="ns", pady=(6, 0))
+        self.out.configure(yscrollcommand=sb.set)
+        for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("r", RED)):
+            self.out.tag_configure(tag, foreground=col)
+        self._put([("Press Find the best base.", "m")])
+
+    def _put(self, lines):
+        self.out.config(state="normal")
+        self.out.delete("1.0", "end")
+        for text, tag in lines:
+            self.out.insert("end", text + "\n", tag or None)
+        self.out.config(state="disabled")
+
+    # ---------- the maths (also used by the tests) ----------
+    @staticmethod
+    def fracture_stage(k_dist):
+        """For a craft whose item has k modifiers with chance k_dist[k]: the chance the item has enough mods to
+        be fractured at all, the chance a random pick lands on one given mod, and the k_dist limited to those items."""
+        ok = {k: w for k, w in k_dist.items() if k >= FractureWindow.MIN_MODS}
+        pk = sum(ok.values())
+        if pk <= 0:
+            return 0.0, 0.0, {}
+        inv = sum(w / k for k, w in ok.items()) / pk
+        return pk, inv, {k: w / pk for k, w in ok.items()}
+
+    @staticmethod
+    def totals(p0, px, pk, inv, pf):
+        """Expected crafts with nothing fractured, and with one stat fractured (get it on a fracture-ready item, hit
+        it with the Fracturing Orb, then craft on). Returns (t_plain, t_fracture, t_get_it, orbs)."""
+        t0 = 1 / p0 if p0 > 0 else None
+        if px <= 0 or pf <= 0 or pk <= 0 or inv <= 0:
+            return t0, None, None, None
+        succ = pk * px * inv
+        t_get = 1 / succ
+        orbs = 1 / (pk * px)          # one Fracturing Orb per item that is ready to be fractured
+        return t0, t_get + 1 / pf, t_get, orbs
+
+    def _start(self):
+        o = self.odds
+        c, model, want, avoid, have = o._inputs()
+        kind = model[0] if model else None
+        if kind not in ("reforge", "essence", "influence"):
+            self.big.config(text="")
+            self._put([("Pick a Reforge, Essence or Influence craft in the odds window first.", "h"),
+                       ("Those rerolls keep a fractured modifier. The other crafts add or swap one modifier, so "
+                        "fracturing does not change their odds the same way.", "m")])
+            return
+        if not want:
+            self.big.config(text="")
+            self._put([("Tick at least one stat under Want in the odds window first.", "h")])
+            return
+        try:
+            need = int(o.app.vars[o.SETTLE_VAR].get() or 0)
+        except (ValueError, tk.TclError):
+            need = 0
+        need = len(want) if need <= 0 else min(need, len(want))
+        try:
+            ilvl = max(1, min(100, int(o.app.vars["h_o_ilvl"].get())))
+        except (ValueError, tk.TclError):
+            ilvl = 84
+        cn = o.cls_var.get()
+        d = horti_data()["c"][str(o._ci())]
+        variants = [(lab, names, n) for lab, names, n in d["v"]]
+        labels = {}
+        for g in want:
+            try:
+                labels[g] = o._label(o.pool.by_group[g])
+            except Exception:
+                labels[g] = g
+        fixed = {}
+        if kind == "essence":
+            for vi in range(len(variants)):
+                fixed[vi] = o._fixed(model, vi)
+        job = dict(kind=kind, tag=model[1], want=want, avoid=avoid, need=need, ilvl=ilvl, cn=cn,
+                   ci=o._ci(), variants=variants, labels=labels, fixed=fixed, infl=o._influences(),
+                   mp_ms=horti_max_affixes(cn), kd=horti_k_dist(cn) if kind != "essence" else {4: 1.0}, craft=c)
+        self.go.config(state="disabled")
+        self.big.config(text="Working it out...")
+        self._put([("Trying every base. This takes up to a minute for item types with many bases.", "m")])
+        self._res = None
+        self._prog = [0, len(variants)]
+        threading.Thread(target=self._work, args=(job,), daemon=True).start()
+        self.after(300, lambda: self._poll(job))
+
+    def _work(self, j):
+        try:
+            self._res = self.compute(j, self._prog)
+        except Exception as ex:
+            self._res = {"error": str(ex)}
+
+    @staticmethod
+    def compute(j, prog=None, trials=300000, cap=0.5):
+        pk, inv, kd4 = FractureWindow.fracture_stage(j["kd"])
+        mp, ms = j["mp_ms"]
+        rows = []
+        for vi, (lab, names, n) in enumerate(j["variants"]):
+            pool = HortiPool(j["ci"], vi, j["ilvl"], j["infl"] if j["kind"] == "influence" else set())
+            fx = j["fixed"].get(vi)
+            base = dict(craft=j["kind"], avoid=j["avoid"], tag=j["tag"], fixed=fx, max_p=mp, max_s=ms,
+                        infl_item=j["infl"], trials=trials, time_cap=cap, min_trials=20000, rel_err=0.03)
+            r0 = horti_simulate(pool, want=j["want"], need=j["need"], k_dist=j["kd"], **base)
+            p0 = r0.get("p", 0.0)
+            opts = []
+            for g, ts in j["want"].items():
+                if g not in pool.by_group:
+                    continue
+                rx = horti_simulate(pool, want={g: ts}, need=1, k_dist=kd4 or j["kd"], **base)
+                rf = horti_simulate(pool, want=j["want"], need=j["need"], k_dist=j["kd"], fracture=g, **base)
+                px, pf = rx.get("p", 0.0), rf.get("p", 0.0)
+                tot = FractureWindow.totals(p0, px, pk, inv, pf)
+                opts.append({"g": g, "px": px, "pf": pf, "t": tot[1], "t_get": tot[2], "orbs": tot[3]})
+            rows.append({"vi": vi, "label": lab, "n": n, "names": names, "p0": p0, "opts": opts,
+                         "note": (r0.get("notes") or [""])[0]})
+            if prog is not None:
+                prog[0] = vi + 1
+        return {"rows": rows, "pk": pk, "inv": inv}
+
+    def _poll(self, job):
+        if self._res is None:
+            try:
+                self.status.config(text=f"base {self._prog[0] + 1} of {self._prog[1]}")
+                self.after(300, lambda: self._poll(job))
+            except tk.TclError:
+                pass
+            return
+        self.go.config(state="normal")
+        self.status.config(text="")
+        if "error" in self._res:
+            self.big.config(text="Error")
+            self._put([(self._res["error"], "r")])
+            return
+        self._render(job, self._res)
+
+    # ---------- showing it ----------
+    @staticmethod
+    def pct(p):
+        if p <= 0:
+            return "0%"
+        return f"{p * 100:.3g}%" + (f" (1 in {1 / p:,.1f})" if p < 0.5 else "")
+
+    def _cost(self, c, t):
+        ch = self.odds._compare_cost(c, t)
+        if ch is not None:
+            return f"{ch:,.1f} chaos" + with_divine(self.odds.app.vars, ch)
+        return horti_cost_text(c["cost"], t) or f"{t:,.1f} crafts"
+
+    def _render(self, job, res):
+        c = job["craft"]
+        labels, rows = job["labels"], res["rows"]
+        scored = []
+        for r in rows:
+            cands = []
+            if r["p0"] > 0:
+                cands.append((1 / r["p0"], None, r))
+            for o in r["opts"]:
+                if o["t"]:
+                    cands.append((o["t"], o, r))
+            if cands:
+                scored.append((min(cands, key=lambda x: x[0]), r))
+        if not scored:
+            self.big.config(text="No base works")
+            self._put([("None of the bases can roll this combination at this item level.", "h")] +
+                      [(r["note"], "m") for r in rows if r["note"]][:3])
+            return
+        scored.sort(key=lambda x: x[0][0])
+        (t_best, o_best, r_best), _ = scored[0]
+        lines = []
+        lab = r_best["label"]
+        if o_best is None:
+            self.big.config(text=f"Best base: {lab}")
+            lines.append(("Fracturing does not beat crafting straight through for these stats on any base.", "h"))
+        else:
+            self.big.config(text=f"Best base: {lab}   |   fracture: {labels[o_best['g']]}")
+            lines.append((f"Best: craft on {lab}, and get \"{labels[o_best['g']]}\" fractured first.", "g"))
+        bo = [x for x in r_best["opts"] if x["pf"] > 0]
+        if bo:
+            hp = max(bo, key=lambda x: x["pf"])
+            rare = min((x for x in r_best["opts"] if x["px"] > 0), key=lambda x: x["px"])
+            gain = f", x{hp['pf'] / r_best['p0']:.3g} the plain odds" if r_best["p0"] > 0 else ""
+            lines.append((f"Best odds per craft once fractured: {labels[hp['g']]} ({self.pct(hp['pf'])}{gain}).", "g"))
+            if rare is not hp:
+                lines.append((f"Rarest stat on this base: {labels[rare['g']]} (on {rare['px'] * 100:.3g}% of crafts); "
+                              f"fractured it gives {self.pct(rare['pf'])} per craft.", ""))
+        names = r_best["names"]
+        lines.append((f"Bases in this group ({r_best['n']}): " + ", ".join(names[:12])
+                      + (" ..." if len(names) > 12 else ""), "m"))
+        lines.append(("", ""))
+        for (t, o, r), _row in scored[:8]:
+            star = "  <-- best" if r is r_best else ""
+            lines.append((f"{r['label']}{star}", "h"))
+            if r["p0"] > 0:
+                lines.append((f"   No fracture: {self.pct(r['p0'])} per craft, about {1 / r['p0']:,.1f} crafts "
+                              f"({self._cost(c, 1 / r['p0'])})", ""))
+            else:
+                lines.append(("   No fracture: this result cannot happen on this base.", "m"))
+            opts = [x for x in r["opts"] if x["px"] > 0]
+            if not opts:
+                lines.append(("   The wanted stats cannot roll here.", "m"))
+            rare = min(opts, key=lambda x: x["px"]) if opts else None
+            for x in sorted(opts, key=lambda x: (x["t"] is None, x["t"] or 0)):
+                tag = "   [rarest stat]" if x is rare and len(opts) > 1 else ""
+                if x["pf"] <= 0:
+                    lines.append((f"   Fracture {labels[x['g']]}{tag}: the rest cannot be found next to it.", "m"))
+                    continue
+                gain = f", x{x['pf'] / r['p0']:.3g} the odds" if r["p0"] > 0 else ""
+                lines.append((f"   Fracture {labels[x['g']]}{tag}", ""))
+                lines.append((f"      Then {self.pct(x['pf'])} per craft{gain}. This stat shows up on "
+                              f"{x['px'] * 100:.3g}% of crafts.", ""))
+                if x["t"]:
+                    lines.append((f"      Whole route: about {x['t']:,.1f} crafts ({self._cost(c, x['t'])}) "
+                                  f"plus about {x['orbs']:,.1f} Fracturing Orbs.", "g" if x is o and r is r_best else ""))
+        lines.append(("", ""))
+        lines.append((f"How the route is counted: you craft until the stat is on an item with at least "
+                      f"{self.MIN_MODS} mods, the Fracturing Orb picks one mod at random (so it hits your stat "
+                      f"about 1 in {1 / res['inv']:.1f} times; a miss spoils that item), then you keep crafting "
+                      "on the fractured item. The Fracturing Orb price is not included in the chaos figure. "
+                      "Odds come from short simulations, so close results are a tie.", "m"))
+        if "Jewel" in job["cn"]:
+            lines.append(("Jewels only reach 4 mods about a third of the time, which is already counted.", "m"))
+        self._put(lines)
+
+
 class CraftOddsWindow(tk.Toplevel):
     """Small window beside the Item regex editor: an example item for the stats you picked and how
     many Alterations / Augmentations it should take to roll one."""
@@ -10160,6 +10475,13 @@ class CraftOddsWindow(tk.Toplevel):
                               anchor="w", justify="left", wraplength=300)
         self.fcost.grid(row=3, column=0, sticky="w")
         self.fc_card.grid_remove()
+        self.fr_card, fr = builder_card(root, "IF YOU FRACTURE ONE STAT")
+        self.fr_card.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        fr.columnconfigure(0, weight=1)
+        self.frtxt = tk.Label(fr, text="", bg=CARD, fg=TEXT, font=("Segoe UI", 9), anchor="w", justify="left",
+                              wraplength=300)
+        self.frtxt.grid(row=1, column=0, sticky="w")
+        self.fr_card.grid_remove()
         self.protocol("WM_DELETE_WINDOW", self.withdraw)
         self.after(120, self.place_beside)
         self.update_view()
@@ -10280,6 +10602,36 @@ class CraftOddsWindow(tk.Toplevel):
             cost = sum(tot[k] * pr[k] for k in tot)
             self.fcost.config(text=f"Expected cost for the whole item: about {cost:,.1f} chaos", fg=ACCENT)
 
+    def _fracture_card(self, want, ntiers, ilvl, sub, mode):
+        """Alterations to land each wanted stat on its own, and what it costs to get that one stat fractured.
+        A Fracturing Orb needs a Rare item with at least 4 mods and picks one at random, so a miss spoils the item."""
+        if len(want) < 2:
+            return
+        ed = self.editor
+        rows = []
+        for r in want:
+            try:
+                rr = craft_calc(ed._rows(), {craft_row_key(r): "want"}, ntiers, "any", ilvl, sub)
+                a = rr.get("alts")
+            except Exception:
+                a = None
+            if a:
+                rows.append((a, craft_ts(r, ntiers)[0][0].split(" / ")[0]))
+        if len(rows) < 2:
+            return
+        rows.sort(reverse=True)          # rarest first
+        n = FractureWindow.MIN_MODS
+        lines = ["Alterations to land each stat on its own (rarest first). Fracturing the rarest one saves the most:"]
+        for i, (a, t) in enumerate(rows[:6]):
+            lines.append(f"  {t}: 1 in {self.one_in(a)}" + ("   <- rarest" if i == 0 else ""))
+        a0 = rows[0][0]
+        lines.append(f"To get the rarest one fractured: about {self.one_in(a0 * n)} Alterations in all, plus a Regal, "
+                     f"Exalts up to {n} mods and about {n} Fracturing Orbs (it picks one mod at random, 1 in {n} at "
+                     f"{n} mods; a miss spoils the item). Then finish the other stats with an Essence or "
+                     "Horticrafting: use Best base + fracture in their odds windows.")
+        self.frtxt.config(text="\n".join(lines))
+        self.fr_card.grid()
+
     def _text(self, widget, text):
         widget.config(state="normal")
         widget.delete("1.0", "end")
@@ -10312,6 +10664,7 @@ class CraftOddsWindow(tk.Toplevel):
         for lab in (self.big, self.sub, self.big2, self.sub2, self.cost, self.minl):
             lab.config(text="")
         self.fc_card.grid_remove()
+        self.fr_card.grid_remove()
         mi = craft_min_ilvl(want, ntiers, mode if not fin else "all", sub) if want else None
         if mi:
             lo, top = mi
@@ -10331,6 +10684,7 @@ class CraftOddsWindow(tk.Toplevel):
                                   f"+ about {self.one_in(res['s_augs'])} Augments")
             self.sub2.config(text=f"About {self.one_in(res['s_alts'] + res['s_augs'])} orbs in total per hit "
                                   f"(Alterations plus Augments).")
+        self._fracture_card(want, ntiers, ilvl, sub, mode)
         pa, pg = self._price("c_price_alt"), self._price("c_price_aug")
         if pa is not None:
             if "s_alts" in res and pg is not None:
