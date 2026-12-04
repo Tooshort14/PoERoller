@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Drop-down lists: clicking or dragging the scroll bar no longer closes the list.
+- Odds windows: added the Jewels item type (Crimson, Viridian, Cobalt Jewel and Mycelium Core bases).
+- Base list: hover shows every base in the group, and typing a base name finds its group; a single group reads "All bases".
+
 ## 1.1.1 (beta)
 - Essence odds: the Craft list follows the item type, each essence shows its guaranteed modifier on hover, and the
   search matches the essence name or the stat it gives on that item type.
