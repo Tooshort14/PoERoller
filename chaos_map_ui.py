@@ -4023,7 +4023,7 @@ class HortiTab(ttk.Frame):
         self.craft_cost = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=300, justify="left")
         self.craft_cost.grid(row=2, column=0, sticky="w", pady=(4, 0))
         tipped(f0, ttk.Button, "Odds, expected crafts and lifeforce cost for this craft on your item, and the regex builder for the stats you want.",
-               text="Odds, Cost & regex...", style="Accent.TButton", command=self.open_odds
+               text="Odds, Cost & regex...", style="Hero.TButton", command=self.open_odds
                ).grid(row=3, column=0, sticky="w", pady=(8, 0))
         ttk.Label(f0, text="Lifeforce you have (blank = no limit)", style="Muted.TLabel").grid(
             row=4, column=0, sticky="w", pady=(10, 2))
@@ -4746,7 +4746,7 @@ class EssenceTab(HortiTab):
         self.pos_hint.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
 
         tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type, and the regex builder for the stats you want.",
-               text="Odds, Cost & regex...", style="Accent.TButton", command=self.open_odds).pack(anchor="w", pady=(0, 12))
+               text="Odds, Cost & regex...", style="Hero.TButton", command=self.open_odds).pack(anchor="w", pady=(0, 12))
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
         rows = (("Max essences", "e_max", 1, 100000, 10, "The most essences to use in one run."),
@@ -6619,6 +6619,10 @@ class App(tk.Tk):
         s.configure("Accent.TButton", background="#3a2f1b", foreground=ACCENT, padding=(12, 6),
                     borderwidth=1, bordercolor=ACCENT, focusthickness=0)
         s.map("Accent.TButton", background=[("active", "#4d3d22"), ("disabled", CARD)],
+              foreground=[("disabled", MUTED)])
+        s.configure("Hero.TButton", background=ACCENT, foreground="#14161a", padding=(18, 9),
+                    borderwidth=1, bordercolor="#e6c47a", focusthickness=0, font=("Segoe UI", 10, "bold"))
+        s.map("Hero.TButton", background=[("active", "#e0bd78"), ("disabled", CARD)],
               foreground=[("disabled", MUTED)])
         s.configure("TSpinbox", fieldbackground=FIELD, foreground=TEXT, insertcolor=TEXT,
                     arrowcolor=MUTED, padding=4)

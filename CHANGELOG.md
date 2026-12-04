@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **Odds, Cost & regex...** is the new name of the "Odds and cost..." button on the Horticrafting and Essence tabs, so the regex builder is easy to find.
+- The "Odds, Cost & regex..." buttons are now solid gold and larger.
 - **Fractured mod** (Horticrafting and Essence odds windows): pick the fractured mod your item already has. It cannot
   be rerolled or removed, so it stays through the craft, takes up one prefix or suffix slot (the craft can no longer roll
   that slot), blocks the other mods of its group and counts as met if it is a Want stat. The odds, the per-stat Odds
