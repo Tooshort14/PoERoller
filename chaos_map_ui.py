@@ -48,7 +48,7 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04g"
+WHATS_NEW_ID = "2026-12-04h"
 WHATS_NEW = [
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
@@ -106,7 +106,7 @@ WHATS_NEW = [
     ]),
     ("Settings tab and searchable lists", [
         "New Settings tab: rebind the Start, Stop and Pause keys.",
-        "The craft and essence lists can be searched by typing. Clicking a stat in an odds window updates the "
+        "Every search box matches all the words you type in any order, so \"max life\" finds \"increased maximum Life\". The craft and essence lists can be searched by typing. Clicking a stat in an odds window updates the "
         "regex, and price fetching uses poe.ninja's current endpoints.",
     ]),
     ("Horticrafting (new tab)", [
@@ -512,6 +512,16 @@ def item_name(text):
 def parse_version(v):
     nums = re.findall(r"\d+", str(v))
     return tuple(int(n) for n in nums[:4]) or (0,)
+
+
+def words_match(query, *texts):
+    """True when every word of the search text appears somewhere in the texts, in any order and as part of a
+    word, so "max life" finds "+(100-114) to maximum Life"."""
+    words = str(query).lower().split()
+    if not words:
+        return True
+    hay = " ".join(str(t) for t in texts).lower()
+    return all(w in hay for w in words)
 
 
 def _http_get(url, timeout=10):
@@ -5772,7 +5782,7 @@ class HortiOddsWindow(tk.Toplevel):
             if g == getattr(self, "_hide_g", None):
                 continue
             lab = self._label(i)
-            if q and q not in lab.lower() and q not in g.lower():
+            if q and not words_match(q, lab, g):
                 continue
             self.tree.insert("", "end", iid=str(i), values=self._vals(i, lab))
 
@@ -9358,7 +9368,7 @@ class MapRegexBuilder(tk.Toplevel):
                     continue
             elif cat not in ("All categories", "", "Prefixes only", "Suffixes only") and m["category"] != cat:
                 continue
-            if q and q not in m["text"].lower() and q not in m["explain"].lower():
+            if q and not words_match(q, m["text"], m["explain"]):
                 continue
             secs = {self._affix_section(a) for a in m["affixes"]} or {"other"}
             if cat == "Prefixes only":
@@ -11804,7 +11814,7 @@ class CraftRegexEditor(tk.Toplevel):
                     continue
             hay = (" ".join(t[0] + " " + (t[2] if len(t) > 2 else "") for t in craft_all(r))
                    + " " + r[4]).lower()
-            if q and q not in hay:
+            if q and not words_match(q, hay):
                 continue
             out.append(r)
         return out
