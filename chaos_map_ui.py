@@ -4022,8 +4022,8 @@ class HortiTab(ttk.Frame):
         self.craft_cb.bind("<<ComboboxSelected>>", lambda e: self.craft_changed(True))
         self.craft_cost = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=300, justify="left")
         self.craft_cost.grid(row=2, column=0, sticky="w", pady=(4, 0))
-        tipped(f0, ttk.Button, "Odds, expected crafts and lifeforce cost for this craft on your item.",
-               text="Odds and cost...", style="Accent.TButton", command=self.open_odds
+        tipped(f0, ttk.Button, "Odds, expected crafts and lifeforce cost for this craft on your item, and the regex builder for the stats you want.",
+               text="Odds, Cost & regex...", style="Accent.TButton", command=self.open_odds
                ).grid(row=3, column=0, sticky="w", pady=(8, 0))
         ttk.Label(f0, text="Lifeforce you have (blank = no limit)", style="Muted.TLabel").grid(
             row=4, column=0, sticky="w", pady=(10, 2))
@@ -4745,8 +4745,8 @@ class EssenceTab(HortiTab):
                                        "(white) item; a Rare one is Scoured first.")
         self.pos_hint.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
 
-        tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type.",
-               text="Odds and cost...", style="Accent.TButton", command=self.open_odds).pack(anchor="w", pady=(0, 12))
+        tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type, and the regex builder for the stats you want.",
+               text="Odds, Cost & regex...", style="Accent.TButton", command=self.open_odds).pack(anchor="w", pady=(0, 12))
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
         rows = (("Max essences", "e_max", 1, 100000, 10, "The most essences to use in one run."),
