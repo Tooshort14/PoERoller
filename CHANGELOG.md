@@ -19,6 +19,15 @@
 - Map chaos tab: **Chaos in stash** box (the run never uses more than you have and the box counts down after each
   run; not after a dry run) and a **Matched maps** list: every match in inventory mode with its slot and map name;
   click one to see the item and outline its slot on the grid, or Copy list.
+- Alteration tab clean-up: only the position and limit rows the chosen setup uses are shown ("Show all positions"
+  brings the rest back); Max per item moved to a new Limits card; Smart augment and Check my orbs sit under a
+  collapsible Advanced options; the "Then" actions have shorter names.
+- Alteration tab: a DRY RUN badge in the status box, a worst-case cost line under Start (from the price boxes), a setup
+  check before a run (same-spot or off-screen positions, a stat the final regex excludes, missing final regex), a
+  plain "Next step" line when a run stops, and "(item 3 of 9)" in the status.
+- Alteration tab: Quick recipes (one click sets how the item is finished), an **In stash** box per orb (the run stops
+  before running out, Check my orbs fills it in, and it counts down after a run), a Finished items list (click one to
+  see it and outline its slot), and the settings for each item type are remembered when you switch back to it.
 - `chaos_map_history.json` is no longer tracked in the repository (it is written by the program, and is now ignored).
 
 ## 1.1.3 (beta)

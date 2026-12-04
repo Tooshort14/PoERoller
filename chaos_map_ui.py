@@ -176,7 +176,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -958,6 +958,96 @@ CRAFT_ORB_ITEM = {"trans": "Orb of Transmutation", "alt": "Orb of Alteration",
                   "scour": "Orb of Scouring", "exalt": "Exalted Orb"}
 
 
+CRAFT_ACTION_TITLE = {
+    "stop": "Stop (leave the item as it is)",
+    "augment": "Augment, then check",
+    "regal": "Regal, then stop",
+    "regal_exalt": "Regal + Exalt, then stop",
+    "annul": "Annul, then check",
+    "annul_to": "Annul until the final regex matches",
+    "scour": "Scour and start over",
+    "regal_check": "Regal, check final regex (miss = restart)",
+    "regal_exalt_check": "Regal + Exalt, check final regex (miss = restart)",
+}
+# what to do next, by the status the run ended with
+CRAFT_WHY = {
+    "STALLED": "Nothing changed on the item several times in a row. Usual causes: out of that orb, a click that "
+               "missed, or the game window lost focus. Check the orb stack, run Test positions, and keep the "
+               "game window in front.",
+    "LIMIT": "The item used up its Max for an orb without matching. Raise that Max (or the odds are low for the "
+             "chosen stats) and start again.",
+    "EMPTY": "Nothing was copied from the item spot. Check the position and that the item is there, then run "
+             "Test read.",
+    "ENDED": "The item changed into something the run can't continue on (no longer magic). Reset it and start "
+             "again.",
+    "WRONG ITEM": "The item at that spot isn't what the run expects (for example not magic or not the item type). "
+                  "Check what is in the slot.",
+    "ORB CHECK": "An orb position isn't on the right orb. Re-pick it with the Pick button, then Test positions.",
+    "OUT OF ORBS": "You ran out of an orb you entered under In stash. Restock and update the box, or clear it for "
+                   "no limit.",
+    "ABORTED": "The mouse was moved into a screen corner, which aborts the run on purpose.",
+    "ERROR": "Something unexpected stopped the run. Use Copy bug report in Settings and send it.",
+}
+
+CRAFT_MEM_KEYS = ("c_action", "c_smart", "c_smart_pair", "c_smart_open", "c_prep", "c_orb_check", "c_settle",
+                  "c_settle_p", "c_settle_s", "c_max", "c_max_aug", "c_max_regal", "c_max_scour", "c_max_exalt",
+                  "c_max_annul", "c_max_trans")
+
+CRAFT_RECIPES = {
+    "Alteration spam, then Regal": {"c_action": "regal", "c_smart": False, "c_prep": True},
+    "Alteration + Augment, then Regal": {"c_action": "regal", "c_smart": True, "c_prep": True, "c_adv": True},
+    "Alteration + Augment, Regal + Exalt, check": {"c_action": "regal_exalt_check", "c_smart": True,
+                                                    "c_prep": True, "c_adv": True},
+    "Alteration spam, then stop": {"c_action": "stop", "c_smart": False},
+    "Alteration, then Annul to the final regex": {"c_action": "annul_to", "c_smart": False, "c_adv": True},
+}
+
+
+class OutOfOrbs(Exception):
+    """An orb you typed under In stash ran out."""
+
+
+def craft_positions_needed(action, smart, prep, mode):
+    """Position keys a run uses: orb keys (trans, alt, ...), 'item' for single mode, 'grid' for inventory mode."""
+    need = craft_orbs_needed(action, smart, prep)
+    return need + (["grid"] if mode == "inventory" else ["item"])
+
+
+def validate_craft_setup(cfg, terms, final, screen=None):
+    """(errors, warnings) found before a run starts. cfg has orbs, max, action, mode positions."""
+    errs, warns = [], []
+    need = craft_orbs_needed(cfg["action"], cfg.get("smart"), cfg.get("prep"))
+    pos = {k: tuple(cfg["orbs"][k]) for k in need if k in cfg["orbs"]}
+    if cfg.get("slots") and cfg["slots"][0][2] is None:
+        pos["item"] = tuple(cfg["slots"][0][1])
+    names = dict(CRAFT_ORB_LABEL, item="Item")
+    keys = list(pos)
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            if abs(pos[a][0] - pos[b][0]) < 6 and abs(pos[a][1] - pos[b][1]) < 6:
+                errs.append(f"The {names[a]} and {names[b]} positions are the same spot. Re-pick one of them.")
+    if screen:
+        sw, sh = screen
+        for k, (x, y) in pos.items():
+            if not (0 <= x < sw and 0 <= y < sh):
+                errs.append(f"The {names[k]} position ({x}, {y}) is outside the screen ({sw}x{sh}). "
+                            "Re-pick it (the resolution may have changed).")
+    for k in need:
+        if cfg["max"].get(k, 1) < 1:
+            errs.append(f"Max for the {names[k]} orb is below 1.")
+    pos_t = [t for t in terms if not t.neg]
+    if not pos_t and cfg["action"] != "stop":
+        warns.append("The target regex has only 'avoid' terms, so any item without them matches at once.")
+    if final:
+        neg_final = {t.raw[1:] for t in final if t.neg}
+        clash = [t.raw for t in pos_t if t.raw in neg_final]
+        if clash:
+            errs.append("A stat you want in the target regex is excluded by the final regex: " + clash[0])
+    if cfg["action"] in CRAFT_FINAL_ACTIONS and not final:
+        warns.append("This action has no final regex, so it will not check the result after the follow-up orb.")
+    return errs, warns
+
+
 def craft_orbs_needed(action, smart, prep):
     """Which orbs a run will click, so they can be checked before it starts."""
     need = ["alt"]
@@ -1368,9 +1458,6 @@ class CraftTab(ttk.Frame):
         # positions
         c1, f1 = app._card(left, "SCREEN POSITIONS")
         c1.pack(fill="x", pady=(0, 12))
-        _mx = ttk.Label(f1, text="Max", style="Muted.TLabel")
-        _mx.grid(row=0, column=6, padx=(10, 0), sticky="e")
-        Tooltip(_mx, "The most of that orb used on ONE item. When reached, that item is given up on and the run moves on. For Scouring with \"Scour and start over\", it is how many hits to collect before moving on.")
         rows = (("Transmutation orb", "c_trans_x", "c_trans_y", "c_max_trans"),
                 ("Alteration orb", "c_alt_x", "c_alt_y", "c_max"),
                 ("Augmentation orb", "c_aug_x", "c_aug_y", "c_max_aug"),
@@ -1381,17 +1468,45 @@ class CraftTab(ttk.Frame):
                 ("Item (single)", "c_item_x", "c_item_y", None),
                 ("First slot|use only for whole inventory", "inv_x1", "inv_y1", None),
                 ("Last slot|use only for whole inventory", "inv_x2", "inv_y2", None))
+        self._pos_widgets = {}
+        keys = ("trans", "alt", "augment", "regal", "scour", "exalt", "annul", "item", "grid", "grid")
         for i, (label, xk, yk, mx) in enumerate(rows, start=1):
             self._pos_row(f1, i, label, xk, yk)
-            if mx:
-                ttk.Spinbox(f1, textvariable=self.vars[mx], from_=1, to=100000, increment=5,
-                            width=6).grid(row=i, column=6, padx=(10, 0))
+            self._pos_widgets.setdefault(keys[i - 1], []).extend(f1.grid_slaves(row=i))
+        tipped(f1, ttk.Checkbutton, "Shows every position row, including the ones this setup does not use.",
+               text="Show all positions", variable=self.vars["c_show_all"]).grid(
+            row=len(rows) + 2, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self.pos_hint = ttk.Label(
             f1, style="Muted.TLabel", wraplength=270, justify="left",
             text="Click Pick, then hover the target in-game. Only the orbs you use need to be set. "
                  "Max = the most of that orb used on each item. First/Last slot are the same "
                  "ones as on the Map chaos tab.")
         self.pos_hint.grid(row=len(rows) + 1, column=0, columnspan=7, sticky="w", pady=(8, 0))
+
+        # limits: the most of each orb per item, and how many you have
+        cl, fl = app._card(left, "LIMITS")
+        cl.pack(fill="x", pady=(0, 12))
+        h1 = ttk.Label(fl, text="Max per item", style="Muted.TLabel")
+        h1.grid(row=0, column=1, padx=(10, 0))
+        Tooltip(h1, "The most of that orb used on ONE item. When reached, that item is given up on and the run "
+                    "moves on. For Scouring with \"Scour and start over\", it is how many hits to collect before "
+                    "moving on.")
+        h2 = ttk.Label(fl, text="In stash", style="Muted.TLabel")
+        h2.grid(row=0, column=2, padx=(10, 0))
+        Tooltip(h2, "Optional: how many of that orb you have. The run stops before it runs out and the number "
+                    "is reduced by what a run used. Blank = no limit. 'Check my orbs' fills it in for you.")
+        self._lim_widgets = {}
+        for i, (k, lab, mx) in enumerate((("trans", "Transmutation", "c_max_trans"), ("alt", "Alteration", "c_max"),
+                                          ("augment", "Augmentation", "c_max_aug"), ("regal", "Regal", "c_max_regal"),
+                                          ("scour", "Scouring", "c_max_scour"), ("exalt", "Exalted", "c_max_exalt"),
+                                          ("annul", "Annulment", "c_max_annul")), start=1):
+            w = [ttk.Label(fl, text=lab)]
+            w[0].grid(row=i, column=0, sticky="w", pady=2)
+            sp = ttk.Spinbox(fl, textvariable=self.vars[mx], from_=1, to=100000, increment=5, width=7)
+            sp.grid(row=i, column=1, padx=(10, 0))
+            hv = ttk.Entry(fl, textvariable=self.vars["c_have_" + ("aug" if k == "augment" else k)], width=8)
+            hv.grid(row=i, column=2, padx=(10, 0))
+            self._lim_widgets[k] = w + [sp, hv]
 
         # settings
         c2, f2 = app._card(left, "SETTINGS")
@@ -1401,29 +1516,36 @@ class CraftTab(ttk.Frame):
                   text="The stall limit is shared with the Map chaos tab. Delays and countdown are in "
                        "the Settings tab."
                   ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
-        extras = (
-            ("c_smart", "Smart augment",
-             "Uses an Augmentation orb on a one-mod item when the open slot could finish it. "
-             "Needs Ctrl+Alt+C copy. Choose when:"),
-            ("c_smart_pair", "   When one of my prefix + suffix stats is showing", ""),
-            ("c_smart_open", "   When my one wanted stat is on the open side", ""),
-            ("c_prep", "Prepare the item",
-             "A Normal item gets a Transmutation orb. A Rare item is Scoured first, then "
-             "Transmuted. Off = only Magic items are crafted."),
-            ("c_orb_check", "Check my orbs before starting",
-             "Reads each orb's stack size and checks the position is on the right orb."),
-        )
         r = 6
-        for var, text, note in extras:
-            tipped(f2, ttk.Checkbutton, EXTRA_TIPS[var], text=text.strip(), variable=self.vars[var]
-                   ).grid(row=r, column=0, columnspan=6, sticky="w",
-                          padx=(22, 0) if text.startswith(" ") else 0,
-                          pady=(2, 0) if text.startswith(" ") else (10, 0))
-            r += 1
+        tipped(f2, ttk.Checkbutton, EXTRA_TIPS["c_prep"], text="Prepare the item",
+               variable=self.vars["c_prep"]).grid(row=r, column=0, columnspan=6, sticky="w", pady=(10, 0))
+        ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
+                  text="A Normal item gets a Transmutation orb. A Rare item is Scoured first, then Transmuted. "
+                       "Off = only Magic items are crafted.").grid(row=r + 1, column=0, columnspan=6, sticky="w")
+        self._adv_btn = ttk.Button(f2, command=self._toggle_adv)
+        self._adv_btn.grid(row=r + 2, column=0, columnspan=6, sticky="w", pady=(10, 0))
+        self._adv_frame = ttk.Frame(f2, style="Card.TFrame")
+        self._adv_frame.grid(row=r + 3, column=0, columnspan=6, sticky="w")
+        rr = 0
+        for var, text, note in (
+                ("c_smart", "Smart augment",
+                 "Uses an Augmentation orb on a one-mod item when the open slot could finish it. "
+                 "Needs Ctrl+Alt+C copy. Choose when:"),
+                ("c_smart_pair", "   When one of my prefix + suffix stats is showing", ""),
+                ("c_smart_open", "   When my one wanted stat is on the open side", ""),
+                ("c_orb_check", "Check my orbs before starting",
+                 "Reads each orb's stack size and checks the position is on the right orb.")):
+            tipped(self._adv_frame, ttk.Checkbutton, EXTRA_TIPS[var], text=text.strip(), variable=self.vars[var]
+                   ).grid(row=rr, column=0, sticky="w", padx=(22, 0) if text.startswith(" ") else 0,
+                          pady=(2, 0) if text.startswith(" ") else (8, 0))
+            rr += 1
             if note:
-                ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left", text=note
-                          ).grid(row=r, column=0, columnspan=6, sticky="w")
-                r += 1
+                ttk.Label(self._adv_frame, style="Muted.TLabel", wraplength=270, justify="left",
+                          text=note).grid(row=rr, column=0, sticky="w")
+                rr += 1
+        if self.vars["c_smart"].get():
+            self.vars["c_adv_open"].set(True)
+        self._toggle_adv(keep=True)
 
         # controls
         ctl = tk.Frame(left, bg=BG)
@@ -1439,6 +1561,8 @@ class CraftTab(ttk.Frame):
                                    command=app.stop, state="disabled")
         self.stop_btn.pack(side="left", fill="x", expand=True)
         Tooltip(self.stop_btn, 'Stops the run. Hotkey: the Stop key (Settings tab). Moving the mouse to a screen corner also aborts.')
+        self.cost_lbl = ttk.Label(left, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.cost_lbl.pack(fill="x", pady=(6, 0))
         diag = tk.Frame(left, bg=BG)
         diag.pack(fill="x", pady=(8, 0))
         tipped(diag, ttk.Button, 'Moves your mouse to each saved position, one at a time, WITHOUT clicking. Use it to check your coordinates are right before a real run.', text="Test positions", command=self.test_positions).pack(
@@ -1469,6 +1593,15 @@ class CraftTab(ttk.Frame):
                           ("Export...", self._export_preset), ("Import...", self._import_preset)):
             tipped(pbar.inner, ttk.Button, PRESET_TIPS[text], text=text, command=cmd
                    ).pack(side="left", padx=(0, 4))
+        ttk.Label(prow, text="Quick recipe", style="Muted.TLabel").grid(row=2, column=0, padx=(0, 8), pady=(6, 0))
+        rbar = ttk.Frame(prow, style="Card.TFrame")
+        rbar.grid(row=2, column=1, sticky="ew", pady=(6, 0))
+        rbar.columnconfigure(0, weight=1)
+        ttk.Combobox(rbar, textvariable=self.vars["c_recipe"], state="readonly",
+                     values=list(CRAFT_RECIPES)).grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        tipped(rbar, ttk.Button, "Sets how the item is finished (the 'Then' choice, Smart augment, Prepare the "
+               "item) in one click. It does not touch your regexes or limits.", text="Apply",
+               command=self._apply_recipe).grid(row=0, column=1)
         top = ttk.Frame(f3, style="Card.TFrame")
         top.grid(row=2, column=0, sticky="ew")
         ttk.Label(top, text="Spam Alterations until the item matches:").pack(side="left")
@@ -1489,7 +1622,8 @@ class CraftTab(ttk.Frame):
                                                                   pady=(8, 0))
             n += 1
             for val in vals:
-                tipped(f3, ttk.Radiobutton, CRAFT_ACTION_TIPS.get(val, texts[val]), text=texts[val],
+                tipped(f3, ttk.Radiobutton, CRAFT_ACTION_TIPS.get(val, texts[val]),
+                       text=CRAFT_ACTION_TITLE.get(val, texts[val]),
                        value=val, variable=self.vars["c_action"], command=self._sync_final
                        ).grid(row=n, column=0, sticky="w", padx=(14, 0), pady=1)
                 n += 1
@@ -1539,6 +1673,15 @@ class CraftTab(ttk.Frame):
             self.vars[k].trace_add("write", lambda *a: self._check())
         self._sync_final()
         self._check()
+        for k in ("c_action", "c_smart", "c_prep", "c_mode", "c_show_all"):
+            self.vars[k].trace_add("write", self._update_rows)
+        self._update_rows()
+        for k in ("c_action", "c_smart", "c_prep", "c_mode", "c_max", "c_max_aug", "c_max_regal", "c_max_scour",
+                  "c_max_exalt", "c_max_annul", "c_max_trans", "c_price_mode", "c_price_alt", "c_price_regal",
+                  "c_price_exalt", "c_price_scour", "c_price_trans", "c_price_aug"):
+            self.vars[k].trace_add("write", lambda *a: self.after_idle(self._update_cost))
+        self.vars["dry_run"].trace_add("write", lambda *a: self.after_idle(self._update_dry))
+        self._update_dry()
 
         # status
         c4, f4 = app._card(right, "LIVE STATUS")
@@ -1548,6 +1691,8 @@ class CraftTab(ttk.Frame):
         self.status_lbl = tk.Label(f4, text="IDLE", bg=CARD, fg=MUTED,
                                    font=("Segoe UI Semibold", 20), anchor="w")
         self.status_lbl.grid(row=1, column=0, columnspan=4, sticky="w")
+        self.dry_lbl = tk.Label(f4, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 11))
+        self.dry_lbl.grid(row=1, column=3, sticky="e")
         self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=560)
         self.detail_lbl.grid(row=2, column=0, columnspan=4, sticky="w", pady=(0, 8))
         self.stat = {}
@@ -1613,6 +1758,179 @@ class CraftTab(ttk.Frame):
         for tag, col in (("muted", MUTED), ("green", GREEN), ("red", RED),
                          ("gold", ACCENT), ("blue", BLUE)):
             self.log_box.tag_config(tag, foreground=col)
+        c6, f6 = app._card(right, "FINISHED ITEMS  (click one to see it and find its slot)")
+        c6.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        f6.columnconfigure(0, weight=1)
+        self.hit_list = tk.Listbox(f6, height=5, bg=FIELD, fg=TEXT, relief="flat", highlightthickness=0,
+                                   selectbackground=ACCENT, selectforeground=BG, font=("Consolas", 9),
+                                   activestyle="none", exportselection=False)
+        self.hit_list.grid(row=1, column=0, sticky="ew")
+        hsb = ttk.Scrollbar(f6, orient="vertical", command=self.hit_list.yview)
+        hsb.grid(row=1, column=1, sticky="ns")
+        self.hit_list.configure(yscrollcommand=hsb.set)
+        self.hit_list.bind("<<ListboxSelect>>", self._hit_pick)
+        tipped(f6, ttk.Button, "Copies every finished item's slot and result to the clipboard.", text="Copy list",
+               command=self._hits_copy).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.hits, self._hit_cell, self._pos_txt = [], None, ""
+        self._mem_busy = False
+        for k in CRAFT_MEM_KEYS:
+            self.vars[k].trace_add("write", lambda *a: self.after_idle(self._mem_save))
+        self.vars["c_target_class"].trace_add("write", lambda *a: self.after_idle(self._mem_restore))
+        self._update_cost()
+
+    # ---------- finished items list ----------
+    def _hits_clear(self):
+        if self.__dict__.get("_hit_cell") is not None:
+            self._outline(self._hit_cell, False)
+        self.hits, self._hit_cell = [], None
+        try:
+            self.hit_list.delete(0, "end")
+        except Exception:
+            pass
+
+    def _hit_add(self, cell, label, detail, text):
+        self.hits.append((cell, label, detail, text))
+        self.hit_list.insert("end", detail)
+
+    def _outline(self, cell, on):
+        item = self.cells.get(cell) if cell is not None else None
+        if item:
+            self.canvas.itemconfig(item, outline=TEXT if on else "", width=3 if on else 1)
+
+    def _hit_pick(self, _e=None):
+        sel = self.hit_list.curselection()
+        if not sel:
+            return
+        cell, _label, _detail, text = self.hits[sel[0]]
+        self._set_item(text)
+        if self._hit_cell is not None:
+            self._outline(self._hit_cell, False)
+        self._hit_cell = cell
+        self._outline(cell, True)
+
+    def _hits_copy(self):
+        if not self.hits:
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append("\n".join(d for _c, _l, d, _t in self.hits))
+        except Exception:
+            pass
+
+    # ---------- recipes ----------
+    def _apply_recipe(self):
+        rec = CRAFT_RECIPES.get(self.vars["c_recipe"].get())
+        if not rec:
+            return
+        for k, val in rec.items():
+            self.vars[k].set(val)
+        self._sync_final()
+        self._log(f"Recipe applied: {self.vars['c_recipe'].get()}.", BLUE)
+
+    # ---------- per item type memory ----------
+    def _mem_all(self):
+        try:
+            d = json.loads(self.vars["c_class_mem"].get() or "{}")
+            return d if isinstance(d, dict) else {}
+        except (ValueError, tk.TclError):
+            return {}
+
+    def _mem_save(self):
+        cls = self.vars["c_target_class"].get()
+        if self.__dict__.get("_mem_busy") or not cls:
+            return
+        d = self._mem_all()
+        try:
+            d[cls] = {k: self.vars[k].get() for k in CRAFT_MEM_KEYS}
+            self.vars["c_class_mem"].set(json.dumps(d))
+        except Exception:
+            pass
+
+    def _mem_restore(self):
+        cls = self.vars["c_target_class"].get()
+        saved = self._mem_all().get(cls)
+        if self.__dict__.get("_mem_busy") or not cls or not isinstance(saved, dict):
+            return
+        self._mem_busy = True
+        try:
+            for k in CRAFT_MEM_KEYS:
+                if k in saved:
+                    self.vars[k].set(saved[k])
+        except Exception:
+            pass
+        self._mem_busy = False
+        self._sync_final()
+        self._log(f"Restored your last settings for {cls}.", MUTED)
+
+    def _spend_stash(self):
+        """Take what a finished run used off the In stash boxes (not after a dry run)."""
+        if DRY.get("on"):
+            return
+        for k, n in self.counts.items():
+            var = self.vars.get("c_have_" + ("aug" if k == "augment" else k))
+            if var is None or not n:
+                continue
+            raw = str(var.get()).replace(",", "").strip()
+            if raw:
+                try:
+                    var.set(str(max(0, int(float(raw)) - int(n))))
+                except ValueError:
+                    pass
+
+    def _update_dry(self):
+        try:
+            self.dry_lbl.config(text="DRY RUN: no clicks" if self.vars["dry_run"].get() else "")
+        except Exception:
+            pass
+
+    def _update_cost(self):
+        """Worst-case chaos one item can cost with the Max boxes and the prices typed in the odds window."""
+        try:
+            need = craft_orbs_needed(self.vars["c_action"].get(), bool(self.vars["c_smart"].get()),
+                                     bool(self.vars["c_prep"].get()))
+            counts = {k: int(self.vars[CRAFT_MAX_VARS[k]].get() or 0) for k in need}
+            spent, miss = run_cost(self.vars, "craft", counts)
+            n = len(self.selected) if self.vars["c_mode"].get() == "inventory" else 1
+            if spent:
+                txt = f"Most one item can cost: {spent:,.0f} chaos{with_divine(self.vars, spent)}"
+                if n > 1:
+                    txt += f"  ({n} items: {spent * n:,.0f})"
+                if miss:
+                    txt += f". No price for {', '.join(miss)}."
+            else:
+                txt = ("Worst-case cost shows here once prices are filled in (Item regex editor > odds / prices)."
+                       if miss else "")
+            self.cost_lbl.config(text=txt)
+        except Exception:
+            pass
+
+    def _toggle_adv(self, keep=False):
+        """Show or hide the advanced settings (Smart augment, Check my orbs)."""
+        if not keep:
+            self.vars["c_adv_open"].set(not self.vars["c_adv_open"].get())
+        on = bool(self.vars["c_adv_open"].get())
+        self._adv_btn.config(text=("\u25be  Advanced options" if on else "\u25b8  Advanced options"))
+        if on:
+            self._adv_frame.grid()
+        else:
+            self._adv_frame.grid_remove()
+
+    def _update_rows(self, *_):
+        """Show only the position and limit rows the current setup uses."""
+        try:
+            show_all = bool(self.vars["c_show_all"].get())
+            need = craft_positions_needed(self.vars["c_action"].get(), bool(self.vars["c_smart"].get()),
+                                          bool(self.vars["c_prep"].get()), self.vars["c_mode"].get())
+        except Exception:
+            return
+        for k, ws in self._pos_widgets.items():
+            on = show_all or k in need
+            for w in ws:
+                w.grid() if on else w.grid_remove()
+        for k, ws in self._lim_widgets.items():
+            on = show_all or k in need
+            for w in ws:
+                w.grid() if on else w.grid_remove()
 
     def _pos_row(self, parent, row, label, xk, yk):
         label, _, note = label.partition("|")
@@ -1766,6 +2084,7 @@ class CraftTab(ttk.Frame):
 
     def _apply_preset(self, p):
         v = self.vars
+        self._mem_busy = True
         v["c_regex"].set(p.get("regex", ""))
         v["c_final_regex"].set(p.get("final", ""))
         st = p.get("settle", 0)
@@ -1789,6 +2108,7 @@ class CraftTab(ttk.Frame):
             val = p.get("max", {}).get(k)
             if isinstance(val, int) and 1 <= val <= 100000:
                 v[name].set(val)
+        self._mem_busy = False
         self._sync_final()
         self._check()
 
@@ -2082,10 +2402,31 @@ class CraftTab(ttk.Frame):
                                 "Enter the final regex the finished item should match "
                                 "(all the stats you want).")
             return
+        try:
+            screen = tuple(pyautogui.size())
+            screen = screen if len(screen) == 2 and all(isinstance(x, int) for x in screen) else None
+        except Exception:
+            screen = None
+        errs, warns = validate_craft_setup(cfg, terms, final, screen)
+        if errs:
+            messagebox.showerror("Check your setup", "\n\n".join(errs))
+            return
+        if warns and not messagebox.askyesno("Check your setup", "\n\n".join(warns) + "\n\nStart anyway?"):
+            return
+        cfg["have"] = {}
+        for k in CRAFT_COUNT_KEYS:
+            raw = str(self.vars["c_have_" + ("aug" if k == "augment" else k)].get()).replace(",", "").strip()
+            if raw:
+                try:
+                    cfg["have"][k] = max(0, int(float(raw)))
+                except ValueError:
+                    pass
         app.stop_event.clear()
         app.pause_event.clear()
         app.dry_begin(self._log)
         cfg["budget"] = app.budget_start(self._log)
+        self._hits_clear()
+        self._pos_txt = ""
         app.run_active = False
         self.counts = {k: 0 for k in CRAFT_COUNT_KEYS}
         self._show_counts(self.counts)
@@ -2112,7 +2453,14 @@ class CraftTab(ttk.Frame):
     def handle(self, msg):
         kind = msg[0]
         if kind == "status":
-            self._set_status(msg[1], msg[2], msg[3])
+            self._set_status(msg[1], msg[2], msg[3] + self.__dict__.get("_pos_txt", ""))
+        elif kind == "pos":
+            self._pos_txt = f"   (item {msg[1]} of {msg[2]})" if msg[2] > 1 else ""
+        elif kind == "have":
+            if msg[1] in CRAFT_COUNT_KEYS:
+                self.vars["c_have_" + ("aug" if msg[1] == "augment" else msg[1])].set(str(msg[2]))
+        elif kind == "hit":
+            self._hit_add(msg[1], msg[2], msg[3], msg[4])
         elif kind == "counts":
             self.counts = msg[1]
             self._show_counts(msg[1])
@@ -2145,8 +2493,12 @@ class CraftTab(ttk.Frame):
             self.start_btn.config(state="normal")
             self.stop_btn.config(state="disabled")
         elif kind == "done":
-            self._set_status(msg[2], msg[3], msg[1])
+            hint = CRAFT_WHY.get(msg[2], "")
+            self._set_status(msg[2], msg[3], msg[1] + (("\n" + hint) if hint else ""))
             self._log(msg[1], msg[3])
+            if hint:
+                self._log("Next step: " + hint, MUTED)
+            self._spend_stash()
             self.start_btn.config(state="normal")
             self.stop_btn.config(state="disabled")
             self.pause_btn.config(state="disabled", text=hk_text("pause"))
@@ -2199,6 +2551,8 @@ class CraftTab(ttk.Frame):
             wait_game()
             if cur["ic"][orb] >= cfg["max"][orb]:
                 raise LimitHit(orb)
+            if orb in cfg.get("have", {}) and counts[orb] >= cfg["have"][orb]:
+                raise OutOfOrbs(orb)
             move(cfg["orbs"][orb]); wait()
             pyautogui.click(button="right"); wait()
             move(cur["pos"]); wait()
@@ -2489,6 +2843,9 @@ class CraftTab(ttk.Frame):
                         finish("ORB CHECK", RED, f"The {CRAFT_ORB_LABEL[orb]} position is not on "
                                                  f"{CRAFT_ORB_ITEM[orb]}. Move it with the picker.")
                         return
+                    if n is not None:
+                        put("have", orb, n)
+                        cfg.setdefault("have", {})[orb] = n
                     if n is None:
                         put("log", f"{CRAFT_ORB_LABEL[orb]}: could not read the stack size.", ACCENT)
                     elif n < cfg["max"][orb]:
@@ -2498,11 +2855,15 @@ class CraftTab(ttk.Frame):
                         put("log", f"{CRAFT_ORB_LABEL[orb]}: {n:,} in the stack.", GREEN)
             results = {"match": 0, "other": 0}
             for n, (label, pos, cell) in enumerate(slots, start=1):
+                put("pos", n, len(slots))
                 if cell:
                     put("cell", cell, "rolling")
                     put("log", f"Item {n} of {len(slots)}: {label}", BLUE)
                 code, detail = craft_one(pos, label, cell, single)
                 status, color, cell_state = CRAFT_OUTCOME[code]
+                if code in ("match", "done"):
+                    txt = next((t for lb, t in reversed(matched) if lb == label), "")
+                    put("hit", cell, label, detail, txt)
                 if cell:
                     put("cell", cell, cell_state)
                 if single or code in ("stalled", "stopped"):
@@ -2513,6 +2874,10 @@ class CraftTab(ttk.Frame):
             finish("DONE", GREEN if results["match"] else ACCENT,
                    f"Finished {len(slots)} items: {results['match']} matched, "
                    f"{results['other']} skipped or gave up.")
+        except OutOfOrbs as e:
+            o = str(e)
+            finish("OUT OF ORBS", ACCENT, f"Out of {CRAFT_ORB_LABEL[o]} orbs: the {cfg['have'][o]:,} you entered "
+                                          f"under In stash are used up.")
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
