@@ -666,8 +666,8 @@ def fetch_trade_fractured(get=None):
 
 
 def trade_url(league, stat_ids, min_count=1, category=None):
-    """Trade search link: items where at least min_count of these stats are FRACTURED, cheapest first."""
-    q = {"query": {"status": {"option": "online"},
+    """Trade search link: Instant Buyout items where at least min_count of these stats are FRACTURED, cheapest first."""
+    q = {"query": {"status": {"option": "securable"},
                    "stats": [{"type": "count", "value": {"min": max(1, int(min_count))},
                               "filters": [{"id": i, "disabled": False} for i in stat_ids]}]},
          "sort": {"price": "asc"}}
