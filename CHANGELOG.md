@@ -13,6 +13,9 @@
   what it pays for) and the amount is reduced after each run. Leave blank for no limit.
 - Horticrafting / Essence odds windows: new Odds column in the stats list, the chance one craft of the chosen kind
   leaves that modifier on the item (any tier). Updates with the craft, item, level, influences and Have ticks.
+- Fix-up: mods are now counted one by one against your regex, so a regex written as one term with | (for example
+  `crit multi spell|crit multi global`) no longer makes it annul away a wanted mod. It never annuls below the number
+  of mods that match, stops as soon as an annul removes a wanted mod, and does nothing when the regex has no positive term.
 - Copy keys: Ctrl+C / Ctrl+Alt+C are now held key by key (the game could miss the Alt key). If Ctrl+Alt+C comes back
   as a plain copy the copy is retried once and the log says so; Test read reports whether it worked.
 

@@ -180,6 +180,35 @@ def mod_counts(text):
     return p, s_
 
 
+def mod_blocks(text):
+    """[(side, text)] for each prefix / suffix on an item copied with Ctrl+Alt+C: its header and stat lines."""
+    out, cur = [], None
+    for line in (text or "").splitlines():
+        t = line.strip()
+        if t.startswith("{"):
+            if cur:
+                out.append((cur[0], "\n".join(cur[1])))
+            m = _MOD_HDR.search(t)
+            cur = (m.group(1).lower(), [line]) if m else None
+            continue
+        if t.startswith("--------"):
+            if cur:
+                out.append((cur[0], "\n".join(cur[1])))
+            cur = None
+            continue
+        if cur is not None:
+            cur[1].append(line)
+    if cur:
+        out.append((cur[0], "\n".join(cur[1])))
+    return out
+
+
+def count_wanted_mods(text, pos_terms):
+    """How many prefixes / suffixes on the item match any of the wanted terms (each mod counted once, so a
+    regex written as one term with | still counts every wanted mod)."""
+    return sum(1 for _side, bt in mod_blocks(text) if any(t.search(bt) for t in pos_terms))
+
+
 def annul_keep_chance(total, keep):
     """Chance that Annulling down from `total` mods to `keep` mods never removes one of the `keep`
     wanted mods: each Annul removes one mod at random, so this is 1 / C(total, keep)."""
@@ -193,7 +222,9 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
     (result, text, annuls, exalts); result is "match", "lost" (an Annul removed a wanted mod),
     "unfixable" or "stop"."""
     ann = exa = 0
-    keep = cfg["fx_keep"] or len(pos_terms)
+    if not pos_terms:
+        return ("match" if matches(text) else "unfixable"), text, ann, exa    # nothing to protect: never annul
+    keep0 = cfg["fx_keep"] or len(pos_terms)
     wp, ws = cfg["fx_pre"], cfg["fx_suf"]
     prev_have, last = None, None
     while True:
@@ -202,13 +233,17 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
         paused()
         p, s_ = mod_counts(text)
         total = p + s_
+        if total == 0 and last == "annul":
+            log(f"The Annulments removed every mod (after {ann} annul(s)). Starting over.")
+            return "lost", text, ann, exa
         if total == 0:
             if not cfg.get("_warned"):
                 cfg["_warned"] = True
                 log("Fix-up needs the Ctrl+Alt+C copy so mods can be counted (turn it on).")
             return ("match" if matches(text) else "unfixable"), text, ann, exa
         ok = matches(text)
-        have = sum(1 for t in pos_terms if t.search(text))      # wanted stats on the item now
+        have = count_wanted_mods(text, pos_terms)        # mods on the item that match what you want
+        keep = max(keep0, have)                          # never annul away a mod that matches
         if last == "annul" and prev_have is not None and have < prev_have:
             log(f"The Annulment removed a wanted mod (after {ann} annul(s)). Starting over.")
             return "lost", text, ann, exa
@@ -221,11 +256,11 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
                 log(f"Hit the limit of {cfg['fx_ann']} annuls on this item.")
                 return "unfixable", text, ann, exa
             if ann == 0:
-                log(f"Annulling {total} mods down to {keep}: chance to keep every wanted mod "
-                    f"{annul_keep_chance(total, keep) * 100:.1f}%.")
+                log(f"The item has {total} mods and {have} match your regex. Annulling down to {keep}: chance to "
+                    f"keep every wanted mod {annul_keep_chance(total, keep) * 100:.1f}%.")
             action, orb = "annul", cfg["fx_ann_pos"]
         else:
-            miss = len(pos_terms) - have
+            miss = len(pos_terms) - sum(1 for t in pos_terms if t.search(text))
             if not ok and (miss != 1 or have < 1):
                 return "unfixable", text, ann, exa
             if exa >= cfg["fx_exa"]:
