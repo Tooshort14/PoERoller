@@ -11110,7 +11110,10 @@ def plan_wants(regex, pool, label):
             yield re.sub(r"\((-?[\d.]+)-(-?[\d.]+)\)", lambda m: m.group(pick), t)
     sets, avoid, details, unmatched = [], [], [], []
     for t in terms:
-        hits = [i for i, lab in enumerate(labels) if any(t.rx.search(v) for v in variants(lab))]
+        ex = getattr(label, "extra", None)             # affix names too: the other tabs' regexes search them
+        hits = [i for i, lab in enumerate(labels)
+                if any(t.rx.search(v) for v in variants(lab))
+                or (ex and any(t.rx.search(v) for v in ex(i)))]
         details.append((t.raw, [labels[i] for i in hits]))
         if t.neg:
             avoid += [pool.entries[i][0] for i in hits]
@@ -11602,7 +11605,17 @@ class PlannerTab(ttk.Frame):
                 key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
                 for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
                     stub._text.setdefault(k_, r[6][0])
-        return pool, (lambda i: HortiOddsWindow._label(stub, i)), self.cls_var.get(), vi
+        names = {}
+        for r in self.by_class.get(self.cls_var.get(), []):
+            if r[6] and len(r[6]) > 2:
+                lst = names.setdefault((r[6][2], r[3]), [])
+                for t_ in craft_all(r):
+                    for v_ in (craft_term_of(t_), t_[0]):
+                        if v_ and v_ not in lst:
+                            lst.append(v_)
+        lab = lambda i: HortiOddsWindow._label(stub, i)
+        lab.extra = lambda i: names.get((pool.entries[i][6], pool.entries[i][1]), [])
+        return pool, lab, self.cls_var.get(), vi
 
     def _take(self, var):
         self.vars["pl_regex"].set(self.vars[var].get())
