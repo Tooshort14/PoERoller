@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 (beta)
 - Drop-down lists: clicking or dragging the scroll bar no longer closes the list.
 - Odds windows: added the Jewels item type (Crimson, Viridian, Cobalt Jewel and Mycelium Core bases).
 - Base list: hover shows every base in the group, and typing a base name finds its group; a single group reads "All bases".

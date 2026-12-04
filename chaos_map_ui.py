@@ -29,7 +29,7 @@ from pynput import keyboard
 pyautogui.FAILSAFE = True   # mouse into a screen corner aborts
 pyautogui.PAUSE = 0
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
 WHATS_NEW_ID = "2026-12-04a"
 WHATS_NEW = [
