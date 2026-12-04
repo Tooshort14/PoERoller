@@ -1586,13 +1586,15 @@ class CraftTab(ttk.Frame):
                                         values=[p["name"] for p in app.craft_presets])
         self.cpreset_box.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         self.cpreset_box.bind("<<ComboboxSelected>>", self._on_preset_chosen)
-        pbar = HScrollFrame(prow)
+        pbar = ttk.Frame(prow, style="Card.TFrame")
         pbar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        for text, cmd in (("Save", self._save_preset), ("Save as...", self._save_preset_as),
+        for _c in range(3):
+            pbar.columnconfigure(_c, weight=1, uniform="pb")
+        for i, (text, cmd) in enumerate((("Save", self._save_preset), ("Save as...", self._save_preset_as),
                           ("Rename", self._rename_preset), ("Delete", self._delete_preset),
-                          ("Export...", self._export_preset), ("Import...", self._import_preset)):
-            tipped(pbar.inner, ttk.Button, PRESET_TIPS[text], text=text, command=cmd
-                   ).pack(side="left", padx=(0, 4))
+                          ("Export...", self._export_preset), ("Import...", self._import_preset))):
+            tipped(pbar, ttk.Button, PRESET_TIPS[text], text=text, command=cmd
+                   ).grid(row=i // 3, column=i % 3, sticky="ew", padx=(0, 4), pady=(0, 4))
         ttk.Label(prow, text="Quick recipe", style="Muted.TLabel").grid(row=2, column=0, padx=(0, 8), pady=(6, 0))
         rbar = ttk.Frame(prow, style="Card.TFrame")
         rbar.grid(row=2, column=1, sticky="ew", pady=(6, 0))
