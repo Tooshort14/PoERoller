@@ -48,12 +48,19 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04i"
+WHATS_NEW_ID = "2026-12-04j"
 WHATS_NEW = [
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
         "First-run checklist, Stop when spent (a chaos or divine budget), and Copy bug report.",
         "Test positions now also reads the item back, and every run ends with a session summary and its cost.",
+    ]),
+    ("Craft planner tab", [
+        "New Craft planner tab: type your wanted stats as a regex (or take the Horticrafting / Essence regex) and it "
+        "tells you the cheapest way to get them: a fossil resonator combination, a Horticrafting craft, an "
+        "essence, or fracturing one stat first, with prices from poe.ninja.",
+        "Paste a screenshot of your item (Ctrl+V), open a picture or paste copied item text, and the plan starts "
+        "from that item. A fractured mod on it is kept.",
     ]),
     ("Fractured items and best base", [
         "Horticrafting and Essence odds windows: pick the Fractured mod on your item. It stays through every craft, "
@@ -183,6 +190,8 @@ DEFAULTS = {
     "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
+    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_base_cost": "0",
+    "pl_use_fossil": True, "pl_use_horti": True, "pl_use_essence": True, "pl_use_fracture": True,
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
     "h_o_inf1": False, "h_o_inf2": False, "h_o_inf3": False, "h_o_inf4": False, "h_o_inf5": False, "h_o_inf6": False,
     "h_have_W": "", "h_have_V": "", "h_have_P": "", "h_have_R": "", "h_have_S": "",
@@ -3175,7 +3184,8 @@ class _Cum:
 
 def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_dist=None, fixed=None,
                    max_p=3, max_s=3, mult=HORTI_MORELIKE, infl_item=(), trials=200000,
-                   seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None, fracture=None):
+                   seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None, fracture=None,
+                   want_any=None):
     """Monte Carlo of one station craft. Returns a dict with p (chance one craft gives a result that
     satisfies the wanted stats), se (standard error), trials, and notes.
 
@@ -3186,6 +3196,8 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     avoid: groups that must not be on the item.   need: how many wanted stats are enough (None = all)
     have:  groups on the item before the craft (needed by more / less / augment).
     tally: optional list (one slot per pool entry) that counts how often each modifier ends up on the item.
+    want_any: optional list of group lists; each list is one wanted stat that ANY of its groups can satisfy (a regex term
+           that matches several modifiers). Put every group of every list in `want` too (tier None); `need` then counts lists.
     fracture: group of a modifier that is fractured on the item: it cannot be rerolled or removed, so it stays through
            the craft, takes up one prefix or suffix slot, blocks its own group, and counts as a met stat if it is wanted."""
     import random as _r
@@ -3210,10 +3222,20 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
         kc.append(t)
     want_i = {pool.by_group[g]: ts for g, ts in want.items() if g in pool.by_group}
     avoid_i = {pool.by_group[g] for g in avoid if g in pool.by_group}
+    sets_i = None
+    if want_any:
+        sets_i = [[pool.by_group[g] for g in S if g in pool.by_group] for S in want_any]
+        if need is None or need > len(sets_i):
+            need = len(sets_i)
+        if sum(1 for S in sets_i if S) < need:
+            return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["Not enough of the wanted stats can roll here."]}
+        need_pool = need
+    else:
+        need_pool = need
     missing = [g for g in want if g not in pool.by_group]
-    if missing:
+    if missing and not want_any:
         notes.append("Not rollable on this base at this item level: " + ", ".join(missing))
-    if len(want_i) < need:
+    if len(want_i) < need_pool and not want_any:
         return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["Not enough of the wanted stats can roll here."]}
 
     w = list(base_w)
@@ -3378,7 +3400,10 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                     if j >= 0:
                         tally[j] += 1
             good = {i for i in mods if not ok_tiers.get(i) is False}
-            got = sum(1 for i in want_i if i in good)
+            if sets_i is not None:
+                got = sum(1 for S in sets_i if any(i in good for i in S))
+            else:
+                got = sum(1 for i in want_i if i in good)
             if not (mods & avoid_i) and got >= need:
                 hits += 1
         p = hits / tot
@@ -6990,6 +7015,8 @@ class App(tk.Tk):
         self.tabs.add(self.horti, text="  Horticrafting  ")
         self.essence = EssenceTab(self.tabs, self)
         self.tabs.add(self.essence, text="  Essence crafting  ")
+        self.planner = PlannerTab(self.tabs, self)
+        self.tabs.add(self.planner, text="  Craft planner  ")
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
 
@@ -10992,6 +11019,910 @@ class FractureCostWindow(tk.Toplevel):
                       "more modifiers, and a miss ruins that item. A Fracturing Orb hits each modifier equally, so "
                       "item types that can carry more mods have worse odds. Odds come from short simulations, so "
                       "close totals are a tie.", "m"))
+        self._put(lines)
+
+
+# =====================================================================
+#  CRAFT PLANNER  (fossils, Horticrafting, essences and fracture-first routes for one set of wanted stats)
+# =====================================================================
+# Fossil effects: tag -> weight multiplier ("more" = x10, "no" = x0, "fewer" = x0.15; "" = mods with no tags).
+# From poedb.tw's fossil pages. Not modelled: Tangled (random), Hollow / Bloodstained / Glyphic / Gilded (no weight
+# change), Fractured (fractures a random mod). Sanctified: higher-level mods are more common (community estimate).
+FOSSILS = {
+    "Scorched Fossil": {"fire": 10, "cold": 0},
+    "Frigid Fossil": {"cold": 10, "fire": 0},
+    "Metallic Fossil": {"lightning": 10, "physical": 0},
+    "Jagged Fossil": {"physical": 10, "chaos": 0},
+    "Aberrant Fossil": {"chaos": 10, "lightning": 0},
+    "Pristine Fossil": {"life": 10, "defences": 0},
+    "Dense Fossil": {"defences": 10, "life": 0},
+    "Corroded Fossil": {"elemental": 0, "bleed": 10, "poison": 10},
+    "Prismatic Fossil": {"elemental": 10, "bleed": 0, "poison": 0},
+    "Aetheric Fossil": {"caster": 10, "attack": 0.15},
+    "Serrated Fossil": {"attack": 10, "caster": 0.15},
+    "Lucent Fossil": {"mana": 10, "speed": 0},
+    "Shuddering Fossil": {"speed": 10, "mana": 0},
+    "Bound Fossil": {"minion": 10, "aura": 10, "curse": 10},
+    "Opulent Fossil": {"drop": 10, "": 0},
+    "Deft Fossil": {"critical": 10, "attribute": 0},
+    "Fundamental Fossil": {"attribute": 10, "critical": 0},
+    "Faceted Fossil": {"gem": 10},
+    "Sanctified Fossil": {},
+}
+RESONATORS = {1: "Primitive Chaotic Resonator", 2: "Potent Chaotic Resonator",
+              3: "Powerful Chaotic Resonator", 4: "Prime Chaotic Resonator"}
+
+
+def fossil_effect_text(name):
+    r = FOSSILS.get(name, {})
+    if name == "Sanctified Fossil":
+        return "high-level mods more common"
+    up = [t or "tagless" for t, m in r.items() if m > 1]
+    down = [t or "tagless" for t, m in r.items() if 0 < m < 1]
+    none = [t or "tagless" for t, m in r.items() if m == 0]
+    out = []
+    if up:
+        out.append("more " + "/".join(up))
+    if down:
+        out.append("fewer " + "/".join(down))
+    if none:
+        out.append("no " + "/".join(none))
+    return ", ".join(out)
+
+
+def fossil_pool(pool, fossils):
+    """A copy of the pool with the fossils' weight changes applied (mods that end up at weight 0 are removed)."""
+    import copy
+    sanct = "Sanctified Fossil" in fossils
+    ents = []
+    for e in pool.entries:
+        f = 1.0
+        for name in fossils:
+            for tag, m_ in FOSSILS[name].items():
+                if (not e[2]) if tag == "" else (tag in e[2]):
+                    f *= m_
+        if f <= 0:
+            continue
+        tiers, wt = e[4], e[3]
+        if sanct:
+            tiers = [(lvl, w * max(0.05, 1 + (lvl - 40) / 100.0), tn) for lvl, w, tn in tiers]
+            wt = sum(w for _, w, _ in tiers)
+        ents.append(e[:3] + (wt * f, tiers) + e[5:])
+    new = copy.copy(pool)
+    new.entries = ents
+    new.n = len(ents)
+    new.by_group = {x[0]: i for i, x in enumerate(ents)}
+    ids = {}
+    new.excl = [ids.setdefault(x[7], len(ids)) for x in ents]
+    return new
+
+
+def plan_wants(regex, pool, label):
+    """Turns a target regex into wanted stats for this pool. Each quoted term is one wanted stat; any mod whose text
+    matches it satisfies it. A term starting with ! is a stat to avoid.
+    Returns (sets, avoid_groups, details, unmatched); details = [(term, [mod texts])]."""
+    terms, _raw = parse_terms(regex or "", craft_match_text)
+    labels = [label(i) for i in range(pool.n)]
+
+    def variants(t):
+        yield t
+        for pick in (1, 2):                         # a range (a-b): also try its low and its high value
+            yield re.sub(r"\((-?[\d.]+)-(-?[\d.]+)\)", lambda m: m.group(pick), t)
+    sets, avoid, details, unmatched = [], [], [], []
+    for t in terms:
+        hits = [i for i, lab in enumerate(labels) if any(t.rx.search(v) for v in variants(lab))]
+        details.append((t.raw, [labels[i] for i in hits]))
+        if t.neg:
+            avoid += [pool.entries[i][0] for i in hits]
+        elif hits:
+            sets.append([pool.entries[i][0] for i in hits])
+        else:
+            unmatched.append(t.raw)
+    return sets, sorted(set(avoid)), details, unmatched
+
+
+def essence_fixed(model, cn, ci, vi):
+    """(group, side, tier) the essence guarantees on this item type and base, or None."""
+    e = horti_data()["ess"][model[1]]
+    ent = e[3].get(cn)
+    if not ent:
+        return None
+    g, side, req = ent[0], ent[1], ent[2]
+    sid = ent[3] if len(ent) > 3 else ""
+    cand = []
+    for gg, sd, infl, tg, tl, _nm, _nms, *x in horti_data()["c"][str(ci)]["m"]:
+        if (x[0] if x else gg) == g and sd == side and not infl:
+            cand.append((gg, tl, (x[1] if len(x) > 1 else [])))
+    pick = next((c for c in cand if sid and sid in c[2]), cand[0] if cand else None)
+    tiers = None
+    if pick:
+        g = pick[0]
+        tiers = [lvl for lvl, ws in pick[1] if ws[vi] > 0]
+    tier = 1 + sum(1 for lv in tiers if lv > req) if tiers else 1
+    return (g, side, tier)
+
+
+def run_plan(j, progress=None):
+    """Works out the cost of landing the wanted stats by every method and returns the options, cheapest first.
+    j: pool, ci, vi, cn, sets, want, avoid, need, have, frac (an existing fractured group or None), kd, mp, ms,
+    fossil_price {name: chaos}, reson_price {sockets: chaos}, horti_unit {craft index: chaos per craft or None},
+    ess_price {essence name: chaos}, frac_price, base, use {fossil, horti, essence, fracture}."""
+    pool, kd = j["pool"], j["kd"]
+    mp, ms = j["mp"], j["ms"]
+    B = j.get("base") or 0.0
+    F = j.get("frac_price")
+    use = j.get("use", {})
+    fixed_frac = j.get("frac")
+    opts, steps = [], [0]
+
+    def tick(msg):
+        steps[0] += 1
+        if progress:
+            progress(msg)
+
+    def sim(pl, craft, S=None, **kw):
+        """S given: chance the craft puts S on the item (land stage). Otherwise the full wanted result."""
+        a = dict(craft=craft, tag=None, fixed=None, max_p=mp, max_s=ms, infl_item=(), trials=40000, min_trials=6000,
+                 rel_err=0.08, time_cap=0.08, k_dist=kd)
+        if S is None:
+            a.update(want={g: None for s_ in j["sets"] for g in s_}, want_any=j["sets"], need=j["need"],
+                     avoid=j["avoid"], have=[])
+        else:
+            a.update(want={S: None}, need=1, avoid=[], have=[])
+        a.update(kw)
+        if fixed_frac and "fracture" not in a:
+            a["fracture"] = fixed_frac
+        return horti_simulate(pl, **a).get("p", 0.0)
+
+    fp, rp = j.get("fossil_price", {}), j.get("reson_price", {})
+
+    def ac_of(combo):
+        if not combo:
+            return 1.0                                    # Chaos Orb: 1 chaos
+        if len(combo) not in rp or any(n not in fp for n in combo):
+            return None
+        return sum(fp[n] for n in combo) + rp[len(combo)]
+
+    base_w = {i: pool.entries[i][3] for i in range(pool.n)}
+    active = [n for n in FOSSILS if any(
+        abs(a[3] - b[3]) > 1e-9 or len(a[4]) != len(b[4]) or any(x[1] != y[1] for x, y in zip(a[4], b[4]))
+        for a, b in zip(pool.entries, fossil_pool(pool, (n,)).entries)) or
+        fossil_pool(pool, (n,)).n != pool.n]
+
+    def rank(p, ac):
+        if p <= 0:
+            return (2, 0.0)
+        return (0, ac / p) if ac is not None else (1, 1.0 / p)
+
+    def fossil_beam(simfn, depth, beam):
+        seen = {}
+
+        def ev(c):
+            if c not in seen:
+                pl = fossil_pool(pool, c) if c else pool
+                seen[c] = (simfn(pl), ac_of(c))
+                tick("fossils")
+            return seen[c]
+        ev(())
+        front = [()]
+        for _d in range(depth):
+            cands = {tuple(sorted(c + (f,))) for c in front for f in active if f not in c}
+            for c in cands:
+                ev(c)
+            top = sorted(cands, key=lambda c: rank(*seen[c]))[:beam]
+            if not top or rank(*seen[top[0]])[0] == 2:
+                break
+            front = top
+        return sorted(seen.items(), key=lambda kv: rank(*kv[1]))
+
+    def fossil_text(c):
+        if not c:
+            return "Chaos Orb spam (no fossils)"
+        return f"{len(c)}-socket resonator with " + " + ".join(n.replace(" Fossil", "") for n in c)
+
+    reforges = [(i, c) for i, c in enumerate(HORTI_CRAFTS) if c["model"] and c["model"][0] == "reforge"]
+    cn, ci, vi = j["cn"], j["ci"], j["vi"]
+    groups = {g for s_ in j["sets"] for g in s_}
+    essences = []
+    if use.get("essence", True):
+        for c in horti_essences():
+            fx = essence_fixed(c["model"], cn, ci, vi)
+            if fx and fx[0] in groups and fx[0] in pool.by_group:
+                pr = j.get("ess_price", {}).get(c["text"])
+                essences.append((c, fx, pr))
+
+    def add(cat, title, p, ac, extra=None):
+        if p <= 0:
+            return
+        exp = (ac / p) if ac is not None else None
+        opts.append({"cat": cat, "title": title, "p": p, "ac": ac, "exp": (exp + B) if exp is not None else None,
+                     "crafts": 1 / p, "extra": extra or []})
+
+    # --- Horticrafting reforges
+    if use.get("horti", True):
+        for i, c in reforges:
+            p = sim(pool, "reforge", tag=c["model"][1])
+            tick("horticrafting")
+            add("Horticrafting", f"{c['text']} ({c['model'][1]})", p, j.get("horti_unit", {}).get(i))
+        for i, c in enumerate(HORTI_CRAFTS):
+            k = c["model"][0] if c["model"] else None
+            if k in ("more", "less", "augment") and j.get("have"):
+                p = sim(pool, k, tag=c["model"][1], have=[g for g in j["have"] if g in pool.by_group])
+                tick("horticrafting")
+                add("Horticrafting", f"{c['text']} ({c['model'][1]}) on your item", p, j.get("horti_unit", {}).get(i))
+    # --- essences
+    for c, fx, pr in essences:
+        p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0})
+        tick("essences")
+        add("Essence", c["text"], p, pr)
+    # --- fossils
+    if use.get("fossil", True):
+        res = fossil_beam(lambda pl: sim(pl, "chaos"), 4, 5)
+        best_by_n = {}
+        for c, (p, ac) in res:
+            if p > 0 and (len(c) not in best_by_n):
+                best_by_n[len(c)] = (c, p, ac)
+        for n, (c, p, ac) in sorted(best_by_n.items()):
+            add("Fossil", fossil_text(c), p, ac,
+                [f"{nm}: {fossil_effect_text(nm)}" for nm in c])
+    # --- fracture first, then craft the rest
+    if use.get("fracture", True) and not fixed_frac and F is not None:
+        kd1 = {k: w for k, w in kd.items() if k >= 4}
+        pk = sum(kd1.values()) / (sum(kd.values()) or 1)
+        px = (sum(w / k for k, w in kd1.items()) / sum(kd1.values())) if kd1 else 0.0
+        if pk > 0 and px > 0:
+            kd1n = {k: w / sum(kd1.values()) for k, w in kd1.items()}
+            order = sorted(groups & set(pool.by_group), key=lambda g: pool.entries[pool.by_group[g]][3])
+            for S in order[:4]:
+                label = j["labels"].get(S, S)
+
+                def stage(pl_fn, mode_land):
+                    """Cheapest (cost per success, text) among chaos spam, fossils, reforges and essences."""
+                    best = None
+
+                    def consider(cost, text):
+                        nonlocal best
+                        if cost is not None and (best is None or cost < best[0]):
+                            best = (cost, text)
+                    if use.get("fossil", True):
+                        for c, (p, ac) in fossil_beam(pl_fn, 2, 3)[:6]:
+                            if p > 0 and ac is not None:
+                                consider(ac / p, fossil_text(c))
+                    if use.get("horti", True):
+                        for i, c in reforges:
+                            u = j.get("horti_unit", {}).get(i)
+                            if u is not None:
+                                p = pl_fn(pool, tag=c["model"][1], craft="reforge")
+                                tick("fracture route")
+                                if p > 0:
+                                    consider(u / p, f"{c['text']} ({c['model'][1]})")
+                    for c, fx, pr in essences:
+                        if pr is not None:
+                            p = pl_fn(pool, craft="essence", fixed=fx, k_dist=None if mode_land else {4: 1.0})
+                            tick("fracture route")
+                            if p > 0:
+                                consider(pr / p, c["text"])
+                    return best
+                # stage one: S on an item with 4+ mods
+                def land(pl, craft="chaos", **kw):
+                    kw.setdefault("k_dist", kd1n)
+                    return sim(pl, craft, S=S, **kw) * pk
+                b1 = stage(lambda pl, craft="chaos", **kw: land(pl, craft, **kw), True)
+                # stage two: the rest, with S fractured
+                b2 = stage(lambda pl, craft="chaos", **kw: sim(pl, craft, fracture=S, **kw), False)
+                if not b1 or not b2:
+                    continue
+                s1 = b1[0] / px + F / px + B / px      # cost of landing S, fracturing it (1 in k), and spoiled items
+                s2 = b2[0]
+                add("Fracture route", f"Fracture \"{label}\" first", 1.0, None)
+                opts.pop()
+                opts.append({"cat": "Fracture route", "title": f"Fracture \"{label}\" first", "p": None, "ac": None,
+                             "exp": s1 + s2, "crafts": None,
+                             "extra": [f"Land it: {b1[1]}, about {s1:,.1f} chaos including about {1 / px:.1f} "
+                                       f"Fracturing Orbs and spoiled items.",
+                                       f"Then craft the rest with it locked: {b2[1]}, about {s2:,.1f} chaos."],
+                             "frac_cost": (s1, s2)})
+    opts.sort(key=lambda o: (o["exp"] is None, o["exp"] if o["exp"] is not None else 0,
+                             1 / o["p"] if o.get("p") else 0))
+    return opts
+
+
+def planner_prices(league="", get=None):
+    """Everything the planner prices, each part on its own so one failure does not stop the rest.
+    Returns {league, fossil, reson, ess, frac, life, errors}."""
+    out = {"league": league, "fossil": {}, "reson": {}, "ess": {}, "frac": None, "life": None, "errors": []}
+    try:
+        lg, val = fetch_fracturing_price(league, get)
+        out["league"], out["frac"] = lg, val
+    except Exception as e:
+        out["errors"].append(f"Fracturing Orb: {e}")
+    lg = out["league"]
+    try:
+        lg = _ninja_league(lg, get)
+        out["league"] = lg
+    except Exception as e:
+        out["errors"].append(f"League: {e}")
+    try:
+        ex = _ninja_exchange(lg, "Fossil", get)
+        out["fossil"] = {n: ex[n] for n in FOSSILS if ex.get(n, 0) > 0}
+        if not out["fossil"]:
+            out["errors"].append("Fossil prices: poe.ninja listed none.")
+    except Exception as e:
+        out["errors"].append(f"Fossil prices: {e}")
+    try:
+        ex = _ninja_exchange(lg, "Resonator", get)
+        out["reson"] = {n: ex[nm] for n, nm in RESONATORS.items() if ex.get(nm, 0) > 0}
+        if not out["reson"]:
+            out["errors"].append("Resonator prices: poe.ninja listed none.")
+    except Exception as e:
+        out["errors"].append(f"Resonator prices: {e}")
+    try:
+        out["ess"] = fetch_essence_prices(lg, get)[1]
+    except Exception as e:
+        out["errors"].append(f"Essence prices: {e}")
+    try:
+        out["life"] = fetch_lifeforce_prices(lg, get)[1]
+    except Exception as e:
+        out["errors"].append(f"Lifeforce prices: {e}")
+    return out
+
+
+def clipboard_image():
+    """A picture on the clipboard (Windows), or None."""
+    try:
+        from PIL import ImageGrab, Image
+        img = ImageGrab.grabclipboard()
+        if isinstance(img, Image.Image):
+            return img
+        if isinstance(img, list) and img:
+            return Image.open(img[0])
+    except Exception:
+        pass
+    return None
+
+
+_OCR_PS = r'''
+param([string]$Path)
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(-1) | Out-Null; $t.Result }
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Path)) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$bmp = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+$res = Await ($eng.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+foreach ($l in $res.Lines) { $l.Text }
+'''
+
+
+def ocr_image_text(path):
+    """Reads the text of a picture with the OCR built into Windows (no install). Returns the text, or raises."""
+    if os.name != "nt":
+        raise RuntimeError("Reading a picture needs Windows (it uses the text recognition built into Windows).")
+    import tempfile
+    ps = os.path.join(tempfile.gettempdir(), "poeroller_ocr.ps1")
+    with open(ps, "w", encoding="utf-8") as f:
+        f.write(_OCR_PS)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, "-Path", path],
+                       capture_output=True, text=True, timeout=60, creationflags=flags)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise RuntimeError((r.stderr or "Windows text recognition returned nothing.").strip()[:300])
+    return r.stdout.replace("\r", "")
+
+
+def item_from_text(text, by_class, ench, cur_cls, pool_by_name=None):
+    """Reads item text (copied from the game or recognised from a picture). Returns
+    {cls, ilvl, rows, fractured_rows}: rows are the list rows its modifiers match."""
+    res = craft_match_item(text, by_class, ench, cur_cls, "")
+    lines = [l.strip() for l in str(text).splitlines()]
+    fr = {craft_norm_stat(l) for l in lines if "(fractured)" in l.lower()}
+    frows = []
+    if fr:
+        for r in res["rows"]:
+            for sg in _craft_sigs(r):
+                if sg and all(p in fr for p in sg):
+                    frows.append(r)
+                    break
+    mm = re.search(r"Item Level:\s*(\d+)", text or "")
+    return {"cls": res["cls"], "ilvl": int(mm.group(1)) if mm else None, "rows": res["rows"], "fractured_rows": frows}
+
+
+class PlannerTab(ttk.Frame):
+    """Craft planner: type or paste the stats you want (a regex), optionally add the item you have (a picture or
+    copied text), and it works out the cheapest way to get there across fossils, Horticrafting, essences and
+    fracture-first routes."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="Card.TFrame")
+        self.app = app
+        self.vars = app.vars
+        self.configure(style="TFrame")
+        d = horti_data()
+        self.names = {int(k): n for k, n in d["names"].items()}
+        self.cidx = {n: i for i, n in self.names.items()}
+        self.by_class, self.ench = craft_data()
+        self.have, self.frac_group, self._img_ref, self._busy = [], None, None, False
+        self._res = None
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        ttk.Label(root, text="Craft planner", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
+                  text="Give it the stats you want and it works out the cheapest way to get them: fossils, "
+                       "Horticrafting, essences, or fracturing one stat first. Prices come from poe.ninja.").grid(
+            row=1, column=0, sticky="w", pady=(0, 12))
+        # ---- item
+        c1, f1 = app._card(root, "ITEM")
+        c1.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        v = self.vars
+        self.cls_var = tk.StringVar(value=v["pl_class"].get() if v["pl_class"].get() in self.cidx else "Rings")
+        self.base_var = tk.StringVar()
+        ttk.Label(f1, text="Item type").grid(row=1, column=0, sticky="w")
+        self.cls_cb = SearchCombo(f1, values=sorted(self.cidx), textvariable=self.cls_var, width=26)
+        self.cls_cb.grid(row=1, column=1, sticky="w", padx=(8, 18))
+        self.cls_cb.bind("<<ComboboxSelected>>", lambda e: self._class_changed())
+        ttk.Label(f1, text="Base").grid(row=1, column=2, sticky="w")
+        self.base_cb = SearchCombo(f1, values=[], textvariable=self.base_var, width=34)
+        self.base_cb.grid(row=1, column=3, sticky="w", padx=(8, 0))
+        ttk.Label(f1, text="Item level").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Spinbox(f1, textvariable=v["pl_ilvl"], from_=1, to=100, width=5).grid(
+            row=2, column=1, sticky="w", padx=(8, 0), pady=(8, 0))
+        ttk.Label(f1, text="Need at least").grid(row=2, column=2, sticky="w", pady=(8, 0))
+        tipped(f1, ttk.Spinbox, "How many of your wanted stats the item must have. 0 = all of them.",
+               textvariable=v["pl_need"], from_=0, to=6, width=5).grid(row=2, column=3, sticky="w", padx=(8, 0),
+                                                                       pady=(8, 0))
+        # ---- stats
+        c2, f2 = app._card(root, "STATS YOU WANT")
+        c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        f2.columnconfigure(0, weight=1)
+        ttk.Label(f2, style="Muted.TLabel", wraplength=760, justify="left",
+                  text="The same quoted-terms regex the other tabs use, for example \"maximum life\" \"cold res\" "
+                       "\"!attack speed\". Each quoted term is one wanted stat (a term starting with ! is avoided).").grid(
+            row=1, column=0, columnspan=3, sticky="w")
+        ttk.Entry(f2, textvariable=v["pl_regex"]).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        bar = ttk.Frame(f2, style="Card.TFrame")
+        bar.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Button(bar, text="Use Horticrafting regex",
+                   command=lambda: self._take("h_regex")).pack(side="left")
+        ttk.Button(bar, text="Use Essence regex", command=lambda: self._take("e_regex")).pack(side="left", padx=(8, 0))
+        self.parse_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.parse_lbl.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        # ---- item picture
+        c3, f3 = app._card(root, "YOUR ITEM (OPTIONAL)")
+        c3.grid(row=4, column=0, sticky="ew", pady=(0, 12))
+        f3.columnconfigure(2, weight=1)
+        ttk.Label(f3, style="Muted.TLabel", wraplength=760, justify="left",
+                  text="Paste a screenshot of the item (Ctrl+V on this tab), open a picture, or paste text copied "
+                       "from the game. The mods on it are read and the plan starts from that item. A fractured "
+                       "mod is kept.").grid(row=1, column=0, columnspan=4, sticky="w")
+        b3 = ttk.Frame(f3, style="Card.TFrame")
+        b3.grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Button(b3, text="Paste picture", command=self._paste_image).pack(side="left")
+        ttk.Button(b3, text="Open picture...", command=self._open_image).pack(side="left", padx=(8, 0))
+        ttk.Button(b3, text="Paste item text", command=self._paste_text).pack(side="left", padx=(8, 0))
+        ttk.Button(b3, text="Read the text below", command=self._read_box).pack(side="left", padx=(8, 0))
+        ttk.Button(b3, text="Clear item", command=self._clear_item).pack(side="left", padx=(8, 0))
+        self.img_lbl = tk.Label(f3, bg=CARD, text="", fg=MUTED)
+        self.img_lbl.grid(row=3, column=0, sticky="nw", pady=(8, 0), padx=(0, 12))
+        self.item_box = tk.Text(f3, height=9, width=60, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
+                                font=("Consolas", 9), padx=6, pady=4, highlightthickness=0)
+        self.item_box.grid(row=3, column=1, columnspan=3, sticky="nsew", pady=(8, 0))
+        self.item_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.item_lbl.grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        # ---- options
+        c4, f4 = app._card(root, "METHODS AND PRICES")
+        c4.grid(row=5, column=0, sticky="ew", pady=(0, 12))
+        r_ = ttk.Frame(f4, style="Card.TFrame")
+        r_.grid(row=1, column=0, columnspan=4, sticky="w")
+        for key, text in (("pl_use_fossil", "Fossils"), ("pl_use_horti", "Horticrafting"),
+                          ("pl_use_essence", "Essences"), ("pl_use_fracture", "Fracture first")):
+            ttk.Checkbutton(r_, text=text, variable=v[key]).pack(side="left", padx=(0, 14))
+        ttk.Label(f4, text="One base to craft on (chaos)").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Entry(f4, textvariable=v["pl_base_cost"], width=8).grid(row=2, column=1, sticky="w", padx=(8, 18),
+                                                                    pady=(8, 0))
+        ttk.Label(f4, text="League").grid(row=2, column=2, sticky="w", pady=(8, 0))
+        ttk.Entry(f4, textvariable=v["c_price_league"], width=16).grid(row=2, column=3, sticky="w", padx=(8, 0),
+                                                                       pady=(8, 0))
+        self.go = ttk.Button(root, text="Find the best way", style="Accent.TButton", command=self._plan)
+        self.go.grid(row=6, column=0, sticky="w", pady=(0, 6))
+        self.status = ttk.Label(root, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.status.grid(row=7, column=0, sticky="w")
+        c5, f5 = app._card(root, "RESULT")
+        c5.grid(row=8, column=0, sticky="ew", pady=(6, 0))
+        f5.columnconfigure(0, weight=1)
+        self.big = tk.Label(f5, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 14), anchor="w",
+                            justify="left", wraplength=740)
+        self.big.grid(row=1, column=0, sticky="w")
+        self.out = tk.Text(f5, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
+                           pady=6, highlightthickness=0, height=22, state="disabled")
+        self.out.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("r", RED)):
+            self.out.tag_configure(tag, foreground=col)
+        self._put([("Type your wanted stats, then press Find the best way.", "m")])
+        self._load_class(keep_base=True)
+        v["pl_regex"].trace_add("write", lambda *a: self._reparse_later())
+        v["pl_ilvl"].trace_add("write", lambda *a: self._reparse_later())
+        self.winfo_toplevel().bind("<Control-v>", self._ctrl_v, add="+")
+        self.after(300, self._reparse)
+
+    # ---------- helpers ----------
+    def _put(self, lines):
+        self.out.config(state="normal")
+        self.out.delete("1.0", "end")
+        for text, tag in lines:
+            self.out.insert("end", text + "\n", tag or None)
+        self.out.config(state="disabled")
+        try:
+            n = int(float(self.out.index("end-1c").split(".")[0]))
+            self.out.config(height=max(8, min(40, n + 1)))
+        except Exception:
+            pass
+
+    def _ci(self):
+        return self.cidx.get(self.cls_var.get(), 23)
+
+    def _class_changed(self):
+        self.vars["pl_class"].set(self.cls_var.get())
+        self.vars["pl_base"].set("0")
+        self._load_class()
+
+    def _load_class(self, keep_base=False):
+        d = horti_data()["c"][str(self._ci())]
+        labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _names, n in d["v"]]
+        self.base_cb.config(values=labels)
+        try:
+            bi = int(self.vars["pl_base"].get()) if keep_base else 0
+        except (ValueError, tk.TclError):
+            bi = 0
+        self.base_cb.current(bi if 0 <= bi < len(labels) else 0)
+        self.base_cb.bind("<<ComboboxSelected>>", lambda e: (self.vars["pl_base"].set(str(self.base_cb.current())),
+                                                             self._reparse()), add="+")
+        self._reparse()
+
+    def _state(self):
+        """(pool, label function, class name, base index)."""
+        try:
+            ilvl = max(1, min(100, int(self.vars["pl_ilvl"].get())))
+        except (ValueError, tk.TclError):
+            ilvl = 84
+        vi = max(0, self.base_cb.current())
+        pool = HortiPool(self._ci(), vi, ilvl, set())
+        stub = HortiOddsWindow.__new__(HortiOddsWindow)
+        stub.pool, stub._text = pool, {}
+        for r in self.by_class.get(self.cls_var.get(), []):
+            if r[6] and len(r[6]) > 2:
+                key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
+                for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
+                    stub._text.setdefault(k_, r[6][0])
+        return pool, (lambda i: HortiOddsWindow._label(stub, i)), self.cls_var.get(), vi
+
+    def _take(self, var):
+        self.vars["pl_regex"].set(self.vars[var].get())
+
+    def _reparse_later(self):
+        job = getattr(self, "_pj", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._pj = self.after(500, self._reparse)
+
+    def _reparse(self):
+        try:
+            pool, label, _cn, _vi = self._state()
+            sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
+        except Exception as e:
+            self.parse_lbl.config(text=f"Could not read the regex: {e}")
+            return
+        if not details:
+            self.parse_lbl.config(text="No stats yet.")
+            return
+        parts = []
+        for raw, labs in details:
+            if raw.startswith("!"):
+                parts.append(f"avoid {raw[1:]}: {len(labs)} mod(s)")
+            elif labs:
+                parts.append(f"{raw}: " + (labs[0] if len(labs) == 1 else f"{len(labs)} mods, any of them counts"))
+            else:
+                parts.append(f"{raw}: nothing on this item type matches")
+        self.parse_lbl.config(text="; ".join(parts))
+
+    # ---------- the item ----------
+    def _ctrl_v(self, event=None):
+        try:
+            if self.app.tabs.select() != str(self):
+                return
+            w = self.focus_get()
+            if isinstance(w, (tk.Entry, tk.Text, ttk.Entry, ttk.Combobox, ttk.Spinbox)):
+                return                               # normal text paste
+            self._paste_image()
+            return "break"
+        except Exception:
+            return
+
+    def _paste_image(self):
+        img = clipboard_image()
+        if img is None:
+            if pyperclip.paste().strip():
+                self._paste_text()
+                return
+            self.item_lbl.config(text="There is no picture on the clipboard. Take a screenshot of the item first "
+                                      "(Win+Shift+S), then press Paste picture.")
+            return
+        self._with_image(img)
+
+    def _open_image(self):
+        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="Open a picture of the item",
+                                          filetypes=[("Pictures", "*.png *.jpg *.jpeg *.bmp *.gif"), ("All", "*.*")])
+        if not path:
+            return
+        try:
+            from PIL import Image
+            self._with_image(Image.open(path))
+        except Exception as e:
+            self.item_lbl.config(text=f"Could not open that picture: {e}")
+
+    def _with_image(self, img):
+        try:
+            from PIL import ImageTk
+            thumb = img.copy()
+            thumb.thumbnail((260, 300))
+            self._img_ref = ImageTk.PhotoImage(thumb)
+            self.img_lbl.config(image=self._img_ref)
+        except Exception:
+            self._img_ref = None
+        self.item_lbl.config(text="Reading the picture...")
+        import tempfile
+        path = os.path.join(tempfile.gettempdir(), "poeroller_item.png")
+        big = img.convert("RGB")
+        if big.width < 700:                           # small tooltips read better when enlarged
+            f = 700 / big.width
+            big = big.resize((int(big.width * f), int(big.height * f)))
+        big.save(path)
+        box = {}
+
+        def work():
+            try:
+                box["text"] = ocr_image_text(path)
+            except Exception as e:
+                box["err"] = e
+        threading.Thread(target=work, daemon=True).start()
+        self.after(300, lambda: self._ocr_done(box))
+
+    def _ocr_done(self, box):
+        if not box:
+            try:
+                self.after(300, lambda: self._ocr_done(box))
+            except tk.TclError:
+                pass
+            return
+        if "err" in box:
+            self.item_lbl.config(text=f"Could not read the picture: {box['err']} You can type or paste the item's "
+                                      f"text in the box and press Read the text below.")
+            return
+        self.item_box.delete("1.0", "end")
+        self.item_box.insert("1.0", box["text"])
+        self._read_box(from_picture=True)
+
+    def _paste_text(self):
+        try:
+            text = pyperclip.paste()
+        except Exception:
+            text = ""
+        if not text.strip():
+            self.item_lbl.config(text="Copy the item in the game first (hover it and press Ctrl+Alt+C).")
+            return
+        self.item_box.delete("1.0", "end")
+        self.item_box.insert("1.0", text)
+        self._read_box()
+
+    def _clear_item(self):
+        self.have, self.frac_group = [], None
+        self.item_box.delete("1.0", "end")
+        self.img_lbl.config(image="")
+        self._img_ref = None
+        self.item_lbl.config(text="")
+
+    def _read_box(self, from_picture=False):
+        text = self.item_box.get("1.0", "end")
+        res = item_from_text(text, self.by_class, self.ench, self.cls_var.get())
+        if res["cls"] in self.cidx and res["cls"] != self.cls_var.get():
+            self.cls_var.set(res["cls"])
+            self._class_changed()
+        if res["ilvl"]:
+            self.vars["pl_ilvl"].set(res["ilvl"])
+        pool, label, _cn, _vi = self._state()
+        have, labs, frac, frac_label = [], [], None, ""
+        for r in res["rows"]:
+            nm = r[6][2] if r[6] and len(r[6]) > 2 else ""
+            for e in pool.entries:
+                if e[6] == nm and e[1] == r[3]:
+                    have.append(e[0])
+                    labs.append(label(pool.by_group[e[0]]))
+                    if r in res["fractured_rows"]:
+                        frac, frac_label = e[0], label(pool.by_group[e[0]])
+                    break
+        self.have, self.frac_group = have, frac
+        if not have:
+            hint = (" Pictures read best when only the item box is in the screenshot and it is not blurry."
+                    if from_picture else "")
+            self.item_lbl.config(text="No modifiers on that item matched this item type." + hint
+                                      + " Fix the text above and press Read the text below.")
+            return
+        self.item_lbl.config(text=f"Read {len(have)} mod(s): " + "; ".join(labs)
+                                  + (f". Fractured: {frac_label}." if frac else "."))
+        self._reparse()
+
+    # ---------- the plan ----------
+    def _plan(self):
+        if self._busy:
+            return
+        pool, label, cn, vi = self._state()
+        sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
+        if not sets:
+            self.big.config(text="")
+            self._put([("Type at least one wanted stat that this item type can roll.", "h")]
+                      + [(f"Nothing on this item type matches: {u}", "r") for u in unmatched])
+            return
+        if unmatched:
+            self.big.config(text="A wanted stat cannot roll")
+            self._put([("These wanted stats cannot roll on this item type at this item level, so the result is "
+                        "impossible:", "r")] + [("  " + u, "") for u in unmatched])
+            return
+        try:
+            need = int(self.vars["pl_need"].get() or 0)
+        except (ValueError, tk.TclError):
+            need = 0
+        need = len(sets) if need <= 0 else min(need, len(sets))
+        self._busy = True
+        self.go.config(state="disabled")
+        self.status.config(text="Fetching prices from poe.ninja...")
+        self.big.config(text="Working it out...")
+        self._put([("Fetching prices, then trying every method. This can take a minute.", "m")])
+        league = str(self.vars["c_price_league"].get()).strip()
+        box = {}
+
+        def work():
+            try:
+                box["prices"] = planner_prices(league)
+            except Exception as e:
+                box["err"] = e
+        threading.Thread(target=work, daemon=True).start()
+        self.after(300, lambda: self._prices_done(box, sets, avoid, need, details))
+
+    def _prices_done(self, box, sets, avoid, need, details):
+        if not box:
+            try:
+                self.after(300, lambda: self._prices_done(box, sets, avoid, need, details))
+            except tk.TclError:
+                pass
+            return
+        pr = box.get("prices") or {"errors": [str(box.get("err"))], "fossil": {}, "reson": {}, "ess": {},
+                                  "frac": None, "life": None, "league": ""}
+        v = self.vars
+        life = pr.get("life")
+        if life:                                       # fill the lifeforce / divine boxes like the odds windows do
+            if life.get("D"):
+                v["c_price_div"].set(f"{life['D']:.4g}")
+            div = str(v["h_price_unit"].get()) == "div" and life.get("D")
+            for k in "WVPRS":
+                if k in life:
+                    v["h_price_" + k].set(f"{life['D'] / life[k]:.5g}" if div
+                                          else f"{life[k] * (1000 if k in 'WVP' else 1):.4g}")
+        pool, label, cn, vi = self._state()
+        base = _num(v["pl_base_cost"]) or 0.0
+        d = horti_data()["c"][str(self._ci())]
+        have = [g for g in self.have if g in pool.by_group]
+        want = {g: None for s_ in sets for g in s_}
+        job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need,
+                   have=have, frac=(self.frac_group if self.frac_group in pool.by_group else None),
+                   kd=horti_k_dist(cn), mp=horti_max_affixes(cn)[0], ms=horti_max_affixes(cn)[1],
+                   fossil_price=pr["fossil"], reson_price={n: pr["reson"][n] for n in pr["reson"]},
+                   ess_price=pr["ess"], frac_price=pr["frac"], base=base,
+                   horti_unit={i: horti_chaos(v, c["cost"], 1) for i, c in enumerate(HORTI_CRAFTS)},
+                   labels={g: label(pool.by_group[g]) for g in want if g in pool.by_group},
+                   use={"fossil": bool(v["pl_use_fossil"].get()), "horti": bool(v["pl_use_horti"].get()),
+                        "essence": bool(v["pl_use_essence"].get()), "fracture": bool(v["pl_use_fracture"].get())})
+        self._prices = pr
+        self._res = None
+        self._steps = [0]
+
+        def prog(msg):
+            self._steps[0] += 1
+            self._phase = msg
+
+        def work():
+            try:
+                self._res = {"opts": run_plan(job, prog), "job": job}
+            except Exception as e:
+                import traceback
+                self._res = {"error": f"{e}\n{traceback.format_exc()[-600:]}"}
+        self._phase = "starting"
+        threading.Thread(target=work, daemon=True).start()
+        self.after(300, self._poll)
+
+    def _poll(self):
+        if self._res is None:
+            try:
+                self.status.config(text=f"Trying {getattr(self, '_phase', '')}... ({self._steps[0]} calculations)")
+                self.after(300, self._poll)
+            except tk.TclError:
+                pass
+            return
+        self._busy = False
+        self.go.config(state="normal")
+        self.status.config(text="")
+        if "error" in self._res:
+            self.big.config(text="Error")
+            self._put([(self._res["error"], "r")])
+            return
+        self._render(self._res["opts"], self._res["job"])
+
+    def _money(self, ch):
+        return f"{ch:,.1f} chaos" + with_divine(self.vars, ch)
+
+    def _render(self, opts, job):
+        pr = self._prices
+        lines = []
+        if not opts:
+            self.big.config(text="No method can make this")
+            self._put([("None of the methods can make that result with these stats and this item level. Try "
+                        "fewer stats, a lower 'Need at least', or a different base.", "h")])
+            return
+        priced = [o for o in opts if o["exp"] is not None]
+        best = priced[0] if priced else opts[0]
+        verb = {"Fossil": "Use fossils: ", "Horticrafting": "Use Horticrafting: ", "Essence": "Use the essence: ",
+                "Fracture route": ""}[best["cat"]]
+        self.big.config(text=f"Your best bet: {verb}{best['title']}")
+        if job.get("frac"):
+            lines.append((f"Starting from your item with \"{job['labels'].get(job['frac'], 'a mod')}\" fractured "
+                          f"(it stays through rerolls).", "g"))
+        if best["exp"] is not None:
+            lines.append((f"About {self._money(best['exp'])} on average"
+                          + (f", {best['p'] * 100:.3g}% per attempt (1 in {1 / best['p']:,.1f})" if best.get("p") else "")
+                          + ".", "g"))
+        else:
+            lines.append((f"{best['p'] * 100:.3g}% per attempt (1 in {1 / best['p']:,.1f}). No price was found for "
+                          f"this method, so it is ranked by chance only.", "g"))
+        for x in best["extra"]:
+            lines.append(("   " + x, ""))
+        if best.get("ac") is not None:
+            lines.append((f"   Each attempt costs {self._money(best['ac'])}.", ""))
+        lines.append(("", ""))
+        lines.append(("Best of each method:", "h"))
+        seen = set()
+        for o in opts:
+            if o["cat"] in seen:
+                continue
+            seen.add(o["cat"])
+            cost = self._money(o["exp"]) if o["exp"] is not None else "no price"
+            odds = f"{o['p'] * 100:.3g}% per attempt" if o.get("p") else "two-step route"
+            lines.append((f"{o['cat']}: {o['title']}", "g" if o is best else ""))
+            lines.append((f"   {cost}, {odds}", ""))
+            if o is not best and best["exp"] is not None and o["exp"] is not None and best["exp"] > 0:
+                lines.append((f"   {(lambda r: f'{r:,.0f}' if r>=10 else f'{r:.1f}')(o['exp'] / best['exp'])}x the cost of the best", "m"))
+        lines.append(("", ""))
+        lines.append(("Runners up:", "h"))
+        for o in opts[:10]:
+            cost = self._money(o["exp"]) if o["exp"] is not None else "no price"
+            lines.append((f"  {cost}   {o['cat']}: {o['title']}", ""))
+        if pr.get("errors"):
+            lines.append(("", ""))
+            lines.append(("Prices that could not be fetched (those methods are ranked without them):", "r"))
+            lines += [("  " + e, "m") for e in pr["errors"]]
+        lines.append(("", ""))
+        lines.append(("Costs are averages from short simulations, so close options are a tie. Fossil attempts "
+                      "assume the same mod-count odds as other rerolls. Fossils not modelled: Tangled, Hollow, "
+                      "Bloodstained, Glyphic, Gilded and Fractured. Sanctified is an estimate.", "m"))
         self._put(lines)
 
 
