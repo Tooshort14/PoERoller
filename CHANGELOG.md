@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 (beta)
 - Essence odds: the Craft list follows the item type, each essence shows its guaranteed modifier on hover, and the
   search matches the essence name or the stat it gives on that item type.
 - Horticrafting odds: Fetch prices fills the lifeforce prices from poe.ninja.
