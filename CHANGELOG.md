@@ -16,6 +16,9 @@
 - Essence odds window: **Compare crafts** ranks the essences that guarantee one of your Want stats (cost uses the one
   essence price in the price box for all of them).
 - Settings: **First-run checklist** (set positions, Test positions, Test read, Dry run); steps 2-4 tick themselves.
+- Map chaos tab: **Chaos in stash** box (the run never uses more than you have and the box counts down after each
+  run; not after a dry run) and a **Matched maps** list: every match in inventory mode with its slot and map name;
+  click one to see the item and outline its slot on the grid, or Copy list.
 - `chaos_map_history.json` is no longer tracked in the repository (it is written by the program, and is now ignored).
 
 ## 1.1.3 (beta)

@@ -176,7 +176,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -6072,9 +6072,15 @@ class App(tk.Tk):
                        ).pack(side="left", padx=(4, 0))
         self._spin_row(f2, 3, "Stall limit", "stall_limit", 2, 20, 1)
         self._spin_row(f2, 4, "Max chaos per map", "per_map", 1, 1000, 5)
+        ttk.Label(f2, text="Chaos in stash").grid(row=5, column=0, sticky="w", pady=3)
+        InfoIcon(f2, "How many Chaos orbs you have. The run never uses more than this (it lowers 'Rolls per "
+                     "activation' to fit) and the number is reduced by what a run used. Blank = no limit.").grid(
+            row=5, column=1, padx=(6, 0))
+        ttk.Entry(f2, textvariable=self.vars["chaos_have"], width=9).grid(row=5, column=2, sticky="e",
+                                                                         padx=(30, 0))
         ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
                   text="Delays, start countdown, always-on-top and the debug log are in the Settings tab."
-                  ).grid(row=5, column=0, columnspan=5, sticky="w", pady=(8, 0))
+                  ).grid(row=6, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
         # controls
         ctl = tk.Frame(left, bg=BG)
@@ -6236,6 +6242,21 @@ class App(tk.Tk):
         self.log_box.tag_config("red", foreground=RED)
         self.log_box.tag_config("gold", foreground=ACCENT)
         self.log_box.tag_config("blue", foreground=BLUE)
+
+        c6, f6 = self._card(right, "MATCHED MAPS  (click one to see it and find its slot)")
+        c6.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        f6.columnconfigure(0, weight=1)
+        self.hit_list = tk.Listbox(f6, height=5, bg=FIELD, fg=TEXT, relief="flat", highlightthickness=0,
+                                   selectbackground=ACCENT, selectforeground=BG, font=("Consolas", 9),
+                                   activestyle="none", exportselection=False)
+        self.hit_list.grid(row=1, column=0, sticky="ew")
+        hsb = ttk.Scrollbar(f6, orient="vertical", command=self.hit_list.yview)
+        hsb.grid(row=1, column=1, sticky="ns")
+        self.hit_list.configure(yscrollcommand=hsb.set)
+        self.hit_list.bind("<<ListboxSelect>>", self._hit_pick)
+        tipped(f6, ttk.Button, "Copies every matched slot and map name to the clipboard.", text="Copy list",
+               command=self._hits_copy).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.hits, self._hit_cell = [], None
 
         # crafting tab (built last: it uses the inventory grid size set up above)
         self.craft = CraftTab(self.tabs, self)
@@ -7009,6 +7030,21 @@ class App(tk.Tk):
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
             return
+        self._have_run = None
+        try:
+            have = float(str(self.vars["chaos_have"].get()).replace(",", "").strip() or "nan")
+        except ValueError:
+            have = float("nan")
+        if have == have:
+            have = int(have)
+            if have <= 0:
+                messagebox.showinfo("Chaos in stash", "The Chaos in stash box says 0. Fill in how many you have, "
+                                    "or clear the box for no limit.")
+                return
+            self._have_run = have
+            if have < cfg["max_rolls"]:
+                cfg["max_rolls"] = have
+                self._log(f"Limited to {have} rolls: that is all the Chaos orbs you have.", ACCENT)
         if cfg["dmin"] > cfg["dmax"]:
             cfg["dmin"], cfg["dmax"] = cfg["dmax"], cfg["dmin"]
         if cfg["dmin"] < 0.08 or cfg["dmax"] < 0.12:
@@ -7042,6 +7078,7 @@ class App(tk.Tk):
         self.run_active = True
         self.rolls = 0
         self.started_at = None
+        self._hits_clear()
         self.progress["value"] = 0
         self.stat_rolls.config(text="0")
         self.stat_rate.config(text="0")
@@ -7286,6 +7323,7 @@ class App(tk.Tk):
                         nm = item_name(text)
                         if nm:
                             note += f"  ({nm})"
+                        q.put(("hit", r, c, note, text))
                     elif outcome == "gaveup":
                         gaveup += 1
                         state, color = "gaveup", RED
@@ -7381,6 +7419,8 @@ class App(tk.Tk):
                     self.started_at = time.time()
                 elif kind == "item":
                     self._set_item(msg[1])
+                elif kind == "hit":
+                    self._hit_add(msg[1], msg[2], msg[3], msg[4])
                 elif kind == "rolls":
                     self.rolls = msg[1]
                     self.stat_rolls.config(text=str(msg[1]))
@@ -7418,7 +7458,53 @@ class App(tk.Tk):
             self.stat_rate.config(text=f"{self.rolls / el * 60:.0f}" if el > 5 else "...")
         self.after(100, self._poll)
 
+    def _hits_clear(self):
+        if self.__dict__.get("_hit_cell"):
+            self._outline_cell(self._hit_cell, False)
+        self.hits, self._hit_cell = [], None
+        try:
+            self.hit_list.delete(0, "end")
+        except Exception:
+            pass
+
+    def _hit_add(self, r, c, note, text):
+        self.hits.append((r, c, note, text))
+        self.hit_list.insert("end", f"Slot {r + 1},{c + 1}   {note}")
+
+    def _hit_pick(self, _e=None):
+        sel = self.hit_list.curselection()
+        if not sel:
+            return
+        r, c, _note, text = self.hits[sel[0]]
+        self._set_item(text)
+        if self._hit_cell:
+            self._outline_cell(self._hit_cell, False)
+        self._hit_cell = (r, c)
+        self._outline_cell((r, c), True)
+
+    def _hits_copy(self):
+        if not self.hits:
+            return
+        txt = "\n".join(f"Slot {r + 1},{c + 1}   {note}" for r, c, note, _t in self.hits)
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(txt)
+        except Exception:
+            pass
+
+    def _spend_chaos(self):
+        """Take the Chaos orbs a finished run used off the 'Chaos in stash' box (not after a dry run)."""
+        have = self.__dict__.get("_have_run")
+        self._have_run = None
+        if have is None or DRY.get("on"):
+            return
+        try:
+            self.vars["chaos_have"].set(str(max(0, have - int(self.rolls))))
+        except Exception:
+            pass
+
     def _finish(self):
+        self._spend_chaos()
         self.start_btn.config(state="normal")
         self.stop_btn.config(state="disabled")
         self.run_active = False
