@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- Odds windows: mods that share a group but give different stats (damage with Maces / Axes, added damage per
+  weapon type, hybrid armour mods, ...) are now separate rows, each with its own tiers; they still exclude each
+  other. Jewels now list 145 affixes (was 98) and Abyss Jewels 143.
+- Mods that share a tier name (influence mods, Abyss "of Sin" on attacks vs spells) get their own label and regex row.
+- Item Regex Editor: Jewels and Abyss Jewels hide stats that cannot roll on them (or on the chosen base); added the
+  missing Abyss Jewel "of Readiness" spell block suffix.
+- Copy keys: Ctrl+C / Ctrl+Alt+C are now held key by key (the game could miss the Alt key). If Ctrl+Alt+C comes back
+  as a plain copy the copy is retried once and the log says so; Test read reports whether it worked.
+
 ## 1.1.2 (beta)
 - Drop-down lists: clicking or dragging the scroll bar no longer closes the list.
 - Odds windows: added the Jewels item type (Crimson, Viridian, Cobalt Jewel and Mycelium Core bases).
