@@ -1,18 +1,13 @@
 # Changelog
 
 ## Unreleased
-- **Best base + fracture** (Horticrafting and Essence odds windows): for the Want stats you ticked it tries every base
-  of the item type, with nothing fractured and with each Want stat fractured in turn, and names the best base and the
-  best stat to fracture. Shows the odds per craft after the fracture, the rarest stat on each base, the whole route in
-  crafts / chaos (getting the stat onto a 4+ mod item, the Fracturing Orb picking it at random, then crafting on) and
-  the Fracturing Orbs needed. The Fracturing Orb's own price is not included. Reforge, Essence and Influence crafts only.
-- Alteration crafting odds window: "If you fracture one stat" card (Alterations per stat on its own, rarest first, and
-  the cost of getting the rarest one fractured).
-- Fixes found while testing on a real screen: Run history, What's new, the poedb import and the regex cheat sheet
-  opened hidden behind the main window when "Keep this window on top" was on; the Alteration saved-craft buttons
-  needed sideways scrolling (now a grid); the odds windows' result box was too short to show Compare crafts and its
-  Auto-update checkbox was cut off; the Map Regex Builder, Item Regex Editor and Crafting odds windows opened
-  too short and clipped their lower panels; the Map tab regex status and selection count were cut off.
+- **Fractured mod** (Horticrafting and Essence odds windows): pick the fractured mod your item already has. It cannot
+  be rerolled or removed, so it stays through the craft, takes up one prefix or suffix slot (the craft can no longer roll
+  that slot), blocks the other mods of its group and counts as met if it is a Want stat. The odds, the per-stat Odds
+  column, Compare crafts and Best base all use it. Works for every craft type (Reforge, Essence, Influence, More / Less
+  likely, Augment).
+- **Best base...** (the same windows): works out the odds on every base of the item type and lists them best first.
+- **Fracture cost...** (Horticrafting and Essence odds windows): for the stats you want, shows the average cost of plain crafting against fracturing one of them first (land it on a 4+ mod item, Fracturing Orb 1 in k, then craft the rest) or buying a base that is already fractured, in chaos and divine. The Fracturing Orb price is fetched from poe.ninja and can be typed. Shows the break-even price for a bought fractured base.
 - Settings: **Dry run** (moves the mouse and reads items, never clicks; stops after a few would-be clicks),
   **Stop when spent** budget in chaos or divines (uses the price boxes; Annulment orbs have no price box and are not
   counted), and **Copy bug report** (version, settings without screen positions, last log lines, last item read).
