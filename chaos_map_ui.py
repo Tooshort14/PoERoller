@@ -11486,6 +11486,16 @@ class PlannerTab(ttk.Frame):
         tipped(f1, ttk.Spinbox, "How many of your wanted stats the item must have. 0 = all of them.",
                textvariable=v["pl_need"], from_=0, to=6, width=5).grid(row=2, column=3, sticky="w", padx=(8, 0),
                                                                        pady=(8, 0))
+        ttk.Label(f1, text="Fractured mod already on the item").grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.frac_var = tk.StringVar(value="None")
+        self._frac_map = {}
+        self.frac_cb = SearchCombo(f1, values=["None"], textvariable=self.frac_var, width=60)
+        self.frac_cb.grid(row=3, column=1, columnspan=3, sticky="w", padx=(8, 0), pady=(8, 0))
+        self.frac_cb.bind("<<ComboboxSelected>>", lambda e: self._frac_picked())
+        ttk.Label(f1, style="Muted.TLabel", wraplength=760, justify="left",
+                  text="A fractured mod stays through every craft and takes one slot. Pick it here (veiled jewel "
+                       "mods are listed too) so the plan does not tell you to fracture it again.").grid(
+            row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
         # ---- stats
         c2, f2 = app._card(root, "STATS YOU WANT")
         c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
@@ -11551,6 +11561,10 @@ class PlannerTab(ttk.Frame):
         self.out = tk.Text(f5, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
                            pady=6, highlightthickness=0, height=22, state="disabled")
         self.out.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        osb = ttk.Scrollbar(f5, orient="vertical", command=self.out.yview)
+        osb.grid(row=2, column=1, sticky="ns", pady=(6, 0))
+        self.out.config(yscrollcommand=osb.set)
+        self.out.bind("<MouseWheel>", lambda e: (self.out.yview_scroll(-1 * (e.delta // 120), "units"), "break")[1])
         for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("r", RED)):
             self.out.tag_configure(tag, foreground=col)
         self._put([("Type your wanted stats, then press Find the best way.", "m")])
@@ -11633,9 +11647,32 @@ class PlannerTab(ttk.Frame):
                 pass
         self._pj = self.after(500, self._reparse)
 
+    def _fill_frac(self, pool=None, label=None):
+        """List the mods this item can have fractured (and the veiled jewel mods), keeping the current pick."""
+        if pool is None:
+            pool, label, _c, _v = self._state()
+        mp = {}
+        for i, e in enumerate(pool.entries):
+            lab = f"{label(i)}   [{'prefix' if e[1] == 'P' else 'suffix'}]"
+            if lab in mp:
+                lab += f" #{i}"
+            mp[lab] = e[0]
+        for i, (side, text) in enumerate(VEILED_MODS.get(self.cls_var.get(), ())):
+            mp[f"{text}   [veiled {'prefix' if side == 'P' else 'suffix'}]"] = f"VEILED:{side}:{i}"
+        self._frac_map = mp
+        self.frac_cb.config(values=["None"] + sorted(mp, key=str.lower))
+        keep = self.frac_group
+        self.frac_var.set(next((l for l, g in mp.items() if keep and g == keep), "None"))
+        if keep and not any(g == keep for g in mp.values()):
+            self.frac_group = None
+
+    def _frac_picked(self):
+        self.frac_group = self._frac_map.get(self.frac_var.get())
+
     def _reparse(self):
         try:
             pool, label, _cn, _vi = self._state()
+            self._fill_frac(pool, label)
             sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
         except Exception as e:
             self.parse_lbl.config(text=f"Could not read the regex: {e}")
@@ -11748,6 +11785,7 @@ class PlannerTab(ttk.Frame):
         self.img_lbl.config(image="")
         self._img_ref = None
         self.item_lbl.config(text="")
+        self._fill_frac()
 
     def _read_box(self, from_picture=False):
         text = self.item_box.get("1.0", "end")
@@ -11768,7 +11806,7 @@ class PlannerTab(ttk.Frame):
                     if r in res["fractured_rows"]:
                         frac, frac_label = e[0], label(pool.by_group[e[0]])
                     break
-        self.have, self.frac_group = have, frac
+        self.have, self.frac_group = have, (frac or self.frac_group)
         if not have:
             hint = (" Pictures read best when only the item box is in the screenshot and it is not blurry."
                     if from_picture else "")
@@ -11859,7 +11897,7 @@ class PlannerTab(ttk.Frame):
         have = [g for g in self.have if g in pool.by_group]
         want = {g: None for s_ in sets for g in s_}
         job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need,
-                   have=have, frac=(self.frac_group if self.frac_group in pool.by_group else None),
+                   have=have, frac=(self.frac_group if (self.frac_group in pool.by_group or str(self.frac_group).startswith("VEILED:")) else None),
                    kd=horti_k_dist(cn), mp=horti_max_affixes(cn)[0], ms=horti_max_affixes(cn)[1],
                    fossil_price=pr["fossil"], reson_price={n: pr["reson"][n] for n in pr["reson"]},
                    ess_price=pr["ess"], frac_price=pr["frac"], base=base,

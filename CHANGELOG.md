@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **Odds, Cost & regex...** is the new name of the "Odds and cost..." button on the Horticrafting and Essence tabs, so the regex builder is easy to find.
+- Craft planner: pick a fractured mod already on the item (veiled jewel mods included) so the plan does not tell you to fracture it again; the Result box now scrolls.
 - The "Odds, Cost & regex..." buttons are now solid gold and larger.
 - **Fractured mod** (Horticrafting and Essence odds windows): pick the fractured mod your item already has. It cannot
   be rerolled or removed, so it stays through the craft, takes up one prefix or suffix slot (the craft can no longer roll
