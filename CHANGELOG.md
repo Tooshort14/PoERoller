@@ -8,6 +8,7 @@
   likely, Augment).
 - **Best base...** (the same windows): works out the odds on every base of the item type and lists them best first.
 - **Fracture cost...** (Horticrafting and Essence odds windows): for the stats you want, shows the average cost of plain crafting against fracturing one of them first (land it on a 4+ mod item, Fracturing Orb 1 in k, then craft the rest) or buying a base that is already fractured, in chaos and divine. The Fracturing Orb price is fetched from poe.ninja and can be typed. Shows the break-even price for a bought fractured base.
+- **Price check on trade site** (Fracture cost window): opens pathofexile.com/trade with your wanted stats as fractured stats in a "count" group (at least 1 by default, adjustable), filtered to the item type, cheapest first.
 - Settings: **Dry run** (moves the mouse and reads items, never clicks; stops after a few would-be clicks),
   **Stop when spent** budget in chaos or divines (uses the price boxes; Annulment orbs have no price box and are not
   counted), and **Copy bug report** (version, settings without screen positions, last log lines, last item read).

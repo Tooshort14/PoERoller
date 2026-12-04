@@ -48,7 +48,7 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04e"
+WHATS_NEW_ID = "2026-12-04f"
 WHATS_NEW = [
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
@@ -63,6 +63,8 @@ WHATS_NEW = [
         "Fracture cost... shows what your stats cost by plain crafting, against fracturing one of them first "
         "(Fracturing Orb price fetched from poe.ninja) or buying a base that is already fractured, with chaos and "
         "divine totals for every stat you want.",
+        "Fracture cost... also has Price check on trade site: opens the official trade search with your wanted "
+        "stats as fractured, matching at least 1 (or the number you set), cheapest first.",
     ]),
     ("Odds windows", [
         "Click the Odds or Modifier header to sort. Save and load Want / Avoid / Have presets per item type.",
@@ -620,6 +622,59 @@ def fetch_prices(league="", get=None):
         raise RuntimeError(errs[-1] if errs else f"No prices came back for league '{league}'. Check the league name.")
     _price_cache[""] = _price_cache[league] = (now, league, prices)
     return league, prices
+
+
+TRADE_CATEGORY = {
+    "Amulets": "accessory.amulet", "Belts": "accessory.belt", "Rings": "accessory.ring",
+    "Body Armours": "armour.chest", "Boots": "armour.boots", "Gloves": "armour.gloves",
+    "Helmets": "armour.helmet", "Quivers": "armour.quiver", "Shields": "armour.shield",
+    "Bows": "weapon.bow", "Claws": "weapon.claw", "Daggers": "weapon.dagger", "Rune Daggers": "weapon.runedagger",
+    "One Hand Axes": "weapon.oneaxe", "One Hand Maces": "weapon.onemace", "One Hand Swords": "weapon.onesword",
+    "Thrusting One Hand Swords": "weapon.onesword", "Sceptres": "weapon.sceptre", "Staves": "weapon.staff",
+    "Warstaves": "weapon.warstaff", "Two Hand Axes": "weapon.twoaxe", "Two Hand Maces": "weapon.twomace",
+    "Two Hand Swords": "weapon.twosword", "Wands": "weapon.wand", "Fishing Rods": "weapon.rod",
+    "Jewels": "jewel.base", "Abyss Jewels": "jewel.abyss", "Small Cluster Jewels": "jewel.cluster",
+    "Medium Cluster Jewels": "jewel.cluster", "Large Cluster Jewels": "jewel.cluster"}
+_trade_cache = {}
+
+
+def trade_norm(text):
+    """Stat text with every number or range replaced by #, the way the trade site writes it."""
+    t = re.sub(r"\(?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\)?", "#", str(text).split("\n")[0])
+    return re.sub(r"\s+", " ", t).strip().lower().lstrip("+")
+
+
+def fetch_trade_fractured(get=None):
+    """{normalised stat text -> trade id} for the trade site's Fractured stats. Cached for an hour."""
+    now = time.time()
+    if _trade_cache.get("t") and now - _trade_cache["t"] < 3600:
+        return _trade_cache["v"]
+    req = urllib.request.Request("https://www.pathofexile.com/api/trade/data/stats",
+                                 headers={"User-Agent": PRICE_UA, "Accept": "application/json"})
+    with (get or urllib.request.urlopen)(req, timeout=15) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    out = {}
+    for grp in data.get("result", []):
+        if str(grp.get("label", "")).lower() != "fractured":
+            continue
+        for e in grp.get("entries", []):
+            out.setdefault(trade_norm(e.get("text", "")), e.get("id"))
+    if not out:
+        raise RuntimeError("The trade site returned no Fractured stats.")
+    _trade_cache.update(t=now, v=out)
+    return out
+
+
+def trade_url(league, stat_ids, min_count=1, category=None):
+    """Trade search link: items where at least min_count of these stats are FRACTURED, cheapest first."""
+    q = {"query": {"status": {"option": "online"},
+                   "stats": [{"type": "count", "value": {"min": max(1, int(min_count))},
+                              "filters": [{"id": i, "disabled": False} for i in stat_ids]}]},
+         "sort": {"price": "asc"}}
+    if category:
+        q["query"]["filters"] = {"type_filters": {"filters": {"category": {"option": category}}}}
+    return ("https://www.pathofexile.com/trade/search/" + urllib.parse.quote(str(league), safe="")
+            + "?q=" + urllib.parse.quote(json.dumps(q, separators=(",", ":"))))
 
 
 _frac_price_cache = {}
@@ -10446,6 +10501,17 @@ class FractureCostWindow(tk.Toplevel):
         self.go.pack(side="left")
         self.status = ttk.Label(bar, text="", style="Muted.TLabel")
         self.status.pack(side="left", padx=(12, 0))
+        trow = ttk.Frame(f1, style="Card.TFrame")
+        trow.grid(row=5, column=0, columnspan=8, sticky="w", pady=(8, 0))
+        self.min_count = tk.StringVar(value="1")
+        self.trade_btn = tipped(
+            trow, ttk.Button, "Opens the official trade site in your browser with every stat you want searched as "
+            "FRACTURED, set to match at least the number shown, cheapest first. Use it to price a base that is "
+            "already fractured. Needs internet.", text="Price check on trade site", command=self._trade)
+        self.trade_btn.pack(side="left")
+        ttk.Label(trow, text="items with at least").pack(side="left", padx=(10, 4))
+        ttk.Entry(trow, textvariable=self.min_count, width=3).pack(side="left")
+        ttk.Label(trow, text="of the wanted stats fractured", style="Muted.TLabel").pack(side="left", padx=(4, 0))
         c2, f2 = builder_card(root, "RESULT")
         c2.grid(row=1, column=0, sticky="nsew")
         f2.columnconfigure(0, weight=1)
@@ -10501,6 +10567,7 @@ class FractureCostWindow(tk.Toplevel):
             if "ok" in box:
                 lg, val = box["ok"]
                 self.f_price.set(f"{val:.4g}")
+                self._league = lg
                 self.status.config(text=f"Fracturing Orb: {val:,.1f} chaos each ({lg}, poe.ninja).")
             else:
                 self.status.config(text=f"Could not fetch the price ({box['err']}). Type it in.")
@@ -10602,6 +10669,76 @@ class FractureCostWindow(tk.Toplevel):
                 row["ok"], row["note"] = False, row["note"] or "With this stat fractured the result cannot be made."
             rows.append(row)
         return {"p0": p0, "pk": pk, "px": px, "rows": rows, "note0": (r0.get("notes") or [""])[0]}
+
+    def _trade(self):
+        o = self.odds
+        c, model, want, avoid, have = o._inputs()
+        if not want:
+            self._put([("Tick at least one stat under Want in the odds window first.", "h")])
+            return
+        labels = {g: o._label(o.pool.by_group[g]) for g in want if g in o.pool.by_group}
+        try:
+            n = int(str(self.min_count.get()).strip() or "1")
+        except ValueError:
+            n = 1
+        n = max(1, min(n, len(labels) or 1))
+        league = str(o.app.vars["c_price_league"].get()).strip() or getattr(self, "_league", "")
+        cat = TRADE_CATEGORY.get(o.cls_var.get())
+        self.trade_btn.w.config(state="disabled")
+        self.status.config(text="Asking the trade site for its stat list...")
+        box = {}
+
+        def work():
+            try:
+                ids = fetch_trade_fractured()
+                found, missing = [], []
+                for g, lab in labels.items():
+                    i = ids.get(trade_norm(lab))
+                    (found if i else missing).append((lab, i))
+                if not league:
+                    box["league"] = fetch_fracturing_price("")[0]
+                box["found"], box["missing"] = found, missing
+            except Exception as e:
+                box["err"] = e
+        threading.Thread(target=work, daemon=True).start()
+        self.after(200, lambda: self._trade_done(box, league, n, cat))
+
+    def _trade_done(self, box, league, n, cat):
+        if not box:
+            try:
+                self.after(200, lambda: self._trade_done(box, league, n, cat))
+            except tk.TclError:
+                pass
+            return
+        try:
+            self.trade_btn.w.config(state="normal")
+            self.status.config(text="")
+            if "err" in box:
+                self._put([(f"Could not reach the trade site: {box['err']}", "r")])
+                return
+            found, missing = box["found"], box["missing"]
+            lines = []
+            if not found:
+                lines.append(("The trade site has no fractured version of any wanted stat, so no search was opened.",
+                              "r"))
+            else:
+                lg = league or box.get("league", "")
+                n = min(n, len(found))
+                url = trade_url(lg, [i for _l, i in found], n, cat)
+                import webbrowser
+                webbrowser.open(url)
+                lines.append((f"Opened the trade site ({lg}): items with at least {n} of these fractured, "
+                              f"cheapest first" + (f", item type {self.odds.cls_var.get()}" if cat else "")
+                              + ".", "g"))
+                for lab, _i in found:
+                    lines.append(("  " + lab, ""))
+            if missing:
+                lines.append(("Not found as a fractured stat on the trade site (left out): "
+                              + "; ".join(l for l, _i in missing), "m"))
+            lines.append(("The price you see there can go in 'Base already fractured' above to compare it.", "m"))
+            self._put(lines)
+        except tk.TclError:
+            pass
 
     def _poll(self, job):
         if self._res is None:
