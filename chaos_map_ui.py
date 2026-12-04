@@ -48,7 +48,7 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04j"
+WHATS_NEW_ID = "2026-12-04k"
 WHATS_NEW = [
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
@@ -61,6 +61,10 @@ WHATS_NEW = [
         "essence, or fracturing one stat first, with prices from poe.ninja.",
         "Paste a screenshot of your item (Ctrl+V), open a picture or paste copied item text, and the plan starts "
         "from that item. A fractured mod on it is kept.",
+        "Pick a fractured mod the item already has (veiled jewel mods included) so the plan does not fracture it again.",
+        "Annul / Exalt fix-up: shows the odds and cost with and without fixing near-misses with Annulment and Exalted orbs.",
+        "Regex terms match affix names as well as stat text, like the other tabs. The Result box scrolls.",
+        "The Odds, Cost & regex... buttons on the Horticrafting and Essence tabs are easier to spot.",
     ]),
     ("Fractured items and best base", [
         "Horticrafting and Essence odds windows: pick the Fractured mod on your item. It stays through every craft, "
@@ -5208,17 +5212,18 @@ class HortiOddsWindow(tk.Toplevel):
         f2.rowconfigure(2, weight=1)
         bar = ttk.Frame(f2, style="Card.TFrame")
         bar.grid(row=1, column=0, sticky="ew", pady=(0, 6))
-        ttk.Label(bar, text="Search").pack(side="left")
-        e = ttk.Entry(bar, textvariable=self.search, width=26)
-        e.pack(side="left", padx=(6, 12))
-        self.search.trace_add("write", lambda *a: self._fill())
-        for t_ in ("Both", "Prefix", "Suffix"):
-            ttk.Radiobutton(bar, text=t_, value=t_, variable=self.side_var,
-                            command=self._fill).pack(side="left", padx=(0, 8))
+        # the buttons are packed first so a narrow window clips the search box, never the buttons
         tipped(bar, ttk.Button, "Reads the item you copied in game (Ctrl+Alt+C) and marks its modifiers as Have.",
                text="Paste item", command=self._paste).pack(side="right")
         tipped(bar, ttk.Button, "Clears every Want / Avoid / Have mark.", text="Clear all",
                command=self._clear).pack(side="right", padx=(0, 6))
+        ttk.Label(bar, text="Search").pack(side="left")
+        e = ttk.Entry(bar, textvariable=self.search, width=14)
+        e.pack(side="left", padx=(6, 8))
+        self.search.trace_add("write", lambda *a: self._fill())
+        for t_ in ("Both", "Prefix", "Suffix"):
+            ttk.Radiobutton(bar, text=t_, value=t_, variable=self.side_var,
+                            command=self._fill).pack(side="left", padx=(0, 6))
         cols = ("want", "avoid", "have", "side", "odds", "stat")
         self.tree = ttk.Treeview(f2, columns=cols, show="headings", selectmode="browse")
         for col, text, w, anc in (("want", "Want", 60, "center"), ("avoid", "Avoid", 52, "center"),
@@ -6085,7 +6090,9 @@ class HortiOddsWindow(tk.Toplevel):
         p = r["p"]
         lines = [(self._frac_note(), "g")] if self._frac_note() else []
         if p <= 0:
-            self._show("0%", lines + [("This result cannot happen with the stats and item picked.", "h")] +
+            hint = [(f"You have {need} stat(s) marked Want that must all be on the item. If some are scrolled out "
+                     "of view, press Clear all and mark only the stats you want, or lower Need at least.", "m")] if need > 2 else []
+            self._show("0%", lines + [("This result cannot happen with the stats and item picked.", "h")] + hint +
                        [(n, "m") for n in r["notes"]])
             return
         se = r["se"]

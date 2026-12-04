@@ -2,6 +2,7 @@
 
 ## Unreleased
 - **Odds, Cost & regex...** is the new name of the "Odds and cost..." button on the Horticrafting and Essence tabs, so the regex builder is easy to find.
+- Odds windows: the Clear all and Paste item buttons are no longer cut off in a narrow window, and a 0% result with several stats ticked now says to press Clear all (hidden Want marks from an earlier item made results impossible).
 - **Craft planner: Annul / Exalt fix-up.** Like the Horticrafting fix-up, an item that is a wanted stat short is Annulled down to its wanted mods (an Annul that hits a wanted mod spoils it) and Exalted for the missing one. Each result shows the odds and cost with and without the fix-up and the difference; orb prices come from poe.ninja (or type your own).
 - Craft planner: pick a fractured mod already on the item (veiled jewel mods included) so the plan does not tell you to fracture it again; the Result box now scrolls.
 - The "Odds, Cost & regex..." buttons are now solid gold and larger.
