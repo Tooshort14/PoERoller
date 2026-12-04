@@ -11770,8 +11770,12 @@ class PlannerTab(ttk.Frame):
         sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
         if not sets:
             self.big.config(text="")
-            self._put([("Type at least one wanted stat that this item type can roll.", "h")]
-                      + [(f"Nothing on this item type matches: {u}", "r") for u in unmatched])
+            self._put([(f"None of your wanted stats can roll on {label or 'this item type'} "
+                        f"(item level {self.vars['pl_ilvl'].get()}).", "h"),
+                       ("The wanted-stats box may still hold a regex from a different item type. Replace it with "
+                        "words from the mods you want, for example \"maximum life\" \"attack speed\", or use the "
+                        "buttons under the box. Also check Item type and Item level above.", "")]
+                      + [(f"  no match here: {u}", "r") for u in unmatched])
             return
         if unmatched:
             self.big.config(text="A wanted stat cannot roll")
