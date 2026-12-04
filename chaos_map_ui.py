@@ -48,7 +48,7 @@ pyautogui.click = _guarded_click
 
 APP_VERSION = "1.1.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04f"
+WHATS_NEW_ID = "2026-12-04g"
 WHATS_NEW = [
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
@@ -59,6 +59,7 @@ WHATS_NEW = [
         "Horticrafting and Essence odds windows: pick the Fractured mod on your item. It stays through every craft, "
         "takes up one prefix or suffix slot and blocks its own group, so the odds, the per-stat Odds column and Compare "
         "crafts all change to match. It counts as met if it is one of your Want stats.",
+        "Jewels and Abyss Jewels can also pick a veiled mod as the fractured mod (veiled mods cannot be crafted).",
         "Best base... ranks every base of the item type for your stats (and the fractured mod), best first.",
         "Fracture cost... shows what your stats cost by plain crafting, against fracturing one of them first "
         "(Fracturing Orb price fetched from poe.ninja) or buying a base that is already fractured, with chaos and "
@@ -3013,6 +3014,68 @@ HORTI_MORELIKE = 90      # Craft of Exile: mods already on the item are 90x as l
 _horti_cache = {}
 
 
+# Veiled modifiers that can sit on jewels. They cannot be crafted, so they are only offered as the item's fractured
+# mod. Wording is from a community guide for 3.30 and may differ slightly from the in-game text.
+VEILED_MODS = {
+    "Jewels": [
+        ("P", "Final repeat of Spells has (10-15)% increased Area of Effect"),
+        ("P", "(20-30)% increased Armour from equipped Boots and Gloves"),
+        ("S", "(1-2)% increased Attack Speed per enemy in Close Range"),
+        ("S", "(1-2)% increased Attributes"),
+        ("S", "(30-40)% chance to Avoid Blind"),
+        ("S", "Brand Recall has (15-20)% increased Cooldown Recovery Rate"),
+        ("S", "(10-20)% increased Charge Duration"),
+        ("S", "Convocation has (10-15)% increased Cooldown Recovery Rate"),
+        ("S", "+(15-20)% to Critical Strike Multiplier if no Critical Strike was dealt recently"),
+        ("P", "(6-10)% increased Effect of Cruelty"),
+        ("P", "(3-4)% chance to deal Double Damage with Attacks if Attack Time exceeds 1 second"),
+        ("S", "(3-5)% increased Elusive Effect"),
+        ("P", "(15-20)% increased Evasion Rating from equipped Body Armour"),
+        ("P", "(3-5)% of Physical Damage converted to Fire Damage"),
+        ("P", "Skills cost Life instead of (3-5)% of Mana Cost"),
+        ("S", "Recover (8-12) Life when you Block"),
+        ("S", "(1-2)% increased Life Reservation Efficiency of Skills"),
+        ("P", "Linked targets deal (12-16)% increased Damage"),
+        ("S", "Regenerate (0.5-1)% of Life per second if a Mine was Detonated recently"),
+        ("P", "(25-35)% increased Mirage Archer Duration"),
+        ("P", "(2-4)% increased Movement Speed if no Damage was taken recently"),
+        ("P", "Skills that Summon a Totem have (4-6)% chance to Summon two Totems instead of one"),
+        ("S", "+(0.3-0.5)% to Off Hand Critical Strike Chance while Dual Wielding"),
+        ("P", "Projectiles deal (5-8)% increased Damage with Hits and Ailments for each time they have Chained"),
+        ("S", "Prevent +(10-20)% of Reflected Damage"),
+        ("P", "You take (8-12)% reduced Extra Damage from Critical Strikes"),
+        ("P", "+0.1 metres to Melee Strike Range"),
+        ("S", "(15-25)% increased Stun and Block Recovery"),
+        ("P", "The first (1-2) Mana Burn applied to you have no effect"),
+        ("S", "(10-20)% increased Trap Trigger Area of Effect"),
+    ],
+    "Abyss Jewels": [
+        ("S", "Critical Strikes with Bows have a 20% chance to Poison the Enemy"),
+        ("P", "Minions convert (4-8)% of Physical Damage to Cold Damage"),
+        ("P", "Minions convert (4-8)% of Physical Damage to Fire Damage"),
+        ("P", "Minions convert (4-8)% of Physical Damage to Lightning Damage"),
+        ("P", "Gain Added Spell Damage equal to 20% of Damage of Equipped Dagger"),
+        ("P", "Gain Added Spell Damage equal to 20% of Damage of Equipped Wand"),
+        ("P", "(6-8)% increased Impale Effect"),
+        ("P", "Attacks with Axes or Swords grant 1 Rage on Hit"),
+        ("S", "(10-12)% increased Unarmed Attack Speed with Melee Skills"),
+        ("P", "(30-40)% increased Damage with Claws against Enemies that are on Low Life"),
+        ("S", "Enemies Blinded by you have (20-30)% reduced Critical Strike Chance"),
+        ("P", "3% increased Cooldown Recovery Rate"),
+        ("S", "(15-25)% reduced Effect of Curses on you while on Consecrated Ground"),
+        ("P", "(4-5)% of Damage taken Recouped as Mana"),
+        ("S", "(10-20)% chance to Avoid Elemental Ailments while you have Elusive"),
+        ("S", "Enemies Hindered by you have (25-35)% reduced Life Regeneration rate"),
+        ("S", "Enemies Intimidated by you have (10-15)% increased duration of stuns against them"),
+        ("S", "Enemies Maimed by you take (4-5)% increased Damage Over Time"),
+        ("S", "+1% to maximum Cold Resistance"),
+        ("S", "+1% to maximum Fire Resistance"),
+        ("S", "+1% to maximum Lightning Resistance"),
+        ("S", "Enemies Withered by you have -2% to all Resistances"),
+    ],
+}
+
+
 def horti_data():
     if not _horti_cache:
         import base64
@@ -3134,6 +3197,10 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     first = None
     fixed_i = fixed_bad = None
     frac_i = None
+    vside = None
+    if fracture and str(fracture).startswith("VEILED:"):
+        vside = str(fracture).split(":")[1]         # a veiled mod: takes a slot, blocks no craftable group
+        fracture = None
     if fracture:
         frac_i = pool.by_group.get(fracture)
         if frac_i is None:
@@ -3216,6 +3283,8 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 curset = set(cur)
                 for i in cur:
                     cnt[sides[i]] += 1
+                if vside:
+                    cnt[vside] += 1
                 used_ex = {ex[j] for j in cur}
                 sub = [i for i in pool.tagged(tag) if ex[i] not in used_ex and cnt[sides[i]] < (max_p if sides[i] == "P" else max_s)]
                 if not sub:
@@ -3241,6 +3310,9 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
             if frac_i is not None:
                 mods.add(frac_i)
                 cnt[sides[frac_i]] += 1
+                k -= 1
+            elif vside:
+                cnt[vside] += 1
                 k -= 1
             if craft == "essence":
                 if fixed_i is None or fixed_i not in mods:
@@ -4980,6 +5052,7 @@ class HortiOddsWindow(tk.Toplevel):
                        "removed, so it stays through every craft, takes up one prefix or suffix slot (the craft "
                        "can no longer roll that slot) and blocks the other mods of its group. All odds here, "
                        "Compare crafts and Best base then use it. It counts as met if it is one of your Want stats. "
+                       "Jewels also list their veiled mods here, since those cannot be crafted. "
                        "Leave on None for an item with no fractured mod.").pack(side="left")
 
         # ---- left: the mod list ----
@@ -5352,13 +5425,19 @@ class HortiOddsWindow(tk.Toplevel):
             g = self._frac_map.get(self.frac_var.get())
         except Exception:
             return None
-        return g if g in self.pool.by_group else None
+        return g if g in self.pool.by_group or str(g).startswith("VEILED:") else None
+
+    def _frac_label(self, g):
+        if str(g).startswith("VEILED:"):
+            side, i = g.split(":")[1:3]
+            return VEILED_MODS[self.cls_var.get()][int(i)][1] + " (veiled)"
+        return self._label(self.pool.by_group[g])
 
     def _frac_note(self):
         g = self._frac()
         if not g:
             return ""
-        return f"With \"{self._label(self.pool.by_group[g])}\" fractured on the item."
+        return f"With \"{self._frac_label(g)}\" fractured on the item."
 
     def _fill_frac_list(self):
         keep = self._frac()
@@ -5368,6 +5447,8 @@ class HortiOddsWindow(tk.Toplevel):
             if lab in mp:
                 lab += f" #{i}"
             mp[lab] = e[0]
+        for i, (side, text) in enumerate(VEILED_MODS.get(self.cls_var.get(), ())):
+            mp[f"{text}   [veiled {'prefix' if side == 'P' else 'suffix'}]"] = f"VEILED:{side}:{i}"
         labels = ["None"] + sorted(mp, key=str.lower)
         self._frac_map = mp
         self.frac_cb.config(values=labels)
@@ -10342,7 +10423,7 @@ class BestBaseWindow(tk.Toplevel):
                 fixed[vi] = o._fixed(model, vi)
         job = dict(kind=kind, tag=model[1], want=want, avoid=avoid, have=have, need=need, ilvl=ilvl, cn=cn,
                    ci=o._ci(), variants=variants, fixed=fixed, infl=o._influences(), frac=frac,
-                   frac_label=(o._label(o.pool.by_group[frac]) if frac else ""),
+                   frac_label=(o._frac_label(frac) if frac else ""),
                    mp_ms=horti_max_affixes(cn), kd=horti_k_dist(cn) if kind != "essence" else {4: 1.0}, craft=c)
         self.go.config(state="disabled")
         self.big.config(text="Working it out...")
@@ -10374,7 +10455,7 @@ class BestBaseWindow(tk.Toplevel):
             row = {"vi": vi, "label": lab, "n": n, "names": names, "p0": r0.get("p", 0.0), "p": r0.get("p", 0.0),
                    "note": (r0.get("notes") or [""])[0], "frac_ok": True}
             if frac:
-                if frac not in pool.by_group:
+                if frac not in pool.by_group and not str(frac).startswith("VEILED:"):
                     row["p"], row["frac_ok"] = 0.0, False
                     row["note"] = "The fractured mod cannot roll on this base."
                 else:
