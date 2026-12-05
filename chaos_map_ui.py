@@ -14,6 +14,7 @@ import time
 import webbrowser
 import hashlib
 import ctypes
+import ctypes.wintypes
 import math
 import subprocess
 import urllib.error
@@ -219,7 +220,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "stash_type": "Currency tab", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -864,6 +865,123 @@ PRESET_TIPS = {
     "Export...": "Saves the selected craft to a file you can send to a friend.",
     "Import...": "Loads a craft file someone sent you and adds it to your list.",
 }
+
+
+ICON_DIR = os.path.join(DATA_DIR, "icons")
+STASH_TYPES = ("Currency tab", "Quad tab", "Normal tab")
+_STASH_CELL = {"Currency tab": 0.030, "Quad tab": 0.020, "Normal tab": 0.035}   # min gap between hits, x screen height
+
+
+def _icon_file(xk):
+    return os.path.join(ICON_DIR, re.sub(r"_x(\d?)$", r"\1", xk) + ".png")
+
+
+def learn_icon(xk, x, y, half=16):
+    """Remember what is under the cursor when a position is Picked, so Find can locate it later."""
+    try:
+        os.makedirs(ICON_DIR, exist_ok=True)
+        pyautogui.screenshot(region=(int(x) - half, int(y) - half, half * 2, half * 2)).save(_icon_file(xk))
+    except Exception:
+        pass
+
+
+def _game_rect():
+    """Rectangle of the Path of Exile window (falls back to the whole screen)."""
+    try:
+        u = ctypes.windll.user32
+        h = u.FindWindowW("POEWindowClass", None)
+        if h:
+            r = ctypes.wintypes.RECT()
+            u.GetWindowRect(h, ctypes.byref(r))
+            if r.right - r.left > 300:
+                return r.left, r.top, r.right - r.left, r.bottom - r.top
+    except Exception:
+        pass
+    w, h = pyautogui.size()
+    return 0, 0, w, h
+
+
+def find_icons(xk, area, stash_type="Currency tab"):
+    """Screen positions of the icon learned for xk inside the game window's inventory (right side) or
+    stash (left side). Sorted top-to-bottom, then left-to-right. Raises LookupError if nothing was learned."""
+    base = re.sub(r"\d(_x)$", r"\1", xk)       # 2nd / 3rd stacks look like the 1st
+    f = next((c for c in (_icon_file(base), _icon_file(xk)) if os.path.exists(c)), None)
+    if not f:
+        raise LookupError("learn")
+    gx, gy, gw, gh = _game_rect()
+    if area == "inventory":
+        reg = (gx + int(gw * 0.52), gy + int(gh * 0.30), int(gw * 0.48), int(gh * 0.70))
+        gap = gh * 0.035
+    else:
+        reg = (gx, gy + int(gh * 0.08), int(gw * 0.52), int(gh * 0.80))
+        gap = gh * _STASH_CELL.get(stash_type, 0.03)
+    hits = []
+    for conf in (0.9, 0.8, None):
+        try:
+            kw = {"grayscale": True, "region": reg}
+            if conf:
+                kw["confidence"] = conf
+            hits = [pyautogui.center(b) for b in pyautogui.locateAllOnScreen(f, **kw)]
+        except NotImplementedError:
+            continue                    # no OpenCV: fall through to the exact match
+        except Exception:
+            hits = []
+        if hits:
+            break
+    out = []
+    for x, y in sorted(hits, key=lambda p: (round(p[1] / max(gap, 1)), p[0])):
+        if all(abs(x - a) > gap * 0.6 or abs(y - b) > gap * 0.6 for a, b in out):
+            out.append((int(x), int(y)))
+    return out
+
+
+def add_find_menu(owner, parent, row, label, xk, yk):
+    """A 'Find' menu next to every Pick: locates the icon learned at the last Pick, in the inventory or stash."""
+    mb = ttk.Menubutton(parent, text="Find \u25be", width=7)
+    menu = tk.Menu(mb, tearoff=0)
+    for area, txt in (("inventory", "In inventory"), ("stash", "In stash")):
+        menu.add_command(label=txt, command=lambda a=area: _do_find(owner, label, xk, yk, a))
+    mb.configure(menu=menu)
+    mb.grid(row=row, column=6, padx=(6, 0))
+    return mb
+
+
+def _do_find(owner, label, xk, yk, area):
+    top = owner.winfo_toplevel()
+    name = label.split("|")[0]
+    m_ = re.search(r"(\d)(?:st|nd|rd|th)", label)
+    nth = int(m_.group(1)) if m_ else (int(re.search(r"(\d)_x$", xk).group(1)) if re.search(r"\d_x$", xk) else 1)
+    stash = owner.vars["stash_type"].get() if "stash_type" in owner.vars else "Currency tab"
+
+    def say(t, c):
+        try:
+            owner.pos_hint.config(text=t, foreground=c)
+        except Exception:
+            pass
+
+    def run():
+        try:
+            hits = find_icons(xk, area, stash)
+        except LookupError:
+            top.deiconify()
+            say(f"Pick the {name.lower()} once first so the app can learn what it looks like.", RED)
+            return
+        except Exception as ex:
+            top.deiconify()
+            say(f"Find failed: {ex}", RED)
+            return
+        top.deiconify()
+        if len(hits) < nth:
+            where = "inventory" if area == "inventory" else f"stash ({stash})"
+            say(f"Found {len(hits)} {name.lower()} in the {where}; needed #{nth}. Open the right tab or use Pick.", RED)
+            return
+        x, y = hits[nth - 1]
+        owner.vars[xk].set(x)
+        owner.vars[yk].set(y)
+        say(f"{name} set to ({x}, {y}) from the {area} ({len(hits)} found).", GREEN)
+
+    top.iconify()
+    top.after(500, run)
 
 
 class Tooltip:
@@ -2102,6 +2220,7 @@ class CraftTab(ttk.Frame):
         ttk.Entry(parent, textvariable=self.vars[yk], width=6).grid(row=row, column=4)
         ttk.Button(parent, text="Pick", width=6,
                    command=lambda: self._pick(label, xk, yk)).grid(row=row, column=5, padx=(10, 0))
+        add_find_menu(self, parent, row, label, xk, yk)
 
     def _pick(self, label, xk, yk, n=3):
         if n > 0:
@@ -2112,6 +2231,7 @@ class CraftTab(ttk.Frame):
             x, y = pyautogui.position()
             self.vars[xk].set(x)
             self.vars[yk].set(y)
+            learn_icon(xk, x, y)
             self.pos_hint.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
 
     def open_editor(self):
@@ -4427,6 +4547,7 @@ class HortiTab(ttk.Frame):
         ttk.Entry(parent, textvariable=self.vars[yk], width=6).grid(row=row, column=4)
         ttk.Button(parent, text="Pick", width=6,
                    command=lambda: self._pick(label, xk, yk)).grid(row=row, column=5, padx=(10, 0))
+        add_find_menu(self, parent, row, label, xk, yk)
 
     def _pick(self, label, xk, yk, n=3):
         if n > 0:
@@ -4437,6 +4558,7 @@ class HortiTab(ttk.Frame):
             x, y = pyautogui.position()
             self.vars[xk].set(x)
             self.vars[yk].set(y)
+            learn_icon(xk, x, y)
             self.pos_hint.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
 
     def _log(self, msg, color=TEXT):
@@ -6498,6 +6620,18 @@ class SettingsTab(ttk.Frame):
                                                                           sticky="w", pady=(10, 0))
         self.msg = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=520, justify="left")
         self.msg.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        cF, fF = app._card(root, "FINDING ORBS ON SCREEN")
+        cF.pack(fill="x", pady=(0, 12))
+        ttk.Label(fF, text="Stash tab type").grid(row=0, column=0, sticky="w", pady=4)
+        InfoIcon(fF, "Which kind of stash tab is open when you press Find > In stash on any position. It sets how "
+                     "far apart two matches must be, so one orb is never counted twice.").grid(row=0, column=1, padx=(6, 12))
+        ttk.Combobox(fF, textvariable=self.vars["stash_type"], values=list(STASH_TYPES), state="readonly",
+                     width=14).grid(row=0, column=2, sticky="w")
+        ttk.Label(fF, style="Muted.TLabel", wraplength=520, justify="left",
+                  text="How it works: Pick an orb once (the app remembers what it looks like), then use Find next to "
+                       "that row to locate it in your inventory or the open stash tab. Annulment and Exalted stacks 2 "
+                       "and 3 reuse the first stack's look. Pick always still works."
+                  ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ttk.Label(f1, style="Muted.TLabel", wraplength=520, justify="left",
                   text="Click Change, then press the key you want. Esc cancels. Avoid keys the game uses. "
                        "The keys work while the game is in front.").grid(
@@ -7124,6 +7258,7 @@ class App(tk.Tk):
         ttk.Button(parent, text="Pick", width=6,
                    command=lambda: self.pick_position(label, xk, yk)
                    ).grid(row=row, column=5, padx=(10, 0))
+        add_find_menu(self, parent, row, label, xk, yk)
 
     SPIN_TIPS = {
         "max_rolls": "How many Chaos orbs to spend before pausing for a new batch (single map), or per run.",
@@ -7570,6 +7705,7 @@ class App(tk.Tk):
             x, y = pyautogui.position()
             self.vars[xk].set(x)
             self.vars[yk].set(y)
+            learn_icon(xk, x, y)
             self.pos_hint.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
 
     # ---------- hotkey ----------
