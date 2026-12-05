@@ -876,7 +876,7 @@ def _icon_file(xk):
     return os.path.join(ICON_DIR, re.sub(r"_x(\d?)$", r"\1", xk) + ".png")
 
 
-def learn_icon(xk, x, y, half=16):
+def learn_icon(xk, x, y, half=20):
     """Remember what is under the cursor when a position is Picked, so Find can locate it later."""
     try:
         os.makedirs(ICON_DIR, exist_ok=True)
@@ -901,6 +901,51 @@ def _game_rect():
     return 0, 0, w, h
 
 
+def match_template(shot, tmpl, thr=12.0):
+    """Centres where tmpl (grayscale) appears in shot. Brightness is normalised per window, so the
+    hover highlight under a picked item does not stop it matching. Pure Pillow (no OpenCV or numpy)."""
+    from PIL import ImageChops, ImageStat
+    ds = max(1, round(tmpl.width / 18))
+    if ds > 1:
+        shot = shot.resize((shot.width // ds, shot.height // ds))
+        tmpl = tmpl.resize((tmpl.width // ds, tmpl.height // ds))
+    tw, th = tmpl.size
+    lut_cache = {}
+
+    def norm(w):
+        m = int(ImageStat.Stat(w).mean[0])
+        lut = lut_cache.get(m)
+        if lut is None:
+            lut = lut_cache[m] = [max(0, min(255, v - m + 128)) for v in range(256)]
+        return w.point(lut)
+
+    tn = norm(tmpl)
+
+    def score(x, y):
+        return ImageStat.Stat(ImageChops.difference(norm(shot.crop((x, y, x + tw, y + th))), tn)).mean[0]
+
+    step = 2
+    coarse = []
+    for y in range(0, shot.height - th, step):
+        for x in range(0, shot.width - tw, step):
+            sc = score(x, y)
+            if sc < thr * 1.6:
+                coarse.append((sc, x, y))
+    coarse.sort()
+    keep = []
+    for sc, x, y in coarse:
+        if all(abs(x - a) > tw or abs(y - b) > th for _, a, b in keep):
+            best = (sc, x, y)
+            for yy in range(max(0, y - step), min(shot.height - th, y + step) + 1):
+                for xx in range(max(0, x - step), min(shot.width - tw, x + step) + 1):
+                    v = score(xx, yy)
+                    if v < best[0]:
+                        best = (v, xx, yy)
+            if best[0] < thr:
+                keep.append(best)
+    return [((x + tw / 2) * ds, (y + th / 2) * ds) for _, x, y in keep]
+
+
 def find_icons(xk, area, stash_type="Currency tab"):
     """Screen positions of the icon learned for xk inside the game window's inventory (right side) or
     stash (left side). Sorted top-to-bottom, then left-to-right. Raises LookupError if nothing was learned."""
@@ -915,19 +960,13 @@ def find_icons(xk, area, stash_type="Currency tab"):
     else:
         reg = (gx, gy + int(gh * 0.08), int(gw * 0.52), int(gh * 0.80))
         gap = gh * _STASH_CELL.get(stash_type, 0.03)
-    hits = []
-    for conf in (0.9, 0.8, None):
-        try:
-            kw = {"grayscale": True, "region": reg}
-            if conf:
-                kw["confidence"] = conf
-            hits = [pyautogui.center(b) for b in pyautogui.locateAllOnScreen(f, **kw)]
-        except NotImplementedError:
-            continue                    # no OpenCV: fall through to the exact match
-        except Exception:
-            hits = []
-        if hits:
-            break
+    try:
+        from PIL import Image
+        tmpl = Image.open(f).convert("L")
+        shot = pyautogui.screenshot(region=reg).convert("L")
+    except Exception as ex:
+        raise RuntimeError(f"could not capture the screen ({ex})")
+    hits = [(reg[0] + x, reg[1] + y) for x, y in match_template(shot, tmpl)]
     out = []
     for x, y in sorted(hits, key=lambda p: (round(p[1] / max(gap, 1)), p[0])):
         if all(abs(x - a) > gap * 0.6 or abs(y - b) > gap * 0.6 for a, b in out):
