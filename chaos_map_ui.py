@@ -1743,13 +1743,11 @@ class CraftTab(ttk.Frame):
         self.cpreset_box.bind("<<ComboboxSelected>>", self._on_preset_chosen)
         pbar = ttk.Frame(prow, style="Card.TFrame")
         pbar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        for _c in range(3):
-            pbar.columnconfigure(_c, weight=1, uniform="pb")
         for i, (text, cmd) in enumerate((("Save", self._save_preset), ("Save as...", self._save_preset_as),
                           ("Rename", self._rename_preset), ("Delete", self._delete_preset),
                           ("Export...", self._export_preset), ("Import...", self._import_preset))):
-            tipped(pbar, ttk.Button, PRESET_TIPS[text], text=text, command=cmd
-                   ).grid(row=i // 3, column=i % 3, sticky="ew", padx=(0, 4), pady=(0, 4))
+            tipped(pbar, ttk.Button, PRESET_TIPS[text], text=text, command=cmd, width=10
+                   ).grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 6), pady=(0, 4))
         ttk.Label(prow, text="Quick recipe", style="Muted.TLabel").grid(row=2, column=0, padx=(0, 8), pady=(6, 0))
         rbar = ttk.Frame(prow, style="Card.TFrame")
         rbar.grid(row=2, column=1, sticky="ew", pady=(6, 0))
@@ -9911,6 +9909,11 @@ def jewel_row_alive(cn, r, sub=""):
     return False
 
 
+def _strip_markup(t):
+    """Game data wraps keywords as [Key|Shown] or [Shown]; show only the readable part."""
+    return re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", t)
+
+
 def craft_data():
     """Decompress the embedded modifier sheet once. Returns (by_class, enchants)."""
     if not _craft_cache:
@@ -9919,6 +9922,9 @@ def craft_data():
         data = json.loads(zlib.decompress(base64.b64decode("".join(_CRAFT_DATA_B64))))
         by_class = {}
         for r in list(data["f"]) + CRAFT_EXTRA_ROWS:
+            for i in range(6, min(len(r), 10)):
+                if r[i] and isinstance(r[i][0], str) and "[" in r[i][0]:
+                    r[i] = [_strip_markup(r[i][0])] + list(r[i][1:])
             by_class.setdefault(data["classes"][r[0]], []).append(r)
         _craft_cache["by_class"] = by_class
         _craft_cache["ench"] = data.get("ench", {})
