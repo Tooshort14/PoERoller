@@ -901,15 +901,17 @@ def _game_rect():
     return 0, 0, w, h
 
 
-def match_template(shot, tmpl, thr=18.0):
-    """Centres where tmpl (grayscale) appears in shot. Brightness is normalised per window, so the
-    hover highlight under a picked item does not stop it matching. Pure Pillow (no OpenCV or numpy)."""
+def match_template(shot, tmpl, thr=14.0):
+    """Centres where tmpl appears in shot (both RGB or L). Brightness is normalised per window, so the
+    hover highlight under a picked item does not stop it matching, and the average colour must agree, so
+    a gold orb never passes for a blue one. Pure Pillow (no OpenCV or numpy)."""
     from PIL import ImageChops, ImageStat
-    ds = max(1, round(tmpl.width / 18))
+    ds = max(1, round(tmpl.width / 12))
     if ds > 1:
         shot = shot.resize((shot.width // ds, shot.height // ds))
         tmpl = tmpl.resize((tmpl.width // ds, tmpl.height // ds))
-    tw, th = tmpl.size
+    gs, gt = shot.convert("L"), tmpl.convert("L")
+    tw, th = gt.size
     lut_cache = {}
 
     def norm(w):
@@ -919,33 +921,38 @@ def match_template(shot, tmpl, thr=18.0):
             lut = lut_cache[m] = [max(0, min(255, v - m + 128)) for v in range(256)]
         return w.point(lut)
 
-    tn = norm(tmpl)
-    min_sd = ImageStat.Stat(tmpl).stddev[0] * 0.5       # flat or empty cells never count as a match
+    tn = norm(gt)
+    min_sd = ImageStat.Stat(gt).stddev[0] * 0.5         # flat or empty cells never count as a match
+    tcol = ImageStat.Stat(tmpl.convert("RGB")).mean
 
     def score(x, y):
-        w = shot.crop((x, y, x + tw, y + th))
+        w = gs.crop((x, y, x + tw, y + th))
         if ImageStat.Stat(w).stddev[0] < min_sd:
             return 99.0
         return ImageStat.Stat(ImageChops.difference(norm(w), tn)).mean[0]
 
+    def colour_ok(x, y):
+        c = ImageStat.Stat(shot.convert("RGB").crop((x, y, x + tw, y + th))).mean
+        return all(abs(c[i] - tcol[i]) < 28 for i in range(3))
+
     step = 2
     coarse = []
-    for y in range(0, shot.height - th, step):
-        for x in range(0, shot.width - tw, step):
+    for y in range(0, gs.height - th, step):
+        for x in range(0, gs.width - tw, step):
             sc = score(x, y)
-            if sc < thr * 1.6:
+            if sc < thr * 1.5:
                 coarse.append((sc, x, y))
     coarse.sort()
     keep = []
     for sc, x, y in coarse:
         if all(abs(x - a) > tw or abs(y - b) > th for _, a, b in keep):
             best = (sc, x, y)
-            for yy in range(max(0, y - step), min(shot.height - th, y + step) + 1):
-                for xx in range(max(0, x - step), min(shot.width - tw, x + step) + 1):
+            for yy in range(max(0, y - step), min(gs.height - th, y + step) + 1):
+                for xx in range(max(0, x - step), min(gs.width - tw, x + step) + 1):
                     v = score(xx, yy)
                     if v < best[0]:
                         best = (v, xx, yy)
-            if best[0] < thr:
+            if best[0] < thr and colour_ok(best[1], best[2]):
                 keep.append(best)
     return [((x + tw / 2) * ds, (y + th / 2) * ds) for _, x, y in keep]
 
@@ -962,12 +969,12 @@ def find_icons(xk, area, stash_type="Currency tab"):
         reg = (gx + int(gw * 0.70), gy + int(gh * 0.48), int(gw * 0.30), int(gh * 0.50))
         gap = gh * 0.035
     else:
-        reg = (gx, gy + int(gh * 0.08), int(gw * 0.52), int(gh * 0.80))
+        reg = (gx, gy + int(gh * 0.08), int(gw * 0.30), int(gh * 0.66))
         gap = gh * _STASH_CELL.get(stash_type, 0.03)
     try:
         from PIL import Image
-        tmpl = Image.open(f).convert("L")
-        shot = pyautogui.screenshot(region=reg).convert("L")
+        tmpl = Image.open(f).convert("RGB")
+        shot = pyautogui.screenshot(region=reg).convert("RGB")
     except Exception as ex:
         raise RuntimeError(f"could not capture the screen ({ex})")
     hits = [(reg[0] + x, reg[1] + y) for x, y in match_template(shot, tmpl)]
