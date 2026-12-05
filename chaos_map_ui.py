@@ -959,7 +959,7 @@ def find_icons(xk, area, stash_type="Currency tab"):
         raise LookupError("learn")
     gx, gy, gw, gh = _game_rect()
     if area == "inventory":
-        reg = (gx + int(gw * 0.52), gy + int(gh * 0.30), int(gw * 0.48), int(gh * 0.70))
+        reg = (gx + int(gw * 0.70), gy + int(gh * 0.48), int(gw * 0.30), int(gh * 0.50))
         gap = gh * 0.035
     else:
         reg = (gx, gy + int(gh * 0.08), int(gw * 0.52), int(gh * 0.80))
@@ -1002,18 +1002,27 @@ def _do_find(owner, label, xk, yk, area):
         except Exception:
             pass
 
+    def back():
+        top.deiconify()
+        top.lift()
+        try:
+            top.attributes("-topmost", True)
+            top.after(400, lambda: top.attributes("-topmost", bool(owner.vars["on_top"].get())))
+        except Exception:
+            pass
+
     def run():
         try:
             hits = find_icons(xk, area, stash)
         except LookupError:
-            top.deiconify()
+            back()
             say(f"Pick the {name.lower()} once first so the app can learn what it looks like.", RED)
             return
         except Exception as ex:
-            top.deiconify()
+            back()
             say(f"Find failed: {ex}", RED)
             return
-        top.deiconify()
+        back()
         if len(hits) < nth:
             where = "inventory" if area == "inventory" else f"stash ({stash})"
             say(f"Found {len(hits)} {name.lower()} in the {where}; needed #{nth}. Open the right tab or use Pick.", RED)
