@@ -901,7 +901,7 @@ def _game_rect():
     return 0, 0, w, h
 
 
-def match_template(shot, tmpl, thr=12.0):
+def match_template(shot, tmpl, thr=18.0):
     """Centres where tmpl (grayscale) appears in shot. Brightness is normalised per window, so the
     hover highlight under a picked item does not stop it matching. Pure Pillow (no OpenCV or numpy)."""
     from PIL import ImageChops, ImageStat
@@ -920,9 +920,13 @@ def match_template(shot, tmpl, thr=12.0):
         return w.point(lut)
 
     tn = norm(tmpl)
+    min_sd = ImageStat.Stat(tmpl).stddev[0] * 0.5       # flat or empty cells never count as a match
 
     def score(x, y):
-        return ImageStat.Stat(ImageChops.difference(norm(shot.crop((x, y, x + tw, y + th))), tn)).mean[0]
+        w = shot.crop((x, y, x + tw, y + th))
+        if ImageStat.Stat(w).stddev[0] < min_sd:
+            return 99.0
+        return ImageStat.Stat(ImageChops.difference(norm(w), tn)).mean[0]
 
     step = 2
     coarse = []
