@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 (beta)
 - Craft planner: clearer wording. The no-fossil baseline is now "Chaos Orbs" (reroll the Rare with Chaos Orbs, no fossils) and fossil options read "Put X + Y in a 2-socket resonator, and use it on the item".
 
 ## 1.2.0 (beta)
