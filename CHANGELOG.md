@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Craft planner: clearer wording. The no-fossil baseline is now "Chaos Orbs" (reroll the Rare with Chaos Orbs, no fossils) and fossil options read "Put X + Y in a 2-socket resonator, and use it on the item".
+
 ## 1.2.0 (beta)
 - **Odds, Cost & regex...** is the new name of the "Odds and cost..." button on the Horticrafting and Essence tabs, so the regex builder is easy to find.
 - Odds windows: the Clear all and Paste item buttons are no longer cut off in a narrow window, and a 0% result with several stats ticked now says to press Clear all (hidden Want marks from an earlier item made results impossible).

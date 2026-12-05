@@ -11307,8 +11307,9 @@ def run_plan(j, progress=None):
 
     def fossil_text(c):
         if not c:
-            return "Chaos Orb spam (no fossils)"
-        return f"{len(c)}-socket resonator with " + " + ".join(n.replace(" Fossil", "") for n in c)
+            return "Reroll the Rare with Chaos Orbs, no fossils, until it has your stats"
+        return (f"Put {' + '.join(n.replace(' Fossil', '') for n in c)} in a {len(c)}-socket resonator, "
+                "and use it on the item")
 
     reforges = [(i, c) for i, c in enumerate(HORTI_CRAFTS) if c["model"] and c["model"][0] == "reforge"]
     cn, ci, vi = j["cn"], j["ci"], j["vi"]
@@ -11376,8 +11377,10 @@ def run_plan(j, progress=None):
             if j.get("fix"):
                 sim(fossil_pool(pool, c) if c else pool, "chaos", fx=True)
                 fxr = sim.last
-            add("Fossil", fossil_text(c), p, ac,
-                [f"{nm}: {fossil_effect_text(nm)}" for nm in c], fxr=fxr)
+            add("Fossil" if c else "Chaos Orbs", fossil_text(c), p, ac,
+                [f"{nm}: {fossil_effect_text(nm)}" for nm in c] if c else
+                ["Each Chaos Orb rerolls the whole item at random, so this is the plain baseline the other "
+                 "methods are compared against."], fxr=fxr)
     # --- fracture first, then craft the rest
     if use.get("fracture", True) and not fixed_frac and F is not None:
         kd1 = {k: w for k, w in kd.items() if k >= 4}
@@ -12112,8 +12115,8 @@ class PlannerTab(ttk.Frame):
             return
         priced = [o for o in opts if o["exp"] is not None]
         best = priced[0] if priced else opts[0]
-        verb = {"Fossil": "Use fossils: ", "Horticrafting": "Use Horticrafting: ", "Essence": "Use the essence: ",
-                "Fracture route": ""}[best["cat"]]
+        verb = {"Fossil": "Use fossils. ", "Chaos Orbs": "Just use Chaos Orbs. ", "Horticrafting": "Use Horticrafting: ",
+                "Essence": "Use the essence: ", "Fracture route": ""}[best["cat"]]
         self.big.config(text=f"Your best bet: {verb}{best['title']}")
         if job.get("frac"):
             lines.append((f"Starting from your item with \"{job['labels'].get(job['frac'], 'a mod')}\" fractured "
