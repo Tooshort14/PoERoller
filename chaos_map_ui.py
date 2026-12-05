@@ -1003,14 +1003,11 @@ def _do_find(owner, label, xk, yk, area):
             pass
 
     def back():
-        top.deiconify()
-        top.lift()
         try:
-            top.attributes("-topmost", True)
-            top.after(400, lambda: top.attributes("-topmost", bool(owner.vars["on_top"].get())))
+            top.attributes("-alpha", 1.0)
         except Exception:
-            pass
-
+            top.deiconify()
+        top.lift()
     def run():
         try:
             hits = find_icons(xk, area, stash)
@@ -1032,7 +1029,15 @@ def _do_find(owner, label, xk, yk, area):
         owner.vars[yk].set(y)
         say(f"{name} set to ({x}, {y}) from the {area} ({len(hits)} found).", GREEN)
 
-    top.iconify()
+    say(f"Looking for the {name.lower()} on screen... the window is invisible for a few seconds.", ACCENT)
+    try:
+        owner.update_idletasks()
+    except Exception:
+        pass
+    try:
+        top.attributes("-alpha", 0.0)       # invisible, but never leaves the front or loses focus
+    except Exception:
+        top.iconify()
     top.after(500, run)
 
 
