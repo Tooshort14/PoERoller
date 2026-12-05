@@ -6622,16 +6622,16 @@ class SettingsTab(ttk.Frame):
         self.msg.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
         cF, fF = app._card(root, "FINDING ORBS ON SCREEN")
         cF.pack(fill="x", pady=(0, 12))
-        ttk.Label(fF, text="Stash tab type").grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Label(fF, text="Stash tab type").grid(row=1, column=0, sticky="w", pady=4)
         InfoIcon(fF, "Which kind of stash tab is open when you press Find > In stash on any position. It sets how "
-                     "far apart two matches must be, so one orb is never counted twice.").grid(row=0, column=1, padx=(6, 12))
+                     "far apart two matches must be, so one orb is never counted twice.").grid(row=1, column=1, padx=(6, 12))
         ttk.Combobox(fF, textvariable=self.vars["stash_type"], values=list(STASH_TYPES), state="readonly",
-                     width=14).grid(row=0, column=2, sticky="w")
+                     width=14).grid(row=1, column=2, sticky="w")
         ttk.Label(fF, style="Muted.TLabel", wraplength=520, justify="left",
                   text="How it works: Pick an orb once (the app remembers what it looks like), then use Find next to "
                        "that row to locate it in your inventory or the open stash tab. Annulment and Exalted stacks 2 "
                        "and 3 reuse the first stack's look. Pick always still works."
-                  ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
+                  ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ttk.Label(f1, style="Muted.TLabel", wraplength=520, justify="left",
                   text="Click Change, then press the key you want. Esc cancels. Avoid keys the game uses. "
                        "The keys work while the game is in front.").grid(
