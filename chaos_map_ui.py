@@ -977,7 +977,16 @@ def find_icons(xk, area, stash_type="Currency tab"):
         shot = pyautogui.screenshot(region=reg).convert("RGB")
     except Exception as ex:
         raise RuntimeError(f"could not capture the screen ({ex})")
-    hits = [(reg[0] + x, reg[1] + y) for x, y in match_template(shot, tmpl)]
+    # The stash draws orbs a little smaller than the inventory (where the icon was learned), and the exact
+    # ratio depends on the stash tab and the game's UI scale, so try a few sizes; stop at the first that hits.
+    scales = (1.0,) if area == "inventory" else (0.87, 0.78, 0.95, 0.70, 1.0, 1.10)
+    found = []
+    for sc in scales:
+        t = tmpl if sc == 1.0 else tmpl.resize((max(12, round(tmpl.width * sc)), max(12, round(tmpl.height * sc))))
+        found = match_template(shot, t)
+        if found:
+            break
+    hits = [(reg[0] + x, reg[1] + y) for x, y in found]
     out = []
     for x, y in sorted(hits, key=lambda p: (round(p[1] / max(gap, 1)), p[0])):
         if all(abs(x - a) > gap * 0.6 or abs(y - b) > gap * 0.6 for a, b in out):
