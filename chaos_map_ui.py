@@ -47,16 +47,17 @@ def _guarded_click(*a, **k):
 
 pyautogui.click = _guarded_click
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-06a"
+WHATS_NEW_ID = "2026-12-06b"
 WHATS_NEW = [
     ("Map tools", [
         "Map Regex Builder: a new Currency / more column shows each modifier's more-currency, maps, scarabs or threads bonus.",
         "Map Regex Builder: the category dropdown now has Highest currency, Highest atlas drops, Highest rarity and "
         "Highest pack size, which list only the modifiers with the biggest bonus.",
-        "Map chaos tab: Only maps with exactly N prefixes / N suffixes. Counts affixes while rolling, so it works in "
-        "the Roller only (not in the stash search box). It reads maps with Ctrl+Alt+C.",
+        "Map chaos tab: Needs at least N open prefixes / N open suffixes. Counts open slots (3 minus the affixes "
+        "on the map) while rolling, so it works in the Roller only (not in the stash search box). It reads maps "
+        "with Ctrl+Alt+C.",
     ]),
     ("Find: locate orbs on screen", [
         "Every Pick now has a Find menu beside it: In inventory or In stash. The app remembers what the orb looked "
