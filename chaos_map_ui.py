@@ -232,7 +232,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "stash_type": "Currency tab", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -461,6 +461,27 @@ def craft_match_text(text):
         if take and t and not (t.startswith("(") and t.endswith(")")):
             out.append(t)
     return "\n".join(out)
+
+
+def affix_counts(text):
+    """(prefixes, suffixes) on an item copied with Ctrl+Alt+C, or None when the text has no affix headers."""
+    if not has_adv_text(text):
+        return None
+    return (len(re.findall(r"^\{[^}\n]*Prefix Modifier", text, re.M)),
+            len(re.findall(r"^\{[^}\n]*Suffix Modifier", text, re.M)))
+
+
+def affix_ok(text, pre, suf):
+    """True when the item has exactly `pre` prefixes and `suf` suffixes. 'Any' (or blank) ignores that side.
+    Returns None when a count is wanted but the text has no affix headers."""
+    want_p = str(pre).strip().isdigit()
+    want_s = str(suf).strip().isdigit()
+    if not (want_p or want_s):
+        return True
+    c = affix_counts(text)
+    if c is None:
+        return None
+    return (not want_p or c[0] == int(pre)) and (not want_s or c[1] == int(suf))
 
 
 def has_adv_text(text):
@@ -7194,6 +7215,20 @@ class App(tk.Tk):
             row=3, column=4, sticky="e", pady=(8, 0), padx=(0, 6))
         tipped(f3, ttk.Button, 'Saves positions and options now. They are also saved automatically when you close the program.', text="Save settings", command=self._save_config).grid(
             row=3, column=5, sticky="e", pady=(8, 0))
+        arow = ttk.Frame(f3, style="Card.TFrame")
+        arow.grid(row=5, column=0, columnspan=6, sticky="w", pady=(8, 0))
+        ttk.Label(arow, text="Only maps with exactly", style="Muted.TLabel").pack(side="left")
+        for var, word in (("m_pre", "prefixes"), ("m_suf", "suffixes")):
+            cb = ttk.Combobox(arow, textvariable=self.vars[var], state="readonly", width=5,
+                              values=["Any", "0", "1", "2", "3"])
+            cb.pack(side="left", padx=(8, 4))
+            Tooltip(cb, f"Only stop on maps with exactly this many {word}. Any ignores it.")
+            ttk.Label(arow, text=word, style="Muted.TLabel").pack(side="left")
+        info = ttk.Label(arow, text="\u24d8", style="Muted.TLabel")
+        info.pack(side="left", padx=(8, 0))
+        Tooltip(info, "Counts prefixes and suffixes, which the stash search box cannot do, so it only works in the "
+                      "Roller. When it is on, maps are read with Ctrl+Alt+C (turn on advanced item descriptions in "
+                      "the game if the count is never found). It is added to your regex terms: a map must match both.")
         self._check_regex()
 
         # live status
@@ -7780,6 +7815,18 @@ class App(tk.Tk):
         self._log("Clipboard test:", BLUE)
         for r, ok in zip(raw, results):
             self._log(f"  {'PASS' if ok else 'FAIL'}  {r}", GREEN if ok else RED)
+        pre, suf = self.vars["m_pre"].get(), self.vars["m_suf"].get()
+        if str(pre).isdigit() or str(suf).isdigit():
+            ac = affix_ok(text, pre, suf)
+            c = affix_counts(text)
+            label = f"exactly {pre} prefixes, {suf} suffixes".replace("exactly Any", "any")
+            if ac is None:
+                self._log("  FAIL  prefix / suffix count: no affix headers in this text (copy with Ctrl+Alt+C)", RED)
+                results.append(False)
+            else:
+                self._log(f"  {'PASS' if ac else 'FAIL'}  {label}  (item has {c[0]} prefixes, {c[1]} suffixes)",
+                          GREEN if ac else RED)
+                results.append(bool(ac))
         self._log("=> MATCH" if all(results) else "=> no match", ACCENT if all(results) else MUTED)
 
     def pick_position(self, label, xk, yk, n=3):
@@ -8072,6 +8119,7 @@ class App(tk.Tk):
                 "slots": (set(self.selected) if self.vars["use_selection"].get()
                           else set(self.cells)),
                 "debug": bool(self.vars["debug_log"].get()),
+                "pre": str(self.vars["m_pre"].get()), "suf": str(self.vars["m_suf"].get()),
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -8178,6 +8226,8 @@ class App(tk.Tk):
                              duration=random.uniform(0.05, 0.12))
 
         prev = {"text": None, "pos": None}   # last item read, to catch stale copies
+        need_counts = any(str(cfg.get(k, "Any")).strip().isdigit() for k in ("pre", "suf"))
+        warned = {"adv": False}
 
         def read_item(pos):
             pyperclip.copy("")
@@ -8185,9 +8235,12 @@ class App(tk.Tk):
             # The game needs a moment to register the hover. Copying sooner returns the
             # PREVIOUS slot's item, which showed up as false matches.
             self._sleep(max(0.1, random.uniform(dmin, dmax)))
-            pyautogui.hotkey("ctrl", "c")
+            if need_counts:
+                press_copy(True)
+            else:
+                pyautogui.hotkey("ctrl", "c")
             text = ""
-            end = time.time() + 0.6
+            end = time.time() + (0.9 if need_counts else 0.6)
             while time.time() < end and not self.stop_event.is_set():
                 self._sleep(0.03)
                 text = pyperclip.paste()
@@ -8204,7 +8257,16 @@ class App(tk.Tk):
             pyautogui.click(button="left"); wait()
 
         def matches(text):
-            return all(t.search(text) for t in terms)
+            if not all(t.search(text) for t in terms):
+                return False
+            ok = affix_ok(text, cfg.get("pre", "Any"), cfg.get("suf", "Any"))
+            if ok is None:
+                if not warned["adv"]:
+                    warned["adv"] = True
+                    q.put(("log", "Prefix / suffix count is on, but the item text has no affix headers. Turn on "
+                                  "advanced item descriptions in the game options (Ctrl+Alt+C).", RED))
+                return False
+            return ok
 
         current = {"cell": None}   # slot being worked on, shown as the paused tile
         cfg_focus = [bool(self.vars["focus_guard"].get())]
@@ -9582,19 +9644,21 @@ class MapRegexBuilder(tk.Toplevel):
         bar.columnconfigure(0, weight=1)
         ttk.Entry(bar, textvariable=self.search_var).grid(row=0, column=0, sticky="ew", padx=(0, 8))
         self.cat_box = ttk.Combobox(bar, textvariable=self.cat_var, state="readonly", width=20,
-                                    values=["All categories"] + self._categories() + ["Prefixes only", "Suffixes only", "Selected only", "poedb only"])
+                                    values=self._cat_values())
         self.cat_box.grid(row=0, column=1)
         self.cat_box.bind("<<ComboboxSelected>>", lambda e: self._refresh_list())
 
-        self.tree = ttk.Treeview(lf, columns=("state", "danger", "drops", "mod"), show="headings",
+        self.tree = ttk.Treeview(lf, columns=("state", "danger", "drops", "more", "mod"), show="headings",
                                  selectmode="extended", height=12)
         self.tree.heading("state", text="Pick")
         self.tree.heading("danger", text="Danger")
         self.tree.heading("drops", text="Drops % (atlas/rar/pack)")
+        self.tree.heading("more", text="Currency / more found")
         self.tree.heading("mod", text="Modifier")
         self.tree.column("state", width=60, anchor="center", stretch=False)
         self.tree.column("danger", width=84, anchor="center", stretch=False)
         self.tree.column("drops", width=150, anchor="center", stretch=False)
+        self.tree.column("more", width=150, anchor="center", stretch=False)
         self.tree.column("mod", width=330, anchor="w")
         self.tree.tag_configure("avoid", foreground=RED)
         self.tree.tag_configure("want", foreground=GREEN)
@@ -9702,6 +9766,25 @@ class MapRegexBuilder(tk.Toplevel):
 
     _SECTIONS = (("prefix", "PREFIXES"), ("suffix", "SUFFIXES"), ("other", "OTHER (not in the poedb tables)"))
 
+    # Dropdown choices that show only the modifiers with the biggest bonus (the top two values), best first.
+    _HIGHEST = {"Highest currency": "currency", "Highest atlas drops": "atlas",
+                "Highest rarity": "rarity", "Highest pack size": "pack"}
+
+    def _cat_values(self):
+        return (["All categories"] + self._categories()
+                + ["Prefixes only", "Suffixes only", "Selected only", "poedb only"] + list(self._HIGHEST))
+
+    @staticmethod
+    def _bonus_of(m, what):
+        best = 0
+        for a in m["affixes"]:
+            at, ra, pk = a["bonus"]
+            v = {"atlas": at, "rarity": ra, "pack": pk}.get(what)
+            if v is None:
+                v = a.get("more", {}).get("currency", 0)
+            best = max(best, v)
+        return best
+
     @staticmethod
     def _affix_section(aff):
         return "suffix" if "suffix" in aff["kind"].lower() else "prefix"
@@ -9716,7 +9799,14 @@ class MapRegexBuilder(tk.Toplevel):
         if affs:
             a, r, p = affs[0]["bonus"]
             drops = f"+{a} / +{r} / +{p}"
-        return (label, self._stars(m["danger"]), drops, m["text"].replace("#", "X"))
+        more = "-"
+        for a_ in affs:                  # Tier 17 modifiers add 'more currency / maps / scarabs / threads'
+            if a_.get("more"):
+                order = ("currency", "maps", "scarabs", "threads")
+                items = sorted(a_["more"].items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 9)
+                more = ", ".join(f"{k.title()} +{v}%" for k, v in items)
+                break
+        return (label, self._stars(m["danger"]), drops, more, m["text"].replace("#", "X"))
 
     def _refresh_list(self):
         for iid in self.tree.get_children():
@@ -9727,14 +9817,22 @@ class MapRegexBuilder(tk.Toplevel):
         order = {c: i for i, c in enumerate(self._categories())}
         shown = sorted(self.mods, key=lambda m: (order.get(m["category"], 99), -m["danger"], m["text"]))
         groups = {"prefix": [], "suffix": [], "other": []}
+        hi = self._HIGHEST.get(cat)
+        top = set()
+        if hi:
+            vals = {self._bonus_of(m, hi) for m in shown
+                    if not q or words_match(q, m["text"], m["explain"])}
+            top = set(sorted((v for v in vals if v > 0), reverse=True)[:2])
         for m in shown:
+            if hi and self._bonus_of(m, hi) not in top:
+                continue
             if cat == "Selected only":
                 if m["key"] not in self.state_of:
                     continue
             elif cat == "poedb only":
                 if m["source"] not in ("poedb", "imported"):
                     continue
-            elif cat not in ("All categories", "", "Prefixes only", "Suffixes only") and m["category"] != cat:
+            elif cat not in ("All categories", "", "Prefixes only", "Suffixes only") and not hi and m["category"] != cat:
                 continue
             if q and not words_match(q, m["text"], m["explain"]):
                 continue
@@ -9750,7 +9848,9 @@ class MapRegexBuilder(tk.Toplevel):
             rows = groups[sec]
             if not rows:
                 continue
-            self.tree.insert("", "end", iid=f"h_{sec}", values=("", "", "", f"{title}  ({len(rows)})"),
+            if hi:
+                rows.sort(key=lambda m: -self._bonus_of(m, hi))
+            self.tree.insert("", "end", iid=f"h_{sec}", values=("", "", "", "", f"{title}  ({len(rows)})"),
                              tags=("header",))
             for m in rows:
                 iid = f"m{n}"
@@ -9996,7 +10096,7 @@ class MapRegexBuilder(tk.Toplevel):
                     self.app.custom_mods.append({"text": to_template(ln), "danger": 2,
                                                  "explain": LEARNED_NOTE})
                 self._rebuild_database()
-                self.cat_box.config(values=["All categories"] + self._categories() + ["Prefixes only", "Suffixes only", "Selected only", "poedb only"])
+                self.cat_box.config(values=self._cat_values())
                 self._refresh_list()
                 self._regenerate()
                 self.app._save_config(quiet=True)
@@ -10037,8 +10137,7 @@ class MapRegexBuilder(tk.Toplevel):
                     new.append(a)
             self.app.imported_affixes.extend(new)
             self._rebuild_database()
-            self.cat_box.config(values=["All categories"] + self._categories()
-                                + ["Prefixes only", "Suffixes only", "Selected only", "poedb only"])
+            self.cat_box.config(values=self._cat_values())
             self._refresh_list()
             self._regenerate()
             self.app._save_config(quiet=True)
