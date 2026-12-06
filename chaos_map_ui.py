@@ -240,7 +240,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -494,6 +494,63 @@ def affix_ok(text, pre, suf):
         return None
     return ((not want_p or MAX_AFFIX_SIDE - c[0] >= int(pre))
             and (not want_s or MAX_AFFIX_SIDE - c[1] >= int(suf)))
+
+
+def adv_mod_blocks(text):
+    """[(kind, text)] for each prefix / suffix modifier on a Ctrl+Alt+C copy; kind is 'prefix' or 'suffix'."""
+    blocks, kind, buf = [], None, []
+
+    def flush():
+        if kind and buf:
+            blocks.append((kind, "\n".join(buf)))
+    for line in (text or "").splitlines():
+        t = line.strip()
+        if t.startswith("{"):
+            flush()
+            buf = []
+            kind = ("prefix" if "Prefix Modifier" in t else "suffix" if "Suffix Modifier" in t else None)
+            continue
+        if t.startswith("--------"):
+            flush()
+            kind, buf = None, []
+            continue
+        if kind and t and not (t.startswith("(") and t.endswith(")")):
+            buf.append(t)
+    flush()
+    return blocks
+
+
+def wanted_counts(text, pieces):
+    """(wanted prefixes, wanted suffixes) on the item: each prefix / suffix counts once if any of the builder's
+    Want pieces matches its lines. None when the text has no affix headers."""
+    if not has_adv_text(text):
+        return None
+    rxs = []
+    for pc in pieces:
+        try:
+            rxs.append(re.compile(pc, re.IGNORECASE))
+        except re.error:
+            pass
+    n = {"prefix": 0, "suffix": 0}
+    for kind, body in adv_mod_blocks(text):
+        if any(r.search(body) for r in rxs):
+            n[kind] += 1
+    return n["prefix"], n["suffix"]
+
+
+def wanted_ok(text, pieces, wp, ws, mode):
+    """Checks 'at least wp wanted prefixes' / 'at least ws wanted suffixes' (Off = not used). Both used: Either
+    passes when one holds, Both needs both. None when the counts cannot be read."""
+    need_p, need_s = str(wp).strip().isdigit(), str(ws).strip().isdigit()
+    if not (need_p or need_s):
+        return True
+    c = wanted_counts(text, pieces)
+    if c is None:
+        return None
+    ok_p = c[0] >= int(wp) if need_p else None
+    ok_s = c[1] >= int(ws) if need_s else None
+    parts = [x for x in (ok_p, ok_s) if x is not None]
+    return all(parts) if (len(parts) == 1 or mode == "Both") else any(parts)
 
 
 def has_adv_text(text):
@@ -7239,6 +7296,26 @@ class App(tk.Tk):
             ttk.Label(arow, text=word, style="Muted.TLabel").pack(side="left")
         info = ttk.Label(arow, text="\u24d8", style="Muted.TLabel")
         info.pack(side="left", padx=(8, 0))
+        wrow = ttk.Frame(f3, style="Card.TFrame")
+        wrow.grid(row=6, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        ttk.Label(wrow, text="Wanted mods (from the builder): at least", style="Muted.TLabel").pack(side="left")
+        for var, word in (("m_wp", "prefixes"), ("m_ws", "suffixes")):
+            cb = ttk.Combobox(wrow, textvariable=self.vars[var], state="readonly", width=5, values=["Off", "1", "2", "3"])
+            cb.pack(side="left", padx=(8, 4))
+            Tooltip(cb, f"Only stop on maps with at least this many of the {word} you marked Want in the Map Regex "
+                        f"Builder. Off ignores it.")
+            ttk.Label(wrow, text=word, style="Muted.TLabel").pack(side="left")
+            if var == "m_wp":
+                mb = ttk.Combobox(wrow, textvariable=self.vars["m_wmode"], state="readonly", width=7,
+                                  values=["Either", "Both"])
+                mb.pack(side="left", padx=(10, 6))
+                Tooltip(mb, "Either: the map passes if it has enough wanted prefixes OR enough wanted suffixes. "
+                            "Both: it needs enough of each. Only matters when both boxes are set.")
+        winfo = ttk.Label(wrow, text="\u24d8", style="Muted.TLabel")
+        winfo.pack(side="left", padx=(8, 0))
+        Tooltip(winfo, "Counts how many of your Want modifiers each prefix / suffix on the map matches, which the stash "
+                       "search box cannot do, so it works in the Roller only. Maps are read with Ctrl+Alt+C while it is "
+                       "on. Mark the mods you want in the Regex builder first.")
         Tooltip(info, "Counts open prefix and suffix slots, which the stash search box cannot do, so it only works in the "
                       "Roller. When it is on, maps are read with Ctrl+Alt+C (turn on advanced item descriptions in "
                       "the game if the count is never found). It is added to your regex terms: a map must match both.")
@@ -7828,6 +7905,22 @@ class App(tk.Tk):
         self._log("Clipboard test:", BLUE)
         for r, ok in zip(raw, results):
             self._log(f"  {'PASS' if ok else 'FAIL'}  {r}", GREEN if ok else RED)
+        wp, ws, wmode = self.vars["m_wp"].get(), self.vars["m_ws"].get(), self.vars["m_wmode"].get()
+        if str(wp).isdigit() or str(ws).isdigit():
+            wpieces = list(self.builder_state.get("want_pieces", [])) if isinstance(self.builder_state, dict) else []
+            wc = wanted_counts(text, wpieces)
+            wk = wanted_ok(text, wpieces, wp, ws, wmode)
+            if not wpieces:
+                self._log("  FAIL  wanted mods: nothing is marked Want in the Regex builder", RED)
+                results.append(False)
+            elif wk is None:
+                self._log("  FAIL  wanted mod count: no affix headers in this text (copy with Ctrl+Alt+C)", RED)
+                results.append(False)
+            else:
+                self._log(f"  {'PASS' if wk else 'FAIL'}  wanted mods: at least {wp} prefixes {wmode.lower()} {ws} "
+                          f"suffixes  (item has {wc[0]} wanted prefixes, {wc[1]} wanted suffixes)",
+                          GREEN if wk else RED)
+                results.append(bool(wk))
         pre, suf = self.vars["m_pre"].get(), self.vars["m_suf"].get()
         if str(pre).isdigit() or str(suf).isdigit():
             ac = affix_ok(text, pre, suf)
@@ -8133,6 +8226,9 @@ class App(tk.Tk):
                           else set(self.cells)),
                 "debug": bool(self.vars["debug_log"].get()),
                 "pre": str(self.vars["m_pre"].get()), "suf": str(self.vars["m_suf"].get()),
+                "wp": str(self.vars["m_wp"].get()), "ws": str(self.vars["m_ws"].get()),
+                "wmode": str(self.vars["m_wmode"].get()),
+                "wpieces": list((self.builder_state or {}).get("want_pieces", [])) if isinstance(self.builder_state, dict) else [],
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -8239,7 +8335,7 @@ class App(tk.Tk):
                              duration=random.uniform(0.05, 0.12))
 
         prev = {"text": None, "pos": None}   # last item read, to catch stale copies
-        need_counts = any(str(cfg.get(k, "Any")).strip().isdigit() for k in ("pre", "suf"))
+        need_counts = any(str(cfg.get(k, "Any")).strip().isdigit() for k in ("pre", "suf", "wp", "ws"))
         warned = {"adv": False}
 
         def read_item(pos):
@@ -8273,10 +8369,13 @@ class App(tk.Tk):
             if not all(t.search(text) for t in terms):
                 return False
             ok = affix_ok(text, cfg.get("pre", "Any"), cfg.get("suf", "Any"))
+            if ok:
+                ok = wanted_ok(text, cfg.get("wpieces", []), cfg.get("wp", "Off"), cfg.get("ws", "Off"),
+                               cfg.get("wmode", "Either"))
             if ok is None:
                 if not warned["adv"]:
                     warned["adv"] = True
-                    q.put(("log", "Prefix / suffix count is on, but the item text has no affix headers. Turn on "
+                    q.put(("log", "A prefix / suffix count is on, but the item text has no affix headers. Turn on "
                                   "advanced item descriptions in the game options (Ctrl+Alt+C).", RED))
                 return False
             return ok
@@ -10033,6 +10132,15 @@ class MapRegexBuilder(tk.Toplevel):
         return (f"Self-test passed: catches all {len(avoid)} avoided modifier(s) and none of the "
                 f"other {len(self.by_key) - len(avoid)}.", "green")
 
+    def _want_pieces(self):
+        """One search piece per wanted modifier; the Map tab counts how many of them an item has."""
+        out = []
+        for k in sorted(k for k, v in self.state_of.items() if v == "want" and k in self.by_key):
+            chosen, _ = self.pieces.pick({k})
+            if chosen:
+                out.append(chosen[0])
+        return out
+
     def _save(self):
         try:
             self.app.builder_state = {
@@ -10041,6 +10149,7 @@ class MapRegexBuilder(tk.Toplevel):
                 "and": bool(self.want_and.get()), "opt10": bool(self.opt10.get()),
                 "short": bool(self.short_pieces.get()),
                 "nums": {k: v.get() for k, v in self.num_vars.items()},
+                "want_pieces": self._want_pieces(),
             }
             self.app._save_config(quiet=True)
         except Exception:
