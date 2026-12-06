@@ -7298,21 +7298,22 @@ class App(tk.Tk):
         info.pack(side="left", padx=(8, 0))
         wrow = ttk.Frame(f3, style="Card.TFrame")
         wrow.grid(row=6, column=0, columnspan=6, sticky="w", pady=(6, 0))
-        ttk.Label(wrow, text="Wanted mods (from the builder): at least", style="Muted.TLabel").pack(side="left")
+        ttk.Label(wrow, text="Wanted mods from the builder, at least:", style="Muted.TLabel").grid(
+            row=0, column=0, columnspan=8, sticky="w")
+        col = 0
         for var, word in (("m_wp", "prefixes"), ("m_ws", "suffixes")):
             cb = ttk.Combobox(wrow, textvariable=self.vars[var], state="readonly", width=5, values=["Off", "1", "2", "3"])
-            cb.pack(side="left", padx=(8, 4))
+            cb.grid(row=1, column=col, sticky="w", pady=(3, 0))
             Tooltip(cb, f"Only stop on maps with at least this many of the {word} you marked Want in the Map Regex "
                         f"Builder. Off ignores it.")
-            ttk.Label(wrow, text=word, style="Muted.TLabel").pack(side="left")
-            if var == "m_wp":
-                mb = ttk.Combobox(wrow, textvariable=self.vars["m_wmode"], state="readonly", width=7,
-                                  values=["Either", "Both"])
-                mb.pack(side="left", padx=(10, 6))
-                Tooltip(mb, "Either: the map passes if it has enough wanted prefixes OR enough wanted suffixes. "
-                            "Both: it needs enough of each. Only matters when both boxes are set.")
+            ttk.Label(wrow, text=word, style="Muted.TLabel").grid(row=1, column=col + 1, padx=(4, 10), pady=(3, 0))
+            col += 2
+        mb = ttk.Combobox(wrow, textvariable=self.vars["m_wmode"], state="readonly", width=7, values=["Either", "Both"])
+        mb.grid(row=1, column=col, sticky="w", pady=(3, 0))
+        Tooltip(mb, "Either: the map passes if it has enough wanted prefixes OR enough wanted suffixes. "
+                    "Both: it needs enough of each. Only matters when both boxes are set.")
         winfo = ttk.Label(wrow, text="\u24d8", style="Muted.TLabel")
-        winfo.pack(side="left", padx=(8, 0))
+        winfo.grid(row=1, column=col + 1, padx=(8, 0), pady=(3, 0))
         Tooltip(winfo, "Counts how many of your Want modifiers each prefix / suffix on the map matches, which the stash "
                        "search box cannot do, so it works in the Roller only. Maps are read with Ctrl+Alt+C while it is "
                        "on. Mark the mods you want in the Regex builder first.")
