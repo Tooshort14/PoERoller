@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 (beta)
+- Map Regex Builder: new **Currency / more** column (more currency, maps, scarabs or threads), and the category dropdown has **Highest currency / atlas drops / rarity / pack size** views that list only the biggest bonuses. The window is wider and the columns tidier.
+- Map chaos tab: **Only maps with exactly N prefixes / N suffixes** (Any, 0-3 each). Counted while rolling, so it works in the Roller only; maps are read with Ctrl+Alt+C while it is on.
+
 ## 1.3.0 (beta)
 - **Find** next to every Pick: locates the orb in your inventory or stash from what it looked like when you Picked it (Annulment and Exalted backup stacks included). Settings > Finding orbs on screen sets the stash tab type (Currency, Quad or Normal). The window goes invisible during the search and returns in front. Pick always still works.
 - Mod text no longer shows raw `[Key|Shown]` game markup.
