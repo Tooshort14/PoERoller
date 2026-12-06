@@ -478,9 +478,12 @@ def affix_counts(text):
             len(re.findall(r"^\{[^}\n]*Suffix Modifier", text, re.M)))
 
 
+MAX_AFFIX_SIDE = 3      # a Rare item has at most 3 prefixes and 3 suffixes
+
+
 def affix_ok(text, pre, suf):
-    """True when the item has exactly `pre` prefixes and `suf` suffixes. 'Any' (or blank) ignores that side.
-    Returns None when a count is wanted but the text has no affix headers."""
+    """True when the item has at least `pre` OPEN prefix slots and `suf` OPEN suffix slots (3 minus the ones it
+    has). 'Any' (or blank) ignores that side. Returns None when a count is wanted but the text has no affix headers."""
     want_p = str(pre).strip().isdigit()
     want_s = str(suf).strip().isdigit()
     if not (want_p or want_s):
@@ -488,7 +491,8 @@ def affix_ok(text, pre, suf):
     c = affix_counts(text)
     if c is None:
         return None
-    return (not want_p or c[0] == int(pre)) and (not want_s or c[1] == int(suf))
+    return ((not want_p or MAX_AFFIX_SIDE - c[0] >= int(pre))
+            and (not want_s or MAX_AFFIX_SIDE - c[1] >= int(suf)))
 
 
 def has_adv_text(text):
@@ -7224,16 +7228,17 @@ class App(tk.Tk):
             row=3, column=5, sticky="e", pady=(8, 0))
         arow = ttk.Frame(f3, style="Card.TFrame")
         arow.grid(row=5, column=0, columnspan=6, sticky="w", pady=(8, 0))
-        ttk.Label(arow, text="Only maps with exactly", style="Muted.TLabel").pack(side="left")
-        for var, word in (("m_pre", "prefixes"), ("m_suf", "suffixes")):
+        ttk.Label(arow, text="Needs at least", style="Muted.TLabel").pack(side="left")
+        for var, word in (("m_pre", "open prefixes"), ("m_suf", "open suffixes")):
             cb = ttk.Combobox(arow, textvariable=self.vars[var], state="readonly", width=5,
-                              values=["Any", "0", "1", "2", "3"])
+                              values=["Any", "1", "2", "3"])
             cb.pack(side="left", padx=(8, 4))
-            Tooltip(cb, f"Only stop on maps with exactly this many {word}. Any ignores it.")
+            Tooltip(cb, f"Only stop on maps with at least this many open {word} slots (a Rare map has 3 prefixes "
+                        f"and 3 suffixes in all). Any ignores it.")
             ttk.Label(arow, text=word, style="Muted.TLabel").pack(side="left")
         info = ttk.Label(arow, text="\u24d8", style="Muted.TLabel")
         info.pack(side="left", padx=(8, 0))
-        Tooltip(info, "Counts prefixes and suffixes, which the stash search box cannot do, so it only works in the "
+        Tooltip(info, "Counts open prefix and suffix slots, which the stash search box cannot do, so it only works in the "
                       "Roller. When it is on, maps are read with Ctrl+Alt+C (turn on advanced item descriptions in "
                       "the game if the count is never found). It is added to your regex terms: a map must match both.")
         self._check_regex()
@@ -7826,12 +7831,12 @@ class App(tk.Tk):
         if str(pre).isdigit() or str(suf).isdigit():
             ac = affix_ok(text, pre, suf)
             c = affix_counts(text)
-            label = f"exactly {pre} prefixes, {suf} suffixes".replace("exactly Any", "any")
+            label = f"at least {pre} open prefixes, {suf} open suffixes".replace("at least Any", "any")
             if ac is None:
                 self._log("  FAIL  prefix / suffix count: no affix headers in this text (copy with Ctrl+Alt+C)", RED)
                 results.append(False)
             else:
-                self._log(f"  {'PASS' if ac else 'FAIL'}  {label}  (item has {c[0]} prefixes, {c[1]} suffixes)",
+                self._log(f"  {'PASS' if ac else 'FAIL'}  {label}  (item has {c[0]} prefixes, {c[1]} suffixes: {MAX_AFFIX_SIDE - c[0]} / {MAX_AFFIX_SIDE - c[1]} open)",
                           GREEN if ac else RED)
                 results.append(bool(ac))
         self._log("=> MATCH" if all(results) else "=> no match", ACCENT if all(results) else MUTED)
