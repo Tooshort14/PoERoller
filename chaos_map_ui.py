@@ -8337,6 +8337,9 @@ class App(tk.Tk):
         prev = {"text": None, "pos": None}   # last item read, to catch stale copies
         need_counts = any(str(cfg.get(k, "Any")).strip().isdigit() for k in ("pre", "suf", "wp", "ws"))
         warned = {"adv": False}
+        if any(str(cfg.get(k, "Off")).strip().isdigit() for k in ("wp", "ws")) and not cfg.get("wpieces"):
+            q.put(("log", "The wanted prefix / suffix count is on, but no Want modifiers are saved. Open the Regex "
+                          "builder, mark the mods you want, then start again.", RED))
 
         def read_item(pos):
             pyperclip.copy("")
@@ -9706,6 +9709,7 @@ class MapRegexBuilder(tk.Toplevel):
             var.trace_add("write", self._on_var_change)
         self._refresh_list()
         self._regenerate()
+        self._save()          # keeps the Map tab's wanted-mod pieces in step with the Want list
         self.protocol("WM_DELETE_WINDOW", self._close)
 
     # ---------- data ----------
