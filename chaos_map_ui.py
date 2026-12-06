@@ -9563,7 +9563,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.app = app
         self.title("Map Regex Builder")
         self.configure(bg=BG)
-        fit_window(self, 1140, 990, 960, 560)
+        fit_window(self, 1300, 990, 1000, 560)
         try:
             self.attributes("-topmost", bool(app.vars["on_top"].get()))
         except Exception:
@@ -9652,14 +9652,14 @@ class MapRegexBuilder(tk.Toplevel):
                                  selectmode="extended", height=12)
         self.tree.heading("state", text="Pick")
         self.tree.heading("danger", text="Danger")
-        self.tree.heading("drops", text="Drops % (atlas/rar/pack)")
-        self.tree.heading("more", text="Currency / more found")
+        self.tree.heading("drops", text="Atlas / Rar / Pack %")
+        self.tree.heading("more", text="Currency / more")
         self.tree.heading("mod", text="Modifier")
-        self.tree.column("state", width=60, anchor="center", stretch=False)
-        self.tree.column("danger", width=84, anchor="center", stretch=False)
-        self.tree.column("drops", width=150, anchor="center", stretch=False)
-        self.tree.column("more", width=150, anchor="center", stretch=False)
-        self.tree.column("mod", width=330, anchor="w")
+        self.tree.column("state", width=52, anchor="center", stretch=False)
+        self.tree.column("danger", width=78, anchor="center", stretch=False)
+        self.tree.column("drops", width=128, anchor="center", stretch=False)
+        self.tree.column("more", width=132, anchor="center", stretch=False)
+        self.tree.column("mod", width=300, anchor="w")
         self.tree.tag_configure("avoid", foreground=RED)
         self.tree.tag_configure("want", foreground=GREEN)
         self.tree.tag_configure("header", foreground=ACCENT, background=CARD, font=("Segoe UI", 10, "bold"))
@@ -9775,9 +9775,11 @@ class MapRegexBuilder(tk.Toplevel):
                 + ["Prefixes only", "Suffixes only", "Selected only", "poedb only"] + list(self._HIGHEST))
 
     @staticmethod
-    def _bonus_of(m, what):
+    def _bonus_of(m, what, section=None):
         best = 0
         for a in m["affixes"]:
+            if section and MapRegexBuilder._affix_section(a) != section:
+                continue
             at, ra, pk = a["bonus"]
             v = {"atlas": at, "rarity": ra, "pack": pk}.get(what)
             if v is None:
@@ -9842,6 +9844,8 @@ class MapRegexBuilder(tk.Toplevel):
             elif cat == "Suffixes only":
                 secs &= {"suffix"}
             for sec in secs:
+                if hi and sec != "other" and self._bonus_of(m, hi, sec) not in top:
+                    continue
                 groups[sec].append(m)
         n = 0
         for sec, title in self._SECTIONS:
@@ -9849,7 +9853,7 @@ class MapRegexBuilder(tk.Toplevel):
             if not rows:
                 continue
             if hi:
-                rows.sort(key=lambda m: -self._bonus_of(m, hi))
+                rows.sort(key=lambda m: -self._bonus_of(m, hi, sec if sec != 'other' else None))
             self.tree.insert("", "end", iid=f"h_{sec}", values=("", "", "", "", f"{title}  ({len(rows)})"),
                              tags=("header",))
             for m in rows:
