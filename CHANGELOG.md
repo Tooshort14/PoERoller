@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 (beta)
+- **Find** next to every Pick: locates the orb in your inventory or stash from what it looked like when you Picked it (Annulment and Exalted backup stacks included). Settings > Finding orbs on screen sets the stash tab type (Currency, Quad or Normal). The window goes invisible during the search and returns in front. Pick always still works.
+- Mod text no longer shows raw `[Key|Shown]` game markup.
+- Alteration tab: tidier saved-craft button row.
+
 ## 1.2.1 (beta)
 - Craft planner: clearer wording. The no-fossil baseline is now "Chaos Orbs" (reroll the Rare with Chaos Orbs, no fossils) and fossil options read "Put X + Y in a 2-socket resonator, and use it on the item".
 

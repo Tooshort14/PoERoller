@@ -47,10 +47,22 @@ def _guarded_click(*a, **k):
 
 pyautogui.click = _guarded_click
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.3.0"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-04k"
+WHATS_NEW_ID = "2026-12-05a"
 WHATS_NEW = [
+    ("Find: locate orbs on screen", [
+        "Every Pick now has a Find menu beside it: In inventory or In stash. The app remembers what the orb looked "
+        "like when you Picked it and finds it for you, so you do not have to hover and Pick again.",
+        "Works for Annulment and Exalted backup stacks too (stacks 2 and 3 reuse the first stack's look).",
+        "Settings > Finding orbs on screen: choose your stash tab type (Currency, Quad or Normal).",
+        "Pick an orb once first; Pick always still works. Find suits orbs and other items whose art never changes.",
+        "The window turns invisible for a few seconds while it searches, then comes back in front.",
+    ]),
+    ("Fixes", [
+        "Mod lists no longer show raw game markup like [Key|Shown].",
+        "Alteration tab: the saved-craft buttons are tidier.",
+    ]),
     ("Safety and testing (Settings)", [
         "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
         "First-run checklist, Stop when spent (a chaos or divine budget), and Copy bug report.",
