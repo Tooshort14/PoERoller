@@ -10110,7 +10110,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.app = app
         self.title("Map Regex Builder")
         self.configure(bg=BG)
-        fit_window(self, 1300, 990, 1000, 560)
+        fit_window(self, 1300, 1200, 1000, 560)
         try:
             self.attributes("-topmost", bool(app.vars["on_top"].get()))
         except Exception:
@@ -10256,7 +10256,7 @@ class MapRegexBuilder(tk.Toplevel):
         dc, df = builder_card(right, "WHAT IT DOES")
         dc.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         df.columnconfigure(0, weight=1)
-        self.detail = self._textbox(df, 1, 0, height=5)
+        self.detail = self._textbox(df, 1, 0, height=4)
         self._tags(self.detail)
 
         nc, nf = builder_card(right, "STAT MINIMUMS  (leave blank to ignore)")
@@ -10290,15 +10290,22 @@ class MapRegexBuilder(tk.Toplevel):
         ec, ef = builder_card(right, "ESTIMATED CHAOS TO ROLL  (pick a tier in the box above the list)")
         ec.grid(row=3, column=0, sticky="ew", pady=(0, 10))
         ef.columnconfigure(0, weight=1)
+        mrow = ttk.Frame(ef, style="Card.TFrame")
+        mrow.grid(row=1, column=0, sticky="ew", pady=(0, 4))
+        ttk.Label(mrow, text="Wanted mods:", style="Muted.TLabel").pack(side="left")
+        ttk.Radiobutton(mrow, text="OR (any one)", value=False, variable=self.want_and,
+                        command=self._after_change).pack(side="left", padx=(6, 0))
+        ttk.Radiobutton(mrow, text="AND (all of them)", value=True, variable=self.want_and,
+                        command=self._after_change).pack(side="left", padx=(6, 0))
         orow = ttk.Frame(ef, style="Card.TFrame")
-        orow.grid(row=1, column=0, sticky="ew")
+        orow.grid(row=2, column=0, sticky="ew")
         ttk.Label(orow, text="Also needs at least", style="Muted.TLabel").pack(side="left")
         for var, word in ((self.odds_wp, "wanted prefixes"), (self.odds_ws, "wanted suffixes")):
             sp = ttk.Spinbox(orow, from_=0, to=3, width=3, textvariable=var, command=self._odds_changed)
             sp.pack(side="left", padx=(6, 3))
             sp.bind("<KeyRelease>", lambda e: self._odds_changed())
             ttk.Label(orow, text=word, style="Muted.TLabel").pack(side="left", padx=(0, 6))
-        self.odds_out = self._textbox(ef, 2, 0, height=5)
+        self.odds_out = self._textbox(ef, 3, 0, height=8)
         self._tags(self.odds_out)
         self.odds_out.tag_config("big", foreground=GREEN, font=("Segoe UI Semibold", 13))
         self.odds_out.tag_config("purple", foreground=PURPLE)
