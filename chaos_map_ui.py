@@ -416,6 +416,7 @@ ACCENT = "#c8a45c"     # gold
 GREEN = "#5fbf7a"
 RED = "#e0605e"
 BLUE = "#6aa5e8"
+PURPLE = "#b47cff"
 
 CELL_COLORS = {
     "pending": "#3d5a80", "paused": "#b48ef0", "rolling": ACCENT, "match": GREEN, "off": "#0e1013",
@@ -9088,6 +9089,222 @@ POEDB_AFFIXES = [   # (kind, (atlas drops %, item rarity %, pack size %), lines,
     ('Uber Suffix', (16, 8, 5), ['Area contains patches of moving Marked Ground, inflicting random Marks'], [], {'threads': 36}),
 ]
 
+MAP_ODDS = [   # (side, group, weight T1-5, T6-10, T11-16, T17 exclusive, index into POEDB_AFFIXES or -1) from RePoE 3.30.0.6
+    ('S', 0, 1000, 1000, 1000, 0, 43),
+    ('P', 1, 1000, 1000, 1000, 0, 42),
+    ('S', 2, 250, 0, 0, 0, 50),
+    ('S', 2, 0, 250, 0, 0, 50),
+    ('S', 2, 0, 0, 250, 0, 50),
+    ('S', 2, 250, 0, 0, 0, 51),
+    ('S', 2, 0, 250, 0, 0, 51),
+    ('S', 2, 0, 0, 250, 0, 51),
+    ('S', 2, 0, 250, 0, 0, 54),
+    ('S', 2, 0, 0, 250, 0, 54),
+    ('S', 2, 250, 0, 0, 0, 54),
+    ('S', 3, 100, 100, 100, 0, 81),
+    ('S', 3, 100, 100, 100, 0, 80),
+    ('S', 3, 100, 100, 100, 0, 79),
+    ('S', 4, 300, 300, 300, 0, 85),
+    ('S', 5, 200, 200, 200, 0, 78),
+    ('S', 6, 100, 100, 100, 0, 83),
+    ('S', 6, 100, 100, 100, 0, 82),
+    ('S', 6, 100, 100, 100, 0, 84),
+    ('S', 7, 200, 200, 200, 0, 86),
+    ('P', 8, 1000, 0, 0, 0, 32),
+    ('P', 9, 0, 1000, 0, 0, 32),
+    ('P', 9, 0, 0, 1000, 0, 32),
+    ('S', 2, 250, 0, 0, 0, 53),
+    ('S', 2, 0, 250, 0, 0, 53),
+    ('S', 2, 0, 0, 250, 0, 53),
+    ('P', 10, 0, 0, 800, 0, 17),
+    ('P', 8, 1000, 0, 0, 0, 33),
+    ('P', 11, 0, 1000, 0, 0, 33),
+    ('P', 11, 0, 0, 1000, 0, 33),
+    ('S', 12, 0, 800, 0, 0, 46),
+    ('S', 12, 0, 0, 800, 0, 46),
+    ('S', 12, 800, 0, 0, 0, 46),
+    ('P', 13, 0, 1000, 0, 0, 20),
+    ('P', 13, 0, 0, 1000, 0, 20),
+    ('P', 13, 1000, 0, 0, 0, 20),
+    ('P', 14, 1000, 1000, 1000, 0, 16),
+    ('P', 15, 0, 500, 0, 0, 28),
+    ('P', 15, 0, 0, 500, 0, 28),
+    ('P', 16, 0, 1000, 0, 0, 26),
+    ('P', 16, 0, 0, 1000, 0, 26),
+    ('P', 17, 1000, 0, 0, 0, 26),
+    ('S', 18, 0, 800, 0, 0, 47),
+    ('S', 18, 0, 0, 800, 0, 47),
+    ('S', 18, 800, 0, 0, 0, 47),
+    ('P', 19, 0, 1000, 0, 0, 24),
+    ('P', 19, 0, 0, 1000, 0, 24),
+    ('P', 19, 1000, 0, 0, 0, 24),
+    ('P', 20, 0, 600, 0, 0, 31),
+    ('P', 20, 0, 0, 600, 0, 31),
+    ('P', 20, 600, 0, 0, 0, 31),
+    ('P', 21, 0, 1000, 0, 0, 29),
+    ('P', 21, 0, 0, 1000, 0, 29),
+    ('P', 21, 1000, 0, 0, 0, 29),
+    ('P', 22, 0, 1000, 0, 0, 25),
+    ('P', 22, 0, 0, 1000, 0, 25),
+    ('P', 17, 1000, 0, 0, 0, 25),
+    ('P', 23, 0, 1000, 0, 0, 23),
+    ('P', 23, 0, 0, 1000, 0, 23),
+    ('S', 24, 0, 0, 600, 0, 60),
+    ('P', 23, 1000, 0, 0, 0, 23),
+    ('P', 25, 0, 1000, 0, 0, 27),
+    ('P', 25, 0, 0, 1000, 0, 27),
+    ('P', 17, 1000, 0, 0, 0, 27),
+    ('P', 26, 1000, 1000, 1000, 0, 21),
+    ('P', 27, 150, 150, 150, 0, 15),
+    ('P', 27, 150, 150, 150, 0, 7),
+    ('P', 27, 150, 150, 150, 0, 8),
+    ('P', 27, 150, 150, 150, 0, 12),
+    ('P', 27, 150, 150, 150, 0, 3),
+    ('P', 27, 150, 150, 150, 0, 9),
+    ('P', 27, 150, 150, 150, 0, 13),
+    ('P', 27, 150, 150, 150, 0, 11),
+    ('P', 27, 150, 150, 150, 0, 6),
+    ('P', 27, 150, 150, 150, 0, 2),
+    ('P', 27, 150, 150, 150, 0, 10),
+    ('P', 27, 150, 150, 150, 0, 4),
+    ('P', 27, 150, 150, 150, 0, 5),
+    ('P', 28, 0, 600, 0, 0, 30),
+    ('P', 28, 0, 0, 600, 0, 30),
+    ('P', 28, 600, 0, 0, 0, 30),
+    ('P', 29, 0, 800, 0, 0, 22),
+    ('P', 29, 0, 0, 800, 0, 22),
+    ('P', 29, 800, 0, 0, 0, 22),
+    ('S', 30, 0, 800, 0, 0, 61),
+    ('S', 30, 800, 0, 0, 0, 61),
+    ('S', 30, 0, 0, 800, 0, 61),
+    ('P', 31, 650, 650, 650, 0, 36),
+    ('P', 32, 0, 800, 0, 0, 37),
+    ('P', 32, 0, 0, 800, 0, 37),
+    ('P', 32, 800, 0, 0, 0, 37),
+    ('P', 33, 0, 800, 0, 0, 38),
+    ('P', 33, 0, 0, 800, 0, 38),
+    ('P', 33, 800, 0, 0, 0, 38),
+    ('S', 34, 0, 800, 0, 0, 62),
+    ('S', 34, 0, 0, 800, 0, 62),
+    ('S', 34, 800, 0, 0, 0, 62),
+    ('S', 35, 650, 650, 650, 0, 70),
+    ('P', 36, 650, 650, 650, 0, 35),
+    ('P', 37, 0, 0, 800, 0, 34),
+    ('P', 37, 0, 800, 0, 0, 34),
+    ('P', 38, 0, 800, 0, 0, 40),
+    ('P', 38, 0, 0, 800, 0, 40),
+    ('P', 38, 800, 0, 0, 0, 40),
+    ('P', 10, 0, 800, 0, 0, 18),
+    ('P', 10, 0, 0, 800, 0, 18),
+    ('P', 10, 800, 0, 0, 0, 18),
+    ('S', 39, 800, 800, 800, 0, 68),
+    ('S', 40, 800, 800, 800, 0, 67),
+    ('S', 41, 600, 600, 600, 0, 72),
+    ('P', 42, 0, 800, 0, 0, 39),
+    ('P', 42, 0, 0, 800, 0, 39),
+    ('P', 42, 800, 0, 0, 0, 39),
+    ('S', 43, 600, 600, 600, 0, 71),
+    ('P', 44, 0, 800, 0, 0, 41),
+    ('P', 44, 0, 0, 800, 0, 41),
+    ('P', 44, 800, 0, 0, 0, 41),
+    ('S', 45, 800, 800, 800, 0, 69),
+    ('S', 46, 800, 800, 800, 0, 73),
+    ('P', 27, 1000, 1000, 1000, 0, 14),
+    ('P', 47, 1000, 1000, 1000, 0, 1),
+    ('S', 48, 0, 850, 0, 0, 55),
+    ('S', 49, 0, 0, 1000, 0, 55),
+    ('S', 48, 0, 850, 0, 0, 57),
+    ('S', 50, 0, 0, 1000, 0, 57),
+    ('S', 48, 0, 850, 0, 0, 58),
+    ('S', 51, 0, 0, 1000, 0, 58),
+    ('S', 48, 0, 850, 0, 0, 56),
+    ('S', 52, 0, 0, 1000, 0, 56),
+    ('S', 53, 1000, 1000, 1000, 0, 45),
+    ('S', 54, 0, 600, 0, 0, -1),
+    ('S', 54, 0, 0, 1000, 0, -1),
+    ('S', 55, 0, 300, 600, 0, 49),
+    ('S', 55, 750, 0, 0, 0, 48),
+    ('S', 55, 0, 750, 0, 0, 48),
+    ('S', 55, 0, 0, 750, 0, 48),
+    ('S', 56, 0, 800, 0, 0, 77),
+    ('S', 56, 0, 0, 800, 0, 77),
+    ('S', 56, 800, 0, 0, 0, 77),
+    ('S', 57, 0, 800, 0, 0, 64),
+    ('S', 57, 0, 0, 800, 0, 64),
+    ('S', 57, 800, 0, 0, 0, 64),
+    ('S', 58, 0, 650, 0, 0, 75),
+    ('S', 58, 0, 0, 650, 0, 75),
+    ('S', 58, 650, 0, 0, 0, 75),
+    ('S', 59, 800, 0, 0, 0, 65),
+    ('S', 59, 0, 800, 0, 0, 65),
+    ('S', 59, 0, 0, 800, 0, 65),
+    ('S', 60, 0, 800, 0, 0, 63),
+    ('S', 60, 0, 0, 800, 0, 63),
+    ('S', 60, 800, 0, 0, 0, 63),
+    ('S', 61, 0, 800, 0, 0, 66),
+    ('S', 61, 0, 0, 800, 0, 66),
+    ('S', 61, 800, 0, 0, 0, 66),
+    ('S', 62, 0, 650, 0, 0, 74),
+    ('S', 62, 0, 0, 650, 0, 74),
+    ('S', 62, 650, 0, 0, 0, 74),
+    ('S', 63, 0, 800, 0, 0, 76),
+    ('S', 63, 0, 0, 800, 0, 76),
+    ('S', 63, 800, 0, 0, 0, 76),
+    ('S', 64, 1000, 1000, 1000, 0, 44),
+    ('S', 2, 250, 0, 0, 0, 52),
+    ('S', 2, 0, 250, 0, 0, 52),
+    ('S', 2, 0, 0, 250, 0, 52),
+    ('P', 65, 1000, 1000, 1000, 0, 0),
+    ('P', 66, 1000, 1000, 1000, 0, 19),
+    ('S', 61, 0, 0, 0, 100, 66),
+    ('S', 67, 0, 0, 0, 50, 131),
+    ('S', 58, 0, 0, 0, 60, -1),
+    ('P', 68, 0, 0, 0, 50, 87),
+    ('S', 18, 0, 0, 0, 100, 47),
+    ('S', 34, 0, 0, 0, 30, 62),
+    ('S', 51, 0, 0, 0, 60, 118),
+    ('P', 15, 0, 0, 0, 50, 100),
+    ('P', 69, 0, 0, 0, 100, 99),
+    ('P', 70, 0, 0, 0, 50, 103),
+    ('S', 71, 0, 0, 0, 50, 127),
+    ('S', 72, 0, 0, 0, 50, 126),
+    ('S', 39, 0, 0, 0, 100, 113),
+    ('P', 73, 0, 0, 0, 50, 108),
+    ('S', 74, 0, 0, 0, 50, 123),
+    ('S', 40, 0, 0, 0, 100, 112),
+    ('S', 75, 0, 0, 0, 60, 124),
+    ('S', 36, 0, 0, 0, 40, 122),
+    ('P', 76, 0, 0, 0, 50, 109),
+    ('P', 77, 0, 0, 0, 50, 110),
+    ('S', 24, 0, 0, 0, 30, 117),
+    ('P', 44, 0, 0, 0, 100, -1),
+    ('S', 78, 0, 0, 0, 50, 129),
+    ('S', 54, 0, 0, 0, 50, 114),
+    ('P', 79, 0, 0, 0, 50, 105),
+    ('P', 80, 0, 0, 0, 60, 93),
+    ('P', 19, 0, 0, 0, 100, 24),
+    ('S', 81, 0, 0, 0, 40, 128),
+    ('P', 23, 0, 0, 0, 100, -1),
+    ('P', 38, 0, 0, 0, 60, -1),
+    ('S', 82, 0, 0, 0, 50, 133),
+    ('S', 64, 0, 0, 0, 50, 116),
+    ('P', 83, 0, 0, 0, 50, 42),
+    ('S', 45, 0, 0, 0, 100, 111),
+    ('P', 26, 0, 0, 0, 100, 88),
+    ('S', 84, 0, 0, 0, 30, 130),
+    ('P', 85, 0, 0, 0, 30, 96),
+    ('S', 86, 0, 0, 0, 50, 132),
+    ('P', 28, 0, 0, 0, 40, 94),
+    ('P', 32, 0, 0, 0, 100, 104),
+    ('P', 70, 0, 0, 0, 50, 102),
+    ('P', 87, 0, 0, 0, 50, 106),
+    ('S', 88, 0, 0, 0, 50, 121),
+    ('P', 89, 0, 0, 0, 50, 107),
+    ('P', 90, 0, 0, 0, 100, 29),
+    ('P', 91, 0, 0, 0, 50, 97),
+    ('P', 92, 0, 0, 0, 50, 98),
+]
+
 POEDB_INFO = [   # (category, modifier text, danger 1-5, what it does). The explanations and danger ratings are mine.
     ('Area and monster types', 'Area contains many Totems', 2, 'Fills the map with totems that support monsters or attack you. Often safe to ignore, but they add pressure in tight fights.'),
     ('Area and monster types', 'Area is inhabited by Skeletons', 1, 'Most monsters on the map are skeletons. This changes who you fight, not how hard they hit, so pick the types your build handles best.'),
@@ -9751,6 +9968,139 @@ class SelectedModsWindow(tk.Toplevel):
         self.destroy()
 
 
+# ---------- map roll odds (estimate) ----------
+ODDS_ALL = "All tiers (no filter)"
+ODDS_TIERS = [ODDS_ALL] + [f"T{n}" for n in range(1, 18)]
+MAP_COUNT_WEIGHTS = ((4, 8), (5, 3), (6, 1))   # a chaos orb gives a rare map 4, 5 or 6 mods at 8:3:1
+
+
+def odds_group(tier):
+    """Which weight column a tier uses: T1-5, T6-10, T11-16, T17."""
+    n = int(str(tier).lstrip("T") or 0)
+    return 0 if n <= 5 else 1 if n <= 10 else 2 if n <= 16 else 3
+
+
+def odds_pool(tier):
+    """[(side, group, weight, poedb index)] of the modifiers that can roll on a map of this tier."""
+    g = odds_group(tier)
+    col = 4 if g == 3 else 2 + g           # T17 maps take their normal mods from the T11-16 pool
+    return [(e[0], e[1], e[col], e[6]) for e in MAP_ODDS if e[col] > 0]
+
+
+def odds_uber_pool():
+    return [(e[0], e[1], e[5], e[6]) for e in MAP_ODDS if e[5] > 0]
+
+
+def odds_line_keys(idx):
+    """Builder row keys (lower-case templates) of the poedb affix with this index."""
+    try:
+        return {to_template(x).lower() for x in POEDB_AFFIXES[idx][2]}
+    except Exception:
+        return set()
+
+
+def odds_tier_keys(tier):
+    """Row keys of every modifier line that can roll on this tier (T17 = red-map mods plus the T17 ones)."""
+    keys = set()
+    pools = [odds_pool(tier)] + ([odds_uber_pool()] if odds_group(tier) == 3 else [])
+    for pool in pools:
+        for _, _, _, idx in pool:
+            if idx >= 0:
+                keys |= odds_line_keys(idx)
+    return keys
+
+
+def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=300000, cancel=None, seed=11):
+    """Monte Carlo estimate of the chance one rerolled map of this tier matches. Returns
+    (probability or None, trials, hits). 'want'/'avoid' are sets of builder row keys."""
+    import bisect
+    import random
+    if not want and not avoid:
+        return None, 0, 0
+    wl = sorted(want)
+    bit = {k: 1 << i for i, k in enumerate(wl)}
+    full = (1 << len(wl)) - 1
+    cache = {}
+
+    def info(idx):
+        if idx < 0:
+            return 0, False
+        if idx not in cache:
+            ks = odds_line_keys(idx)
+            m = 0
+            for k in ks:
+                m |= bit.get(k, 0)
+            cache[idx] = (m, bool(ks & avoid))
+        return cache[idx]
+
+    def build(pool):
+        cum, tot = [], 0
+        for _, _, w_, _ in pool:
+            tot += w_
+            cum.append(tot)
+        return pool, cum, tot
+
+    main = build(odds_pool(tier))
+    uber = build(odds_uber_pool()) if odds_group(tier) == 3 else None
+    rng = random.Random(seed)
+    cnt_choices = [c for c, w_ in MAP_COUNT_WEIGHTS for _ in range(w_)]
+
+    def draw(pk, used, cnt, side=None):
+        pool, cum, tot = pk
+        for _ in range(400):
+            i = bisect.bisect_left(cum, rng.random() * tot)
+            s, g, _, idx = pool[min(i, len(pool) - 1)]
+            if g in used or cnt[s] >= 3 or (side and s != side):
+                continue
+            used.add(g)
+            cnt[s] += 1
+            return s, idx
+        return None
+
+    trials = hits = 0
+    while trials < max_trials:
+        for _ in range(20000):
+            used, cnt = set(), {"P": 0, "S": 0}
+            picks = []
+            if uber:
+                for sd in ("P", "S"):
+                    r = draw(uber, used, cnt, sd)
+                    if r:
+                        picks.append(r)
+                n = 6
+            else:
+                n = rng.choice(cnt_choices)
+            while len(picks) < n:
+                r = draw(main, used, cnt)
+                if not r:
+                    break
+                picks.append(r)
+            mask = 0
+            wp = ws = 0
+            bad = False
+            for s, idx in picks:
+                m, av = info(idx)
+                if av:
+                    bad = True
+                    break
+                if m:
+                    mask |= m
+                    if s == "P":
+                        wp += 1
+                    else:
+                        ws += 1
+            trials += 1
+            if bad or wp < min_wp or ws < min_ws:
+                continue
+            if wl and (mask != full if and_mode else not mask):
+                continue
+            hits += 1
+        if hits >= 600 or (cancel and cancel()):
+            break
+    return (hits / trials if trials else None), trials, hits
+
+
+
 class MapRegexBuilder(tk.Toplevel):
     """A movable second window for building map regex from avoid / want lists."""
     LIMIT = 250
@@ -9780,6 +10130,12 @@ class MapRegexBuilder(tk.Toplevel):
                          for name, _, _ in STAT_LABELS}
         self.search_var = tk.StringVar(value="")
         self.cat_var = tk.StringVar(value="All categories")
+        tv = str(st.get("tier", ODDS_ALL))
+        self.tier_var = tk.StringVar(value=tv if tv in ODDS_TIERS else ODDS_ALL)
+        self.odds_wp = tk.StringVar(value=str(st.get("odds_wp", "0")))
+        self.odds_ws = tk.StringVar(value=str(st.get("odds_ws", "0")))
+        self._odds_gen = 0
+        self._odds_job = None
         self.regex = ""
         self.iid_key = {}
         self.key_iid = {}   # key -> [iids]
@@ -9847,6 +10203,10 @@ class MapRegexBuilder(tk.Toplevel):
                                     values=self._cat_values())
         self.cat_box.grid(row=0, column=1)
         self.cat_box.bind("<<ComboboxSelected>>", lambda e: self._refresh_list())
+        self.tier_box = ttk.Combobox(bar, textvariable=self.tier_var, state="readonly", width=20,
+                                     values=ODDS_TIERS)
+        self.tier_box.grid(row=0, column=2, padx=(8, 0))
+        self.tier_box.bind("<<ComboboxSelected>>", lambda e: self._tier_changed())
 
         self.tree = ttk.Treeview(lf, columns=("state", "danger", "drops", "more", "mod"), show="headings",
                                  selectmode="extended", height=12)
@@ -9862,6 +10222,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.tree.column("mod", width=300, anchor="w")
         self.tree.tag_configure("avoid", foreground=RED)
         self.tree.tag_configure("want", foreground=GREEN)
+        self.tree.tag_configure("uber", foreground=PURPLE)
         self.tree.tag_configure("header", foreground=ACCENT, background=CARD, font=("Segoe UI", 10, "bold"))
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
@@ -9890,7 +10251,7 @@ class MapRegexBuilder(tk.Toplevel):
         right = tk.Frame(root, bg=BG)
         right.grid(row=1, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
-        right.rowconfigure(3, weight=1)
+        right.rowconfigure(4, weight=1)
 
         dc, df = builder_card(right, "WHAT IT DOES")
         dc.grid(row=0, column=0, sticky="ew", pady=(0, 10))
@@ -9926,8 +10287,24 @@ class MapRegexBuilder(tk.Toplevel):
         tipped(ob, ttk.Button, 'Saves this regex under a name so you can load it later from the Map chaos tab.', text="Save as preset...", command=self._save_preset).pack(side="left")
         tipped(ob, ttk.Button, 'Resets every want/avoid mark and the regex.', text="Clear all", command=self._clear_all).pack(side="right")
 
+        ec, ef = builder_card(right, "ESTIMATED CHAOS TO ROLL  (pick a tier in the box above the list)")
+        ec.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        ef.columnconfigure(0, weight=1)
+        orow = ttk.Frame(ef, style="Card.TFrame")
+        orow.grid(row=1, column=0, sticky="ew")
+        ttk.Label(orow, text="Also needs at least", style="Muted.TLabel").pack(side="left")
+        for var, word in ((self.odds_wp, "wanted prefixes"), (self.odds_ws, "wanted suffixes")):
+            sp = ttk.Spinbox(orow, from_=0, to=3, width=3, textvariable=var, command=self._odds_changed)
+            sp.pack(side="left", padx=(6, 3))
+            sp.bind("<KeyRelease>", lambda e: self._odds_changed())
+            ttk.Label(orow, text=word, style="Muted.TLabel").pack(side="left", padx=(0, 6))
+        self.odds_out = self._textbox(ef, 2, 0, height=5)
+        self._tags(self.odds_out)
+        self.odds_out.tag_config("big", foreground=GREEN, font=("Segoe UI Semibold", 13))
+        self.odds_out.tag_config("purple", foreground=PURPLE)
+
         bc, bf = builder_card(right, "BREAKDOWN")
-        bc.grid(row=3, column=0, sticky="nsew")
+        bc.grid(row=4, column=0, sticky="nsew")
         bf.columnconfigure(0, weight=1)
         bf.rowconfigure(1, weight=1)
         self.breakdown = self._textbox(bf, 1, 0, height=5)
@@ -9962,7 +10339,16 @@ class MapRegexBuilder(tk.Toplevel):
 
     def _tags_for(self, key):
         st = self.state_of.get(key)
-        return (st,) if st else ()
+        if st:
+            return (st,)
+        m = self.by_key.get(key)
+        return ("uber",) if m and self._is_uber(m) else ()
+
+    @staticmethod
+    def _is_uber(m):
+        """True for a modifier that only rolls on Tier 17 maps."""
+        affs = m.get("affixes") or []
+        return bool(affs) and all(str(a.get("kind", "")).lower().startswith("uber") for a in affs)
 
     _SECTIONS = (("prefix", "PREFIXES"), ("suffix", "SUFFIXES"), ("other", "OTHER (not in the poedb tables)"))
 
@@ -10008,7 +10394,8 @@ class MapRegexBuilder(tk.Toplevel):
                 items = sorted(a_["more"].items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 9)
                 more = ", ".join(f"{k.title()} +{v}%" for k, v in items)
                 break
-        return (label, self._stars(m["danger"]), drops, more, m["text"].replace("#", "X"))
+        text = m["text"].replace("#", "X")
+        return (label, self._stars(m["danger"]), drops, more, ("[T17]  " + text) if self._is_uber(m) else text)
 
     def _refresh_list(self):
         for iid in self.tree.get_children():
@@ -10025,8 +10412,12 @@ class MapRegexBuilder(tk.Toplevel):
             vals = {self._bonus_of(m, hi) for m in shown
                     if not q or words_match(q, m["text"], m["explain"])}
             top = set(sorted((v for v in vals if v > 0), reverse=True)[:2])
+        tier = self.tier_var.get()
+        tier_keys = odds_tier_keys(tier) if tier != ODDS_ALL else None
         for m in shown:
             if hi and self._bonus_of(m, hi) not in top:
+                continue
+            if tier_keys is not None and m["affixes"] and m["key"] not in tier_keys:
                 continue
             if cat == "Selected only":
                 if m["key"] not in self.state_of:
@@ -10168,6 +10559,93 @@ class MapRegexBuilder(tk.Toplevel):
         self._regenerate()
         self._save()
 
+    # ---------- odds ----------
+    def _update_odds_soon(self):
+        if self._odds_job:
+            try:
+                self.after_cancel(self._odds_job)
+            except Exception:
+                pass
+        self._odds_job = self.after(250, self._update_odds)
+
+    def _tier_changed(self):
+        self._refresh_list()
+        self._after_change()
+
+    def _odds_changed(self):
+        self._update_odds_soon()
+        self._save()
+
+    def _odds_count(self, var):
+        raw = var.get().strip()
+        return max(0, min(3, int(raw))) if raw.isdigit() else 0
+
+    def _update_odds(self):
+        """Work out the estimate in a background thread so the list stays responsive."""
+        self._odds_job = None
+        self._odds_gen += 1
+        gen = self._odds_gen
+        tier = self.tier_var.get()
+        want = {k for k, v in self.state_of.items() if v == "want" and k in self.by_key}
+        avoid = {k for k, v in self.state_of.items() if v == "avoid" and k in self.by_key}
+        if tier == ODDS_ALL:
+            self._put(self.odds_out, [("Pick a map tier (T1 to T17) in the box above the modifier list. "
+                                       "Each tier can roll different modifiers with different weights.", "muted")])
+            return
+        if not want and not avoid:
+            self._put(self.odds_out, [("Mark some modifiers Want or Avoid to see the odds.", "muted")])
+            return
+        self._put(self.odds_out, [("Working it out...", "muted")])
+        and_mode = bool(self.want_and.get())
+        mwp, mws = self._odds_count(self.odds_wp), self._odds_count(self.odds_ws)
+
+        def work():
+            try:
+                res = odds_estimate(tier, want, avoid, and_mode, mwp, mws, cancel=lambda: gen != self._odds_gen)
+            except Exception as exc:   # never break the builder over an estimate
+                res = ("error", str(exc), 0)
+            if gen == self._odds_gen:
+                try:
+                    self.after(0, lambda: self._show_odds(gen, tier, res, want, avoid, mwp, mws))
+                except Exception:
+                    pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_odds(self, gen, tier, res, want, avoid, mwp, mws):
+        if gen != self._odds_gen:
+            return
+        p, trials, hits = res
+        if p == "error":
+            self._put(self.odds_out, [("Could not work out the estimate: " + str(trials), "red")])
+            return
+        chunks = []
+        t17 = odds_group(tier) == 3
+        if hits == 0:
+            chunks.append(("No match seen in " + f"{trials:,}" + " simulated maps, so this combination is "
+                           "extremely rare or impossible on this tier.\n", "red"))
+        else:
+            one_in = 1 / p
+            if t17:
+                chunks.append((f"About {p * 100:.2f}% of Tier 17 maps match  (1 in {one_in:,.0f})\n", "big"))
+                chunks.append(("Tier 17 maps cannot be rerolled with chaos orbs, so this is the chance for a "
+                               "T17 map you find or buy.\n", "purple"))
+            else:
+                half = math.log(0.5) / math.log(1 - p) if p < 1 else 1
+                n90 = math.log(0.1) / math.log(1 - p) if p < 1 else 1
+                chunks.append((f"About {one_in:,.0f} chaos per matching map\n", "big"))
+                chunks.append((f"Each reroll matches {p * 100:.2f}% of the time. Half of the time you finish within "
+                               f"{half:,.0f} chaos; nine times out of ten within {n90:,.0f}.\n", None))
+        extra = []
+        if mwp or mws:
+            extra.append(f"at least {mwp} wanted prefix(es) and {mws} wanted suffix(es)")
+        chunks.append((f"Tier {tier[1:]}, {len(want)} wanted ({'all of them' if self.want_and.get() else 'any one'}), "
+                       f"{len(avoid)} avoided" + ("; " + "; ".join(extra) if extra else "") +
+                       f".  {trials:,} simulated rerolls.\n", "muted"))
+        chunks.append(("Estimate from game data (version 3.30.0.6): modifier weights per tier, 4/5/6 modifiers at "
+                       "8:3:1, max 3 prefixes and 3 suffixes. Modifiers not in the list count as other mods.", "muted"))
+        self._put(self.odds_out, chunks)
+
     def _nums(self):
         out = {}
         for name, _, _ in STAT_LABELS:
@@ -10178,6 +10656,7 @@ class MapRegexBuilder(tk.Toplevel):
 
     def _regenerate(self):
         self._refresh_side()
+        self._update_odds_soon()
         avoid = {k for k, v in self.state_of.items() if v == "avoid" and k in self.by_key}
         want = {k for k, v in self.state_of.items() if v == "want" and k in self.by_key}
         terms, warnings = generate_regex(self.pieces, avoid, want, bool(self.want_and.get()),
@@ -10239,6 +10718,8 @@ class MapRegexBuilder(tk.Toplevel):
                 "short": bool(self.short_pieces.get()),
                 "nums": {k: v.get() for k, v in self.num_vars.items()},
                 "want_pieces": self._want_pieces(),
+                "tier": self.tier_var.get(),
+                "odds_wp": self.odds_wp.get(), "odds_ws": self.odds_ws.get(),
             }
             self.app._save_config(quiet=True)
         except Exception:
