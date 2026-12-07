@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.4 (beta)
+- Map Regex Builder: **Estimated chaos to roll**. Choose a tier (T1-T17 or T16 Originator) and the Want / Avoid mods or stat minimums, and it estimates the chance per reroll and the chaos needed (a simulation from game data 3.30.0.6). Leaving All tiers shows every tier at once. Off by default; tick Show estimate.
+- Map Regex Builder: the tier dropdown filters the list to mods that can roll on that tier; Tier 17 mods are shown in purple.
+- Map Regex Builder: **Any ONE of these minimums is enough (OR)** for stat minimums (for example 120% currency OR 140% rarity).
+- Window is taller so the Breakdown box stays visible.
+
 ## 1.3.3 (beta)
 - Map chaos tab: **Wanted mods, at least N prefixes / N suffixes** (Off, 1-3; Either or Both). The Roller counts how many of the modifiers you marked Want in the Regex builder each rolled map has and stops when enough match. Works in the Roller only (not in the stash search box); maps are read with Ctrl+Alt+C.
 - Map Regex Builder: a **Selected modifiers** side window lists every Want / Avoid modifier as you pick them (button: Selected list).

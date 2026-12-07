@@ -47,11 +47,19 @@ def _guarded_click(*a, **k):
 
 pyautogui.click = _guarded_click
 
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-07a"
+WHATS_NEW_ID = "2026-12-07b"
 WHATS_NEW = [
     ("Map tools", [
+        "Map Regex Builder: Estimated chaos to roll. Pick a map tier (T1 to T17, or T16 Originator) and mark mods "
+        "Want or Avoid, or type stat minimums, and it estimates the odds per reroll and the chaos it takes. "
+        "Leave All tiers to see every tier at once. Tick Show estimate to turn it on. It is an estimate from game "
+        "data (version 3.30.0.6).",
+        "Map Regex Builder: the tier dropdown hides modifiers that cannot roll on that tier, and Tier 17 "
+        "modifiers show in purple.",
+        "Map Regex Builder: new option Any ONE of these minimums is enough (OR), for example 120% currency OR "
+        "140% rarity.",
         "Map chaos tab: Wanted mods, at least N prefixes / N suffixes (Either or Both). The Roller counts how many "
         "of the mods you marked Want in the Regex builder each map has, which a stash regex cannot do. Reads maps "
         "with Ctrl+Alt+C.",
