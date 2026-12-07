@@ -47,11 +47,15 @@ def _guarded_click(*a, **k):
 
 pyautogui.click = _guarded_click
 
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-06b"
+WHATS_NEW_ID = "2026-12-07a"
 WHATS_NEW = [
     ("Map tools", [
+        "Map chaos tab: Wanted mods, at least N prefixes / N suffixes (Either or Both). The Roller counts how many "
+        "of the mods you marked Want in the Regex builder each map has, which a stash regex cannot do. Reads maps "
+        "with Ctrl+Alt+C.",
+        "Map Regex Builder: a Selected modifiers side window lists every mod you marked Want or Avoid, live.",
         "Map Regex Builder: a new Currency / more column shows each modifier's more-currency, maps, scarabs or threads bonus.",
         "Map Regex Builder: the category dropdown now has Highest currency, Highest atlas drops, Highest rarity and "
         "Highest pack size, which list only the modifiers with the biggest bonus.",

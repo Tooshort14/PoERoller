@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.3 (beta)
+- Map chaos tab: **Wanted mods, at least N prefixes / N suffixes** (Off, 1-3; Either or Both). The Roller counts how many of the modifiers you marked Want in the Regex builder each rolled map has and stops when enough match. Works in the Roller only (not in the stash search box); maps are read with Ctrl+Alt+C.
+- Map Regex Builder: a **Selected modifiers** side window lists every Want / Avoid modifier as you pick them (button: Selected list).
+
 ## 1.3.2 (beta)
 - Map chaos tab: the prefix / suffix filter is now **Needs at least N open prefixes / N open suffixes** (Any, 1-3), not an exact count. "At least 1 open suffix" accepts maps with 1 or 2 suffixes. Replaces the 1.3.1 exact-count version.
 
