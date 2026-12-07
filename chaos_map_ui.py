@@ -10340,7 +10340,7 @@ class MapRegexBuilder(tk.Toplevel):
             sp.pack(side="left", padx=(6, 3))
             sp.bind("<KeyRelease>", lambda e: self._odds_changed())
             ttk.Label(orow, text=word, style="Muted.TLabel").pack(side="left", padx=(0, 6))
-        self.odds_out = self._textbox(ef, 3, 0, height=8)
+        self.odds_out = self._textbox(ef, 3, 0, height=5)
         self._tags(self.odds_out)
         self.odds_out.tag_config("big", foreground=GREEN, font=("Segoe UI Semibold", 13))
         self.odds_out.tag_config("purple", foreground=PURPLE)
