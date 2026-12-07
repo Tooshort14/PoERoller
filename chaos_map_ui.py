@@ -9670,6 +9670,83 @@ def builder_card(parent, title):
     return outer, inner
 
 
+class SelectedModsWindow(tk.Toplevel):
+    """A small window beside the Map Regex Builder that lists every modifier you marked Want or Avoid."""
+
+    def __init__(self, builder):
+        super().__init__(builder)
+        self.builder = builder
+        self.title("Selected modifiers")
+        self.configure(bg=BG)
+        try:
+            self.attributes("-topmost", bool(builder.app.vars["on_top"].get()))
+        except Exception:
+            pass
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        root = tk.Frame(self, bg=BG)
+        root.pack(fill="both", expand=True, padx=14, pady=12)
+        root.rowconfigure(2, weight=1)
+        root.columnconfigure(0, weight=1)
+        ttk.Label(root, text="Selected modifiers", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        self.count = ttk.Label(root, text="", style="Muted.TLabel")
+        self.count.grid(row=1, column=0, sticky="w", pady=(2, 8))
+        box = tk.Frame(root, bg=BORDER)
+        box.grid(row=2, column=0, sticky="nsew")
+        self.txt = tk.Text(box, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=10, pady=8,
+                           font=("Segoe UI", 10), highlightthickness=0, state="disabled", cursor="arrow")
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.txt.yview)
+        self.txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y", padx=(0, 1), pady=1)
+        self.txt.pack(side="left", fill="both", expand=True, padx=(1, 0), pady=1)
+        self.txt.tag_config("want_h", foreground=GREEN, font=("Segoe UI Semibold", 11), spacing1=6, spacing3=3)
+        self.txt.tag_config("avoid_h", foreground=RED, font=("Segoe UI Semibold", 11), spacing1=10, spacing3=3)
+        self.txt.tag_config("mod", foreground=TEXT, lmargin1=8, lmargin2=20, spacing3=2)
+        self.txt.tag_config("meta", foreground=MUTED, lmargin1=20, lmargin2=20, spacing3=5)
+        self.txt.tag_config("empty", foreground=MUTED)
+        ttk.Label(root, text="Mark mods in the list to the left; this list updates as you go.",
+                  style="Muted.TLabel", wraplength=300, justify="left").grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.refresh()
+        self.minsize(280, 300)
+        self.update_idletasks()
+        try:
+            b = builder
+            b.update_idletasks()
+            x = b.winfo_rootx() + b.winfo_width() + 8
+            if x + 380 > b.winfo_screenwidth():
+                x = max(0, b.winfo_rootx() - 388)
+            self.geometry(f"370x{min(max(b.winfo_height(), 400), 800)}+{x}+{b.winfo_rooty()}")
+        except Exception:
+            self.geometry("370x560")
+
+    def refresh(self):
+        b = self.builder
+        want = sorted((k for k, v in b.state_of.items() if v == "want" and k in b.by_key), key=lambda k: b.by_key[k]["text"].lower())
+        avoid = sorted((k for k, v in b.state_of.items() if v == "avoid" and k in b.by_key), key=lambda k: b.by_key[k]["text"].lower())
+        self.count.config(text=f"{len(want)} wanted   |   {len(avoid)} avoided")
+        t = self.txt
+        t.config(state="normal")
+        t.delete("1.0", "end")
+        if not want and not avoid:
+            t.insert("end", "Nothing selected yet.", "empty")
+        for keys, head, tag in ((want, "WANT", "want_h"), (avoid, "AVOID", "avoid_h")):
+            if not keys:
+                continue
+            t.insert("end", f"{head}  ({len(keys)})\n", tag)
+            for k in keys:
+                m = b.by_key[k]
+                t.insert("end", m["text"].replace("#", "X") + "\n", "mod")
+                try:
+                    stars = "\u2605" * int(m["danger"]) + "\u2606" * (5 - int(m["danger"]))
+                except Exception:
+                    stars = ""
+                t.insert("end", f"{stars}   {m['category']}\n", "meta")
+        t.config(state="disabled")
+
+    def _close(self):
+        self.builder.side = None
+        self.destroy()
+
+
 class MapRegexBuilder(tk.Toplevel):
     """A movable second window for building map regex from avoid / want lists."""
     LIMIT = 250
@@ -9712,6 +9789,7 @@ class MapRegexBuilder(tk.Toplevel):
         self._regenerate()
         self._save()          # keeps the Map tab's wanted-mod pieces in step with the Want list
         self.protocol("WM_DELETE_WINDOW", self._close)
+        self.after(200, self._open_side)
 
     # ---------- data ----------
     def _rebuild_database(self):
@@ -9741,6 +9819,7 @@ class MapRegexBuilder(tk.Toplevel):
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         ttk.Label(head, text="Map Regex Builder", style="Head.TLabel").pack(side="left")
         tipped(head, ttk.Button, 'A short guide to the regex symbols the stash search understands.', text="Regex cheat sheet", command=self._show_cheatsheet).pack(side="right")
+        tipped(head, ttk.Button, 'Opens (or brings forward) the side window that lists every modifier you marked Want or Avoid.', text="Selected list", command=self._open_side).pack(side="right", padx=(0, 6))
         tipped(head, ttk.Button, 'Opens poedb.tw in your browser (map and modifier reference).', text="poedb.tw", command=lambda: webbrowser.open(
             "https://poedb.tw/us/Maps_top_tier")).pack(side="right", padx=(0, 6))
         tipped(head, ttk.Button, 'Opens poe.re in your browser (a regex helper site).', text="poe.re", command=lambda: webbrowser.open(
@@ -10094,6 +10173,7 @@ class MapRegexBuilder(tk.Toplevel):
         return out
 
     def _regenerate(self):
+        self._refresh_side()
         avoid = {k for k, v in self.state_of.items() if v == "avoid" and k in self.by_key}
         want = {k for k, v in self.state_of.items() if v == "want" and k in self.by_key}
         terms, warnings = generate_regex(self.pieces, avoid, want, bool(self.want_and.get()),
@@ -10292,8 +10372,34 @@ class MapRegexBuilder(tk.Toplevel):
             box.insert("end", "   " + meaning + "\n\n")
         box.config(state="disabled")
 
+    def _open_side(self):
+        if getattr(self, "side", None) is not None:
+            try:
+                self.side.lift()
+                return
+            except Exception:
+                self.side = None
+        try:
+            self.side = SelectedModsWindow(self)
+        except Exception:
+            self.side = None
+
+    def _refresh_side(self):
+        side = getattr(self, "side", None)
+        if side is not None:
+            try:
+                side.refresh()
+            except Exception:
+                self.side = None
+
     def _close(self):
         self._save()
+        side = getattr(self, "side", None)
+        if side is not None:
+            try:
+                side.destroy()
+            except Exception:
+                pass
         self.destroy()
 
 
