@@ -9970,12 +9970,15 @@ class SelectedModsWindow(tk.Toplevel):
 
 # ---------- map roll odds (estimate) ----------
 ODDS_ALL = "All tiers (no filter)"
-ODDS_TIERS = [ODDS_ALL] + [f"T{n}" for n in range(1, 18)]
+ODDS_ORIG = "T16 Originator"
+ODDS_TIERS = [ODDS_ALL] + [f"T{n}" for n in range(1, 17)] + [ODDS_ORIG, "T17"]
 MAP_COUNT_WEIGHTS = ((4, 8), (5, 3), (6, 1))   # a chaos orb gives a rare map 4, 5 or 6 mods at 8:3:1
 
 
 def odds_group(tier):
     """Which weight column a tier uses: T1-5, T6-10, T11-16, T17."""
+    if tier == ODDS_ORIG:
+        return 4
     n = int(str(tier).lstrip("T") or 0)
     return 0 if n <= 5 else 1 if n <= 10 else 2 if n <= 16 else 3
 
@@ -9983,7 +9986,7 @@ def odds_group(tier):
 def odds_pool(tier):
     """[(side, group, weight, poedb index)] of the modifiers that can roll on a map of this tier."""
     g = odds_group(tier)
-    col = 4 if g == 3 else 2 + g           # T17 maps take their normal mods from the T11-16 pool
+    col = 5 if g == 4 else 4 if g == 3 else 2 + g   # T17 drops take their normal mods from the T11-16 pool; Originator rerolls use the T17 mods
     return [(e[0], e[1], e[col], e[6]) for e in MAP_ODDS if e[col] > 0]
 
 
@@ -10010,27 +10013,36 @@ def odds_tier_keys(tier):
     return keys
 
 
-def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=300000, cancel=None, seed=11):
+def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=150000, cancel=None, seed=11, mins=None):
     """Monte Carlo estimate of the chance one rerolled map of this tier matches. Returns
-    (probability or None, trials, hits). 'want'/'avoid' are sets of builder row keys."""
+    (probability or None, trials, hits). 'want'/'avoid' are sets of builder row keys; 'mins' maps a
+    stat name (More Currency, Pack Size ...) to the least total the map must show."""
     import bisect
     import random
-    if not want and not avoid:
+    import time as _time
+    dims = {"Atlas Drops": ("b", 0), "Item Rarity": ("b", 1), "Pack Size": ("b", 2), "More Maps": ("m", "maps"),
+            "More Currency": ("m", "currency"), "More Scarabs": ("m", "scarabs"), "More Threads": ("m", "threads")}
+    need = [(dims[k], int(v)) for k, v in (mins or {}).items() if k in dims and int(v) > 0]
+    if not want and not avoid and not need:
         return None, 0, 0
     wl = sorted(want)
     bit = {k: 1 << i for i, k in enumerate(wl)}
     full = (1 << len(wl)) - 1
     cache = {}
 
+    zero = tuple(0 for _ in need)
+
     def info(idx):
         if idx < 0:
-            return 0, False
+            return 0, False, zero
         if idx not in cache:
             ks = odds_line_keys(idx)
             m = 0
             for k in ks:
                 m |= bit.get(k, 0)
-            cache[idx] = (m, bool(ks & avoid))
+            aff = POEDB_AFFIXES[idx]
+            vec = tuple((aff[1][d[1]] if d[0] == "b" else aff[4].get(d[1], 0)) for d, _ in need)
+            cache[idx] = (m, bool(ks & avoid), vec)
         return cache[idx]
 
     def build(pool):
@@ -10059,7 +10071,7 @@ def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=30
 
     trials = hits = 0
     while trials < max_trials:
-        for _ in range(20000):
+        for _ in range(5000):
             used, cnt = set(), {"P": 0, "S": 0}
             picks = []
             if uber:
@@ -10078,11 +10090,14 @@ def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=30
             mask = 0
             wp = ws = 0
             bad = False
+            tot = list(zero)
             for s, idx in picks:
-                m, av = info(idx)
+                m, av, vec = info(idx)
                 if av:
                     bad = True
                     break
+                for j, x in enumerate(vec):
+                    tot[j] += x
                 if m:
                     mask |= m
                     if s == "P":
@@ -10092,11 +10107,14 @@ def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=30
             trials += 1
             if bad or wp < min_wp or ws < min_ws:
                 continue
+            if need and any(tot[j] < need[j][1] for j in range(len(need))):
+                continue
             if wl and (mask != full if and_mode else not mask):
                 continue
             hits += 1
-        if hits >= 600 or (cancel and cancel()):
+        if hits >= 400 or (cancel and cancel()):
             break
+        _time.sleep(0.01)      # let the window breathe between batches
     return (hits / trials if trials else None), trials, hits
 
 
@@ -10134,6 +10152,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.tier_var = tk.StringVar(value=tv if tv in ODDS_TIERS else ODDS_ALL)
         self.odds_wp = tk.StringVar(value=str(st.get("odds_wp", "0")))
         self.odds_ws = tk.StringVar(value=str(st.get("odds_ws", "0")))
+        self.odds_on = tk.BooleanVar(value=bool(st.get("odds_on", False)))
         self._odds_gen = 0
         self._odds_job = None
         self.regex = ""
@@ -10290,6 +10309,10 @@ class MapRegexBuilder(tk.Toplevel):
         ec, ef = builder_card(right, "ESTIMATED CHAOS TO ROLL  (pick a tier in the box above the list)")
         ec.grid(row=3, column=0, sticky="ew", pady=(0, 10))
         ef.columnconfigure(0, weight=1)
+        trow = ttk.Frame(ef, style="Card.TFrame")
+        trow.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        tipped(trow, ttk.Checkbutton, 'Turns the odds estimate on or off. It works in the background and can make the list feel slower while it calculates, so it starts off.', text="Show estimate (turn off if clicking feels slow)",
+               variable=self.odds_on, command=self._odds_changed).pack(side="left")
         mrow = ttk.Frame(ef, style="Card.TFrame")
         mrow.grid(row=1, column=0, sticky="ew", pady=(0, 4))
         ttk.Label(mrow, text="Wanted mods:", style="Muted.TLabel").pack(side="left")
@@ -10595,12 +10618,17 @@ class MapRegexBuilder(tk.Toplevel):
         tier = self.tier_var.get()
         want = {k for k, v in self.state_of.items() if v == "want" and k in self.by_key}
         avoid = {k for k, v in self.state_of.items() if v == "avoid" and k in self.by_key}
+        if not self.odds_on.get():
+            self._put(self.odds_out, [("Estimate is off. Tick \"Show estimate\" above to turn it on.", "muted")])
+            return
+        mins = {k: (v // 10 * 10 if self.opt10.get() else v) for k, v in self._nums().items()
+                if k != "Item Quantity"}
         if tier == ODDS_ALL:
             self._put(self.odds_out, [("Pick a map tier (T1 to T17) in the box above the modifier list. "
                                        "Each tier can roll different modifiers with different weights.", "muted")])
             return
-        if not want and not avoid:
-            self._put(self.odds_out, [("Mark some modifiers Want or Avoid to see the odds.", "muted")])
+        if not want and not avoid and not any(mins.values()):
+            self._put(self.odds_out, [("Mark some modifiers Want or Avoid, or type a stat minimum, to see the odds.", "muted")])
             return
         self._put(self.odds_out, [("Working it out...", "muted")])
         and_mode = bool(self.want_and.get())
@@ -10608,18 +10636,18 @@ class MapRegexBuilder(tk.Toplevel):
 
         def work():
             try:
-                res = odds_estimate(tier, want, avoid, and_mode, mwp, mws, cancel=lambda: gen != self._odds_gen)
+                res = odds_estimate(tier, want, avoid, and_mode, mwp, mws, cancel=lambda: gen != self._odds_gen, mins=mins)
             except Exception as exc:   # never break the builder over an estimate
                 res = ("error", str(exc), 0)
             if gen == self._odds_gen:
                 try:
-                    self.after(0, lambda: self._show_odds(gen, tier, res, want, avoid, mwp, mws))
+                    self.after(0, lambda: self._show_odds(gen, tier, res, want, avoid, mwp, mws, mins))
                 except Exception:
                     pass
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _show_odds(self, gen, tier, res, want, avoid, mwp, mws):
+    def _show_odds(self, gen, tier, res, want, avoid, mwp, mws, mins=None):
         if gen != self._odds_gen:
             return
         p, trials, hits = res
@@ -10644,13 +10672,19 @@ class MapRegexBuilder(tk.Toplevel):
                 chunks.append((f"Each reroll matches {p * 100:.2f}% of the time. Half of the time you finish within "
                                f"{half:,.0f} chaos; nine times out of ten within {n90:,.0f}.\n", None))
         extra = []
+        for k, v in (mins or {}).items():
+            if v:
+                extra.append(f"{k} at least {v}%")
         if mwp or mws:
             extra.append(f"at least {mwp} wanted prefix(es) and {mws} wanted suffix(es)")
         chunks.append((f"Tier {tier[1:]}, {len(want)} wanted ({'all of them' if self.want_and.get() else 'any one'}), "
                        f"{len(avoid)} avoided" + ("; " + "; ".join(extra) if extra else "") +
                        f".  {trials:,} simulated rerolls.\n", "muted"))
+        if odds_group(tier) == 4:
+            chunks.append(("Originator maps: this assumes every modifier comes from the Tier 17 pool (my best reading "
+                           "of the game data and player reports, not confirmed).\n", "purple"))
         chunks.append(("Estimate from game data (version 3.30.0.6): modifier weights per tier, 4/5/6 modifiers at "
-                       "8:3:1, max 3 prefixes and 3 suffixes. Modifiers not in the list count as other mods.", "muted"))
+                       "8:3:1, max 3 prefixes and 3 suffixes. Stat totals add up the listed modifiers' bonuses.", "muted"))
         self._put(self.odds_out, chunks)
 
     def _nums(self):
@@ -10725,7 +10759,7 @@ class MapRegexBuilder(tk.Toplevel):
                 "short": bool(self.short_pieces.get()),
                 "nums": {k: v.get() for k, v in self.num_vars.items()},
                 "want_pieces": self._want_pieces(),
-                "tier": self.tier_var.get(),
+                "tier": self.tier_var.get(), "odds_on": bool(self.odds_on.get()),
                 "odds_wp": self.odds_wp.get(), "odds_ws": self.odds_ws.get(),
             }
             self.app._save_config(quiet=True)
