@@ -9846,7 +9846,7 @@ class PieceIndex:
         return sorted(set(chosen)), uncovered
 
 
-def generate_regex(pieces, avoid, want, want_and, nums, opt10):
+def generate_regex(pieces, avoid, want, want_and, nums, opt10, nums_or=False):
     """Returns (terms, warnings). terms = [(quoted search term, plain-English meaning)]."""
     terms, warnings = [], []
     if avoid:
@@ -9871,6 +9871,7 @@ def generate_regex(pieces, avoid, want, want_and, nums, opt10):
                               f"Must have at least one of the {len(want) - len(left)} modifier(s) you want"))
             for k in left:
                 warnings.append(f"Cannot isolate: {k}")
+    stat_parts = []
     for name, frag, _ in STAT_LABELS:
         v = nums.get(name)
         if not v:
@@ -9878,7 +9879,13 @@ def generate_regex(pieces, avoid, want, want_and, nums, opt10):
         n = (v // 10) * 10 if opt10 else v
         if n <= 0:
             continue
-        terms.append((f'"{frag}.*{number_ge(n)}%"', f"{name} is at least {n}%"))
+        stat_parts.append((f"{frag}.*{number_ge(n)}%", f"{name} is at least {n}%"))
+    if nums_or and len(stat_parts) > 1:
+        terms.append(('"' + "|".join(p for p, _ in stat_parts) + '"',
+                      "Any one of: " + ", or ".join(m for _, m in stat_parts)))
+    else:
+        for p, m in stat_parts:
+            terms.append((f'"{p}"', m))
     return terms, warnings
 
 
@@ -10013,7 +10020,7 @@ def odds_tier_keys(tier):
     return keys
 
 
-def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=150000, cancel=None, seed=11, mins=None):
+def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=150000, cancel=None, seed=11, mins=None, mins_or=False):
     """Monte Carlo estimate of the chance one rerolled map of this tier matches. Returns
     (probability or None, trials, hits). 'want'/'avoid' are sets of builder row keys; 'mins' maps a
     stat name (More Currency, Pack Size ...) to the least total the map must show."""
@@ -10107,7 +10114,8 @@ def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=15
             trials += 1
             if bad or wp < min_wp or ws < min_ws:
                 continue
-            if need and any(tot[j] < need[j][1] for j in range(len(need))):
+            if need and (all(tot[j] < need[j][1] for j in range(len(need))) if mins_or
+                         else any(tot[j] < need[j][1] for j in range(len(need)))):
                 continue
             if wl and (mask != full if and_mode else not mask):
                 continue
@@ -10152,6 +10160,7 @@ class MapRegexBuilder(tk.Toplevel):
         self.tier_var = tk.StringVar(value=tv if tv in ODDS_TIERS else ODDS_ALL)
         self.odds_wp = tk.StringVar(value=str(st.get("odds_wp", "0")))
         self.odds_ws = tk.StringVar(value=str(st.get("odds_ws", "0")))
+        self.nums_or = tk.BooleanVar(value=bool(st.get("nums_or", False)))
         self.odds_on = tk.BooleanVar(value=bool(st.get("odds_on", False)))
         self._odds_gen = 0
         self._odds_job = None
@@ -10286,6 +10295,9 @@ class MapRegexBuilder(tk.Toplevel):
             ttk.Label(nf, text="%", style="Muted.TLabel").grid(row=r, column=2, sticky="w")
             ttk.Label(nf, text=info, style="Muted.TLabel", wraplength=240, justify="left"
                       ).grid(row=r, column=3, sticky="w", padx=(10, 0))
+        tipped(nf, ttk.Checkbutton, 'Off: a map needs EVERY minimum you typed. On: one of them is enough, for example 120% currency OR 140% rarity.', text="Any ONE of these minimums is enough (OR)",
+                        variable=self.nums_or, command=self._after_change
+                        ).grid(row=len(STAT_LABELS) + 2, column=0, columnspan=4, sticky="w", pady=(8, 0))
         tipped(nf, ttk.Checkbutton, 'Rounds your minimum percentages down to a multiple of 10 so the regex gets shorter. Slightly less precise.', text="Round minimums down to the nearest 10 (shorter regex)",
                         variable=self.opt10, command=self._after_change
                         ).grid(row=len(STAT_LABELS) + 1, column=0, columnspan=4, sticky="w", pady=(8, 0))
@@ -10636,7 +10648,8 @@ class MapRegexBuilder(tk.Toplevel):
 
         def work():
             try:
-                res = odds_estimate(tier, want, avoid, and_mode, mwp, mws, cancel=lambda: gen != self._odds_gen, mins=mins)
+                res = odds_estimate(tier, want, avoid, and_mode, mwp, mws, cancel=lambda: gen != self._odds_gen, mins=mins,
+                                    mins_or=bool(self.nums_or.get()))
             except Exception as exc:   # never break the builder over an estimate
                 res = ("error", str(exc), 0)
             if gen == self._odds_gen:
@@ -10701,7 +10714,7 @@ class MapRegexBuilder(tk.Toplevel):
         avoid = {k for k, v in self.state_of.items() if v == "avoid" and k in self.by_key}
         want = {k for k, v in self.state_of.items() if v == "want" and k in self.by_key}
         terms, warnings = generate_regex(self.pieces, avoid, want, bool(self.want_and.get()),
-                                         self._nums(), bool(self.opt10.get()))
+                                         self._nums(), bool(self.opt10.get()), bool(self.nums_or.get()))
         self.regex = " ".join(t for t, _ in terms)
         self._put(self.out, [(self.regex or "(nothing selected yet)", None if self.regex else "muted")])
         n = len(self.regex)
@@ -10759,7 +10772,7 @@ class MapRegexBuilder(tk.Toplevel):
                 "short": bool(self.short_pieces.get()),
                 "nums": {k: v.get() for k, v in self.num_vars.items()},
                 "want_pieces": self._want_pieces(),
-                "tier": self.tier_var.get(), "odds_on": bool(self.odds_on.get()),
+                "nums_or": bool(self.nums_or.get()), "tier": self.tier_var.get(), "odds_on": bool(self.odds_on.get()),
                 "odds_wp": self.odds_wp.get(), "odds_ws": self.odds_ws.get(),
             }
             self.app._save_config(quiet=True)
