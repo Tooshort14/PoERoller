@@ -9978,6 +9978,7 @@ class SelectedModsWindow(tk.Toplevel):
 # ---------- map roll odds (estimate) ----------
 ODDS_ALL = "All tiers (no filter)"
 ODDS_ORIG = "T16 Originator"
+ODDS_OVERVIEW = [("T1-5", "T3"), ("T6-10", "T8"), ("T11-16", "T14"), ("T16 Originator", ODDS_ORIG), ("T17 drop", "T17")]
 ODDS_TIERS = [ODDS_ALL] + [f"T{n}" for n in range(1, 17)] + [ODDS_ORIG, "T17"]
 MAP_COUNT_WEIGHTS = ((4, 8), (5, 3), (6, 1))   # a chaos orb gives a rare map 4, 5 or 6 mods at 8:3:1
 
@@ -10318,7 +10319,7 @@ class MapRegexBuilder(tk.Toplevel):
         tipped(ob, ttk.Button, 'Saves this regex under a name so you can load it later from the Map chaos tab.', text="Save as preset...", command=self._save_preset).pack(side="left")
         tipped(ob, ttk.Button, 'Resets every want/avoid mark and the regex.', text="Clear all", command=self._clear_all).pack(side="right")
 
-        ec, ef = builder_card(right, "ESTIMATED CHAOS TO ROLL  (pick a tier in the box above the list)")
+        ec, ef = builder_card(right, "ESTIMATED CHAOS TO ROLL  (pick a tier above the list, or leave All tiers to see every tier)")
         ec.grid(row=3, column=0, sticky="ew", pady=(0, 10))
         ef.columnconfigure(0, weight=1)
         trow = ttk.Frame(ef, style="Card.TFrame")
@@ -10340,7 +10341,7 @@ class MapRegexBuilder(tk.Toplevel):
             sp.pack(side="left", padx=(6, 3))
             sp.bind("<KeyRelease>", lambda e: self._odds_changed())
             ttk.Label(orow, text=word, style="Muted.TLabel").pack(side="left", padx=(0, 6))
-        self.odds_out = self._textbox(ef, 3, 0, height=5)
+        self.odds_out = self._textbox(ef, 3, 0, height=6)
         self._tags(self.odds_out)
         self.odds_out.tag_config("big", foreground=GREEN, font=("Segoe UI Semibold", 13))
         self.odds_out.tag_config("purple", foreground=PURPLE)
@@ -10635,16 +10636,33 @@ class MapRegexBuilder(tk.Toplevel):
             return
         mins = {k: (v // 10 * 10 if self.opt10.get() else v) for k, v in self._nums().items()
                 if k != "Item Quantity"}
-        if tier == ODDS_ALL:
-            self._put(self.odds_out, [("Pick a map tier (T1 to T17) in the box above the modifier list. "
-                                       "Each tier can roll different modifiers with different weights.", "muted")])
-            return
         if not want and not avoid and not any(mins.values()):
             self._put(self.odds_out, [("Mark some modifiers Want or Avoid, or type a stat minimum, to see the odds.", "muted")])
             return
         self._put(self.odds_out, [("Working it out...", "muted")])
         and_mode = bool(self.want_and.get())
         mwp, mws = self._odds_count(self.odds_wp), self._odds_count(self.odds_ws)
+
+        if tier == ODDS_ALL:
+            def work_all():
+                rows = []
+                try:
+                    for label, t in ODDS_OVERVIEW:
+                        if gen != self._odds_gen:
+                            return
+                        rows.append((label, t, odds_estimate(
+                            t, want, avoid, and_mode, mwp, mws, max_trials=60000, mins=mins,
+                            cancel=lambda: gen != self._odds_gen, mins_or=bool(self.nums_or.get()))))
+                except Exception as exc:
+                    rows = [("error", "", ("error", str(exc), 0))]
+                if gen == self._odds_gen:
+                    try:
+                        self.after(0, lambda: self._show_odds_all(gen, rows))
+                    except Exception:
+                        pass
+
+            threading.Thread(target=work_all, daemon=True).start()
+            return
 
         def work():
             try:
@@ -10659,6 +10677,28 @@ class MapRegexBuilder(tk.Toplevel):
                     pass
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _show_odds_all(self, gen, rows):
+        if gen != self._odds_gen:
+            return
+        chunks = [("Every tier at once (pick one tier above the list for the full details):\n", "muted")]
+        for label, t, (p, trials, hits) in rows:
+            if label == "error":
+                chunks.append(("Could not work out the estimate: " + str(trials) + "\n", "red"))
+                continue
+            if not hits:
+                chunks.append((f"{label}: ", None))
+                chunks.append(("not possible (none seen in " + f"{trials:,}" + " rerolls)\n", "red"))
+            elif odds_group(t) == 3:
+                chunks.append((f"{label}: ", None))
+                chunks.append((f"{p * 100:.2f}% of T17 maps match (1 in {1 / p:,.0f}); cannot be rerolled\n", "purple"))
+            else:
+                chunks.append((f"{label}: ", None))
+                chunks.append((f"about {1 / p:,.0f} chaos per match", "green"))
+                chunks.append((f"  ({p * 100:.2f}% per reroll)\n", "muted"))
+        chunks.append(("Estimate from game data (version 3.30.0.6), 4/5/6 modifiers at 8:3:1. T16 Originator assumes "
+                       "the Tier 17 modifier pool (not confirmed).", "muted"))
+        self._put(self.odds_out, chunks)
 
     def _show_odds(self, gen, tier, res, want, avoid, mwp, mws, mins=None):
         if gen != self._odds_gen:
