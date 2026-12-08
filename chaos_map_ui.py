@@ -4742,9 +4742,6 @@ class HortiTab(ttk.Frame):
         tr.grid(row=2, column=0, sticky="ew", pady=(4, 4))
         ttk.Entry(tr, textvariable=self.vars[var], font=("Consolas", 10)).pack(
             side="left", fill="x", expand=True)
-        tipped(tr, ttk.Button, "Copies the target regex from the Alteration crafting tab.",
-               text="Use Alteration target", command=lambda: self.vars[var].set(
-                   self.vars["c_regex"].get())).pack(side="left", padx=(6, 0))
         tipped(tr, ttk.Button, "Erases the target regex.", text="Clear", width=6,
                command=lambda: self.vars[var].set("")).pack(side="left", padx=(6, 0))
         ttk.Label(f4, style="Muted.TLabel", wraplength=440, justify="left",
@@ -13564,12 +13561,6 @@ class RecombTab(ttk.Frame):
         ent.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self.s_text.trace_add("write", lambda *a: self._s_search())
         ent.bind("<Return>", lambda e: self._s_add("A"))
-        br = ttk.Frame(f, style="Card.TFrame")
-        br.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        for txt, cmd in (("Use Horticrafting regex", lambda: self._s_regex("h_regex")),
-                         ("Use Essence regex", lambda: self._s_regex("e_regex")),
-                         ("Use Craft planner regex", lambda: self._s_regex("pl_regex"))):
-            ttk.Button(br, text=txt, command=cmd).pack(side="left", padx=(0, 8))
         self.s_info = ttk.Label(f, text="", style="Muted.TLabel", wraplength=800, justify="left")
         self.s_info.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
         lf = ttk.Frame(f, style="Card.TFrame")
@@ -13806,6 +13797,9 @@ class RecombTab(ttk.Frame):
             self._s_class()
         if str(v["pl_ilvl"].get()) != self.s_ilvl.get():
             self.s_ilvl.set(str(v["pl_ilvl"].get()))
+        rx = str(v["pl_regex"].get() or "").strip()
+        if rx and rx != self.s_text.get().strip():
+            self.s_text.set(rx)
 
     def load_item_text(self, text, which):
         mods = recomb_parse_item(text)
@@ -14218,11 +14212,6 @@ class PlannerTab(ttk.Frame):
                        "\"!attack speed\". Each quoted term is one wanted stat (a term starting with ! is avoided).").grid(
             row=1, column=0, columnspan=3, sticky="w")
         ttk.Entry(f2, textvariable=v["pl_regex"]).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
-        bar = ttk.Frame(f2, style="Card.TFrame")
-        bar.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Button(bar, text="Use Horticrafting regex",
-                   command=lambda: self._take("h_regex")).pack(side="left")
-        ttk.Button(bar, text="Use Essence regex", command=lambda: self._take("e_regex")).pack(side="left", padx=(8, 0))
         self.parse_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=760, justify="left")
         self.parse_lbl.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         # ---- item picture
@@ -14623,8 +14612,8 @@ class PlannerTab(ttk.Frame):
             self._put([(f"None of your wanted stats can roll on {label or 'this item type'} "
                         f"(item level {self.vars['pl_ilvl'].get()}).", "h"),
                        ("The wanted-stats box may still hold a regex from a different item type. Replace it with "
-                        "words from the mods you want, for example \"maximum life\" \"attack speed\", or use the "
-                        "buttons under the box. Also check Item type and Item level above.", "")]
+                        "words from the mods you want, for example \"maximum life\" \"attack speed\", or "
+                        "build a regex in another tab. Also check Item type and Item level above.", "")]
                       + [(f"  no match here: {u}", "r") for u in unmatched])
             return
         if unmatched:
