@@ -14729,7 +14729,13 @@ class PlannerTab(ttk.Frame):
             return
         self.item_lbl.config(text=f"Read {len(have)} mod(s): " + "; ".join(labs)
                                   + (f". Fractured: {frac_label}." if frac else "."))
-        if not self.vars["pl_regex"].get().strip():       # nothing typed yet: want the mods the item has
+        stale = False
+        if self.vars["pl_regex"].get().strip():
+            try:
+                stale = not plan_wants(self.vars["pl_regex"].get(), pool, label)[0]
+            except Exception:
+                stale = False
+        if stale or not self.vars["pl_regex"].get().strip():   # nothing usable typed: want the mods the item has
             terms = []
             for lb in labs:
                 t = re.sub(r"\(-?[\d.]+-?[\d.]*\)|[+\-]?\d+(\.\d+)?", " ", lb)
@@ -14745,9 +14751,17 @@ class PlannerTab(ttk.Frame):
             return
         pool, label, cn, vi = self._state()
         sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
+        if not self.vars["pl_regex"].get().strip():
+            self.big.config(text="Type the stats you want")
+            have_txt = "; ".join(label(pool.by_group[g]) for g in self.have if g in pool.by_group)
+            self._put([("The wanted-stats box is empty, so there is nothing to plan yet.", "h"),
+                       ("Type words from the modifiers you want, for example \"maximum life\" \"attack speed\", "
+                        "then press Find the best way.", "")]
+                      + ([(f"Your item already has: {have_txt}", "m")] if have_txt else []))
+            return
         if not sets:
             self.big.config(text="")
-            self._put([(f"None of your wanted stats can roll on {label or 'this item type'} "
+            self._put([(f"None of your wanted stats can roll on {cn or 'this item type'} "
                         f"(item level {self.vars['pl_ilvl'].get()}).", "h"),
                        ("The wanted-stats box may still hold a regex from a different item type. Replace it with "
                         "words from the mods you want, for example \"maximum life\" \"attack speed\", or "
