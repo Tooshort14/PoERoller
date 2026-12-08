@@ -252,7 +252,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -7002,6 +7002,20 @@ class SettingsTab(ttk.Frame):
                 start=2):
             tipped(f0, ttk.Checkbutton, tp, text=text, variable=self.vars[var]).grid(
                 row=i, column=0, sticky="w", pady=2)
+        cL, fL = app._card(root, "LINKED TABS AND AUTOMATION")
+        cL.pack(fill="x", pady=(0, 12))
+        for i, (var, txt, tp) in enumerate((
+                ("link_tabs", "Link the tabs (one wanted-stats regex and one item for the whole app)",
+                 "Type or build a regex in the Craft planner, Horticrafting, Essence, Alteration or Recombinator tab and the "
+                 "others show the same stats. Item type, base and level follow too. Map regexes stay separate."),
+                ("auto_plan", "Work out the plan automatically when you open the Craft planner",
+                 "No need to press Find the best way: the plan updates when your stats or item change."),
+                ("watch_clip", "Read items copied in game (Ctrl+Alt+C) straight into the tab you are on",
+                 "In the Craft planner it loads the item. In the Recombinator it fills item A, then item B."))):
+            tipped(fL, ttk.Checkbutton, tp, text=txt, variable=self.vars[var]).grid(
+                row=1 + i, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Button(fL, text="Send the Craft planner stats to every tab now", command=app.link_send_now).grid(
+            row=4, column=0, sticky="w", pady=(10, 0))
         cD, fD = app._card(root, "CLOSING AND GAME DATA")
         cD.pack(fill="x", pady=(0, 12))
         tipped(fD, ttk.Checkbutton, "Asks \"Close PoE Roller?\" when you close the main window, so a stray click on X "
@@ -7349,9 +7363,40 @@ class App(tk.Tk):
         outer = tk.Frame(parent, bg=BORDER)
         inner = ttk.Frame(outer, style="Card.TFrame", padding=14)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
-        ttk.Label(inner, text=title, style="Title.TLabel").grid(
-            row=0, column=0, columnspan=6, sticky="w", pady=(0, 10))
+        self._collapsible(inner, title, 6, 10)
         return outer, inner
+
+    def _collapsed_set(self):
+        return {t for t in str(self.vars["collapsed_cards"].get()).split("|") if t}
+
+    def _collapsible(self, inner, title, span, pad):
+        """Card title that folds the card's contents away when clicked; the choice is remembered per title."""
+        lbl = ttk.Label(inner, text="\u25be  " + title, style="Title.TLabel", cursor="hand2")
+        lbl.grid(row=0, column=0, columnspan=span, sticky="w", pady=(0, pad))
+        state = {"hidden": []}
+
+        def apply(collapse, save=True):
+            if collapse and not state["hidden"]:
+                kids = [w for w in inner.grid_slaves() if w is not lbl]
+                for w in kids:
+                    w.grid_remove()
+                state["hidden"] = kids
+                lbl.config(text="\u25b8  " + title)
+            elif not collapse and state["hidden"]:
+                for w in state["hidden"]:
+                    w.grid()
+                state["hidden"] = []
+                lbl.config(text="\u25be  " + title)
+            if save:
+                cur = self._collapsed_set()
+                (cur.add if collapse else cur.discard)(title)
+                self.vars["collapsed_cards"].set("|".join(sorted(cur)))
+
+        lbl.bind("<Button-1>", lambda e: apply(not state["hidden"]))
+        lbl._apply = apply
+        if title in self._collapsed_set():
+            inner.after(50, lambda: apply(True, False))
+        return lbl
 
     def _build_ui(self):
         self.tabs = ttk.Notebook(self)
@@ -7656,6 +7701,95 @@ class App(tk.Tk):
         self.tabs.add(self.recomb, text="  Recombinator  ")
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
+        self._link_setup()
+
+    # ---------- linked tabs ----------
+    LINK_REGEX = ("pl_regex", "h_regex", "e_regex", "c_regex")
+    LINK_ITEM = (("pl_ilvl", "h_o_ilvl"), ("pl_class", "h_o_class"), ("pl_base", "h_o_base"))
+
+    def _link_setup(self):
+        """One wanted-stats regex and one item (type, base, level) shared by every item tab."""
+        self._linking = False
+        try:
+            self._clip_last = pyperclip.paste() or ""
+        except Exception:
+            self._clip_last = ""
+        self._clip_next = "A"
+        for name in self.LINK_REGEX:
+            self.vars[name].trace_add("write", lambda *a, n=name: self._link_push(n, self.LINK_REGEX))
+        for a, b in self.LINK_ITEM:
+            self.vars[a].trace_add("write", lambda *a_, n=a, o=b: self._link_pair(n, o))
+            self.vars[b].trace_add("write", lambda *a_, n=b, o=a: self._link_pair(n, o))
+        self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed(), add="+")
+        self.after(1500, self._clip_watch)
+
+    def _link_on(self):
+        try:
+            return bool(self.vars["link_tabs"].get())
+        except tk.TclError:
+            return True
+
+    def _link_push(self, src, group):
+        if self._linking or not self._link_on() or self.run_active:
+            return
+        self._linking = True
+        try:
+            val = self.vars[src].get()
+            for n in group:
+                if n != src and self.vars[n].get() != val:
+                    self.vars[n].set(val)
+        finally:
+            self._linking = False
+
+    def _link_pair(self, src, other):
+        if self._linking or not self._link_on():
+            return
+        self._linking = True
+        try:
+            val = self.vars[src].get()
+            if str(self.vars[other].get()) != str(val):
+                self.vars[other].set(val)
+        finally:
+            self._linking = False
+
+    def link_send_now(self):
+        """Settings button: copy the Craft planner's stats and item to every other tab."""
+        self._link_push("pl_regex", self.LINK_REGEX)
+        for a, b in self.LINK_ITEM:
+            self.vars[b].set(self.vars[a].get())
+
+    def _tab_changed(self):
+        try:
+            cur = self.tabs.nametowidget(self.tabs.select())
+        except Exception:
+            return
+        for tab in (self.planner, self.recomb):
+            if cur is tab and hasattr(tab, "pull"):
+                try:
+                    tab.pull()
+                except Exception:
+                    pass
+
+    def _clip_watch(self):
+        """Picks up an item copied in game (Ctrl+Alt+C) and loads it into the tab you are on."""
+        try:
+            if self.vars["watch_clip"].get() and not self.run_active:
+                try:
+                    text = pyperclip.paste()
+                except Exception:
+                    text = ""
+                if text and text != self._clip_last:
+                    self._clip_last = text
+                    if "Item Class:" in text and len(text) < 20000:
+                        cur = self.tabs.nametowidget(self.tabs.select())
+                        if cur is self.planner:
+                            self.planner.load_item_text(text)
+                        elif cur is self.recomb:
+                            self.recomb.load_item_text(text, self._clip_next)
+                            self._clip_next = "B" if self._clip_next == "A" else "A"
+        except Exception:
+            pass
+        self.after(700, self._clip_watch)
 
     def _textbox(self, parent, row, col):
         box = tk.Text(parent, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=8, pady=6,
@@ -10116,8 +10250,12 @@ def builder_card(parent, title):
     outer = tk.Frame(parent, bg=BORDER)
     inner = ttk.Frame(outer, style="Card.TFrame", padding=12)
     inner.pack(fill="both", expand=True, padx=1, pady=1)
-    ttk.Label(inner, text=title, style="Title.TLabel").grid(
-        row=0, column=0, columnspan=8, sticky="w", pady=(0, 8))
+    app = getattr(parent.winfo_toplevel(), "_collapsible", None)
+    if app:
+        app(inner, title, 8, 8)
+    else:
+        ttk.Label(inner, text=title, style="Title.TLabel").grid(
+            row=0, column=0, columnspan=8, sticky="w", pady=(0, 8))
     return outer, inner
 
 
@@ -13656,6 +13794,29 @@ class RecombTab(ttk.Frame):
         self.note.config(text="")
         self._soon()
 
+    def pull(self):
+        """Called when you open this tab: follow the item type, base and level of the linked tabs."""
+        v = self.app.vars
+        if not v["link_tabs"].get():
+            return
+        cls = v["pl_class"].get()
+        if cls in self._cidx and cls != self.s_cls.get():
+            self.s_cls.set(cls)
+            self.s_cls_cb._good = cls
+            self._s_class()
+        if str(v["pl_ilvl"].get()) != self.s_ilvl.get():
+            self.s_ilvl.set(str(v["pl_ilvl"].get()))
+
+    def load_item_text(self, text, which):
+        mods = recomb_parse_item(text)
+        if not mods:
+            return
+        self.rows[:] = [r for r in self.rows if r["item"].get() != which]
+        for m in mods:
+            self._add_row(which, m["side"], m["text"], False, m["crafted"])
+        self.note.config(text=f"Item {which}: {len(mods)} modifier(s) read from the item you copied in game. "
+                              "Tick the ones you want to keep.")
+
     def _paste(self, which):
         try:
             text = pyperclip.paste()
@@ -14206,6 +14367,63 @@ class PlannerTab(ttk.Frame):
     def _take(self, var):
         self.vars["pl_regex"].set(self.vars[var].get())
 
+    # ---------- linked tabs / automation ----------
+    def pull(self):
+        """Called when you open this tab: take the item type, base and level from the linked tabs."""
+        v = self.vars
+        if not v["link_tabs"].get():
+            return
+        cls = v["pl_class"].get()
+        if cls in self.cidx and cls != self.cls_var.get():
+            self.cls_var.set(cls)
+            self._load_class(keep_base=True)
+        else:
+            try:
+                bi = int(v["pl_base"].get())
+            except (ValueError, tk.TclError):
+                bi = 0
+            if bi != self.base_cb.current() and 0 <= bi:
+                self.base_cb.current(bi)
+        self._reparse()
+        self._auto_plan_later(400)
+
+    def load_item_text(self, text):
+        self.item_box.delete("1.0", "end")
+        self.item_box.insert("1.0", text)
+        self._read_box()
+        self._auto_plan_later(400)
+
+    def _plan_sig(self):
+        v = self.vars
+        return (v["pl_regex"].get(), self.cls_var.get(), self.base_cb.current(), str(v["pl_ilvl"].get()),
+                str(v["pl_need"].get()), tuple(self.have), self.frac_group)
+
+    def _auto_plan_later(self, ms=1500):
+        if not self.vars["auto_plan"].get():
+            return
+        job = getattr(self, "_aj", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._aj = self.after(ms, self._auto_plan)
+
+    def _auto_plan(self):
+        self._aj = None
+        try:
+            if not self.vars["auto_plan"].get() or self._busy or not self.winfo_ismapped():
+                return
+            if not self.vars["pl_regex"].get().strip():
+                return
+            sig = self._plan_sig()
+            if sig == getattr(self, "_last_sig", None):
+                return
+            self._last_sig = sig
+            self._plan()
+        except Exception:
+            pass
+
     def _reparse_later(self):
         job = getattr(self, "_pj", None)
         if job:
@@ -14238,6 +14456,7 @@ class PlannerTab(ttk.Frame):
         self.frac_group = self._frac_map.get(self.frac_var.get())
 
     def _reparse(self):
+        self._auto_plan_later()
         try:
             pool, label, _cn, _vi = self._state()
             self._fill_frac(pool, label)
