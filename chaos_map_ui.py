@@ -13111,7 +13111,9 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
     out = []
     for key, n in order:
         if key[0] == "bench":
-            out.append({"kind": "bench", "piece": name(key[1]), "times": n})
+            base = best[key[1]][1][1]
+            out.append({"kind": "bench", "piece": name(key[1]), "onto": name(base), "times": n,
+                        "adds": "prefix" if key[1][2] > base[2] else "suffix"})
         else:
             _k, z, x, y = key
             pd = combine(x, y)
@@ -13119,7 +13121,8 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
             out.append({"kind": "combine", "x": name(x), "y": name(y), "makes": name(z) if z != zfinal else "the finished item",
                         "p": p, "times": n, "final": z == zfinal})
     c = final[0]
-    return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out}
+    leaves = [(name(st), n) for st, n in need.items()]
+    return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out, "leaves": leaves}
 
 
 class RecombTab(ttk.Frame):
@@ -13583,29 +13586,42 @@ class RecombTab(ttk.Frame):
     def _route_lines(r, wants, goal, craft):
         if r.get("trivial"):
             return [("You only want one modifier, so there is nothing to combine: put it on an item yourself.", "m")]
-        out = [(f"Plan: about {r['combines']:.0f} combines, using about {r['items']:.0f} items.", "h"),
-               ("Do the steps in order. \"x8\" means you will do that step about 8 times on average, because a combine "
-                "that fails destroys both items.", "m"), ("", "")]
+        k = lambda x: max(1, int(x + 0.5))
+        out = [(f"Plan: about {k(r['combines'])} combines, using about {k(r['items'])} items in total.", "h"),
+               ("Follow the steps in order. Where it says \"about N times\", that is how many you will need on average, "
+                "because a combine that fails destroys both items.", "m"), ("", "")]
+        leaves = r.get("leaves") or []
+        if leaves:
+            out.append(("Before you start, collect these items, each with only the one modifier shown:", "h"))
+            for nm, n in sorted(leaves, key=lambda x: x[0]):
+                out.append((f"   {k(n)} x {nm}", ""))
+            out.append(("", ""))
         n = 0
         for st in r["steps"]:
             n += 1
-            times = f"x{max(1, round(st['times']))}"
+            last = st["kind"] == "combine" and st["final"]
+            head = "Last step" if last else f"Step {n}"
             if st["kind"] == "bench":
-                out.append((f"{n}. Craft a spare mod onto {st['piece']}   ({times})", ""))
-            elif st["final"]:
-                out.append((f"{n}. Combine {st['x']} with {st['y']}  =  FINISHED ITEM.   "
-                            f"Works {st['p'] * 100:.0f}% of the time   ({times})", "g"))
+                out.append((f"{head}: At the crafting bench, add the same spare crafted {st['adds']} to "
+                            f"{k(st['times'])} of your {st['onto']}.", ""))
+                out.append(("   (Result: " + st["piece"] + ")", "m"))
             else:
-                out.append((f"{n}. Combine {st['x']} with {st['y']}  =  {st['makes']}.   "
-                            f"Works {st['p'] * 100:.0f}% of the time   ({times})", ""))
+                out.append((f"{head}: In the Recombinator, combine {st['x']} with {st['y']}.", "g" if last else ""))
+                if last:
+                    out.append((f"   It works {st['p'] * 100:.0f}% of the time, so expect about {k(st['times'])} "
+                                "tries. When it works you have your finished item.", "m"))
+                else:
+                    out.append((f"   It works {st['p'] * 100:.0f}% of the time, so do this about {k(st['times'])} times "
+                                f"to get {k(st['times'] * st['p'])} of {st['makes']}.", "m"))
+            out.append(("", ""))
         if r["crafts"] > 0:
-            out += [("", ""),
-                    ("What is a spare crafted mod? A crafted mod you add at the bench to BOTH items before combining, the "
+            out += [("What is a spare crafted mod? A crafted mod you add at the bench to BOTH items before combining, the "
                      "same one on each. You do not want it on the result. It only improves the odds.", "m"),
                     ("For example: to combine two wanted prefixes, craft \"+(15-25) to maximum Life\" (lowest tier) on both "
                      "items. The chance to keep both wanted prefixes goes from about 4% to about 40%. For suffixes, use the "
-                     "same resistance on both, or \"Cannot be Exerted by Warcries\". Use the values your bench shows.", "g")]
-        out += [("", ""), ("Does not include gold, dust, or getting the single-modifier items.", "m")]
+                     "same resistance on both, or \"Cannot be Exerted by Warcries\". Use the values your bench shows.", "g"),
+                    ("", "")]
+        out.append(("Does not include gold, dust, or getting the single-modifier items.", "m"))
         return out
 
     def _lines(self, mods, res):
