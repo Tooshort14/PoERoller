@@ -225,7 +225,7 @@ DEFAULTS = {
     "stall_limit": 4,
     "h_item_x": 900, "h_item_y": 500, "h_btn_x": 900, "h_btn_y": 800, "h_max": 200, "h_stall": 4, "h_delay": 0.5,
     "e_ess_x": 300, "e_ess_y": 400, "e_scour_x": 400, "e_scour_y": 300, "e_item_x": 900, "e_item_y": 500,
-    "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_regex": "", "e_adv": True, "e_settle": 0,
+    "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_chaos": False, "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
     "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
@@ -5339,7 +5339,7 @@ class EssenceTab(HortiTab):
 
         c1, f1 = app._card(left, "SCREEN POSITIONS")
         c1.pack(fill="x", pady=(0, 12))
-        self._pos_row(f1, 1, "Essence", "e_ess_x", "e_ess_y", "The stack of the essence to use.")
+        self._pos_row(f1, 1, "Essence or Chaos Orb|the stack to use", "e_ess_x", "e_ess_y")
         self._pos_row(f1, 2, "Scouring orb", "e_scour_x", "e_scour_y")
         self._pos_row(f1, 3, "Item", "e_item_x", "e_item_y", "The Normal item to craft.")
         self.pos_hint = ttk.Label(f1, style="Muted.TLabel", wraplength=270, justify="left",
@@ -5361,6 +5361,10 @@ class EssenceTab(HortiTab):
                 InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 0))
             ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="e", padx=(30, 0))
+        tipped(f2, ttk.Checkbutton, "Plain Chaos Orb spam: put a Chaos Orb stack at the first position and a Rare "
+               "item at the Item position. Each try rerolls the Rare, then your regex is checked. No Scouring is "
+               "used.", text="Chaos spam: use a Chaos Orb instead of an essence",
+               variable=self.vars["e_chaos"]).grid(row=7, column=0, columnspan=6, sticky="w", pady=(8, 0))
         mf = ttk.Frame(f2, style="Card.TFrame")
         mf.grid(row=8, column=0, columnspan=6, sticky="w", pady=(8, 0))
         ttk.Label(mf, text="Between tries:").pack(anchor="w")
@@ -5410,7 +5414,8 @@ class EssenceTab(HortiTab):
 
     def handle(self, msg):
         if msg[0] == "counts":
-            self.count_lbl.config(text=f"Essences: {msg[1]}   Scours: {msg[2]}")
+            self.count_lbl.config(text=(f"Chaos Orbs: {msg[1]}" if self.vars["e_chaos"].get()
+                                        else f"Essences: {msg[1]}   Scours: {msg[2]}"))
             return
         super().handle(msg)
 
@@ -5439,7 +5444,10 @@ class EssenceTab(HortiTab):
                    "dmin": float(self.vars["delay_min"].get()), "dmax": float(self.vars["delay_max"].get()),
                    "countdown": int(self.vars["start_delay"].get()), "adv": bool(self.vars["e_adv"].get()),
                    "focus": bool(self.vars["focus_guard"].get()), "regex": self.vars["e_regex"].get(),
-                   "settle": max(0, int(self.vars["e_settle"].get() or 0)), "mode": self.vars["e_mode"].get()}
+                   "settle": max(0, int(self.vars["e_settle"].get() or 0)), "mode": self.vars["e_mode"].get(),
+                   "chaos": bool(self.vars["e_chaos"].get())}
+            if cfg["chaos"]:
+                cfg["mode"] = "direct"
             cfg.update(self._fix_cfg("e"))
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
@@ -5453,7 +5461,8 @@ class EssenceTab(HortiTab):
         self.crafts = 0
         self.count_lbl.config(text="Essences: 0   Scours: 0")
         self._run_ui(True)
-        self._log(f"Starting: up to {cfg['max']} essences until the item matches.", BLUE)
+        self._log(f"Starting: up to {cfg['max']} {'Chaos Orbs' if cfg['chaos'] else 'essences'} until the item "
+                  "matches.", BLUE)
         self.worker = threading.Thread(target=self._run, args=(terms, cfg), daemon=True)
         self.worker.start()
 
@@ -5464,6 +5473,8 @@ class EssenceTab(HortiTab):
 
         def put(*m):
             q.put(("essence",) + m)
+        chaos = bool(cfg.get("chaos"))
+        noun = "Chaos Orbs" if chaos else "essences"
 
         def finish(label, color, detail):
             history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "essence", "result": label,
@@ -5512,6 +5523,8 @@ class EssenceTab(HortiTab):
             if budget["chaos"] and not budget["hit"]:
                 spent, _m = run_cost(app.vars, "essence", {"essence": st["ess"], "scour": st["scour"],
                                                            "annul": st["ann"], "exalt": st["exa"]})
+                if chaos:
+                    spent = float(st["ess"])
                 if spent >= budget["chaos"]:
                     budget["hit"] = True
                     put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
@@ -5569,9 +5582,13 @@ class EssenceTab(HortiTab):
                 finish("ERROR", RED, "Nothing could be read at the Item position.")
                 return
             stalls = 0
+            if chaos and craft_rarity(text) not in ("Rare", ""):
+                finish("ERROR", RED, "Chaos Orbs need a Rare item at the Item position (this one is "
+                                     f"{craft_rarity(text) or 'not a Rare'}).")
+                return
             while True:
                 if app.stop_event.is_set():
-                    finish("STOPPED", MUTED, f"Stopped after {st['ess']} essences.")
+                    finish("STOPPED", MUTED, f"Stopped after {st['ess']} {noun}.")
                     return
                 paused()
                 if craft_rarity(text) in ("Unique", "Currency"):
@@ -5600,9 +5617,10 @@ class EssenceTab(HortiTab):
                     put("counts", st["ess"], st["scour"])
                     continue
                 if st["ess"] >= cfg["max"]:
-                    finish("LIMIT", ACCENT, f"Reached the maximum of {cfg['max']} essences.")
+                    finish("LIMIT", ACCENT, f"Reached the maximum of {cfg['max']} {noun}.")
                     return
-                put("status", "ESSENCING", GREEN, f"Essence {st['ess'] + 1} of up to {cfg['max']}")
+                put("status", "CHAOS ROLL" if chaos else "ESSENCING", GREEN,
+                    f"{'Chaos Orb' if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
                 use(cfg["ess"])
                 st["ess"] += 1
                 put("counts", st["ess"], st["scour"])
@@ -5625,7 +5643,7 @@ class EssenceTab(HortiTab):
                         st["item"] = new
                         put("log", f"Fix-up: {na} annul(s), {ne} exalt(s) -> {res}.", BLUE)
                     if res == "match":
-                        finish("MATCH", GREEN, f"Matched after {st['ess']} essences, {st['scour']} scours, "
+                        finish("MATCH", GREEN, f"Matched after {st['ess']} {noun}, {st['scour']} scours, "
                                                f"{st['ann']} annuls and {st['exa']} exalts.")
                         return
                     if res == "stop":
@@ -5635,13 +5653,16 @@ class EssenceTab(HortiTab):
                         stalls = 0
                         continue
                 if matches(new):
-                    finish("MATCH", GREEN, f"Matched after {st['ess']} essences and {st['scour']} scours.")
+                    finish("MATCH", GREEN, (f"Matched after {st['ess']} Chaos Orbs." if chaos else
+                                                   f"Matched after {st['ess']} essences and {st['scour']} scours."))
                     return
                 if new == text or (not direct and craft_rarity(new) in ("Normal", "") and new == text):
                     stalls += 1
                     if stalls >= cfg["stall"]:
-                        finish("STALLED", RED, "The essence did nothing. Out of essences, the wrong "
-                                               "essence tier for this item, or a missed click.")
+                        finish("STALLED", RED, ("The Chaos Orb did nothing. Out of Chaos Orbs, the item is not Rare, "
+                                                "or a missed click.") if chaos else
+                                               ("The essence did nothing. Out of essences, the wrong "
+                                                "essence tier for this item, or a missed click."))
                         return
                 else:
                     stalls = 0
@@ -7755,7 +7776,7 @@ class App(tk.Tk):
         self.horti = HortiTab(self.tabs, self)
         self.tabs.add(self.horti, text="  Horticrafting  ")
         self.essence = EssenceTab(self.tabs, self)
-        self.tabs.add(self.essence, text="  Essence crafting  ")
+        self.tabs.add(self.essence, text="  Essence / Chaos  ")
         self.planner = PlannerTab(self.tabs, self)
         self.tabs.add(self.planner, text="  Craft planner  ")
         self.recomb = RecombTab(self.tabs, self)
@@ -15010,7 +15031,8 @@ class PlannerTab(ttk.Frame):
                           "less or several times more.", "h"))
         hint = {"Essence": "Open the Essence crafting tab: your wanted stats are already there.",
                 "Horticrafting": "Open the Horticrafting tab: your wanted stats are already there.",
-                "Chaos Orbs": "", "Fossil": ""}.get(best["cat"], "")
+                "Chaos Orbs": "Open the Essence / Chaos tab and tick Chaos spam: your wanted stats are already there.",
+                "Fossil": ""}.get(best["cat"], "")
         lines.append(("", ""))
         lines.append(("Do this, in order:", "h"))
         hnames = {i: c["text"] + (f" ({c['model'][1]})" if c["model"] and c["model"][1] else "")
