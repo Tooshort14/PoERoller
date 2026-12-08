@@ -13588,6 +13588,12 @@ class RecombTab(ttk.Frame):
                         "attribute / one resistance, or Warcries cannot be exerted (suffix), or the 3.30 \"1/2 prefix "
                         "or suffix can't be changed\" metamods. If it lands on the result you can remove or ignore it. "
                         "It takes a free slot, so a side must have room (at most 2 real mods on it).", "m"))
+            out.append(("For example: to combine two wanted prefixes, craft the same crafted prefix, such as \"+(15-25) to "
+                        "maximum Life\" (lowest tier), on item A and on item B. Each item now has your wanted prefix plus "
+                        "that crafted prefix, the pool is 4 (the two crafted copies count as one modifier), and the "
+                        "chance to keep both wanted prefixes rises from about 4% to about 40%. For a suffix, craft the same "
+                        "resistance (say \"+(6-9)% to Cold Resistance\") or \"Cannot be Exerted by Warcries\" on both. "
+                        "Pick the tiers and values shown in the game's bench menu.", "g"))
         out.append(("", ""))
         n = 0
         for st in r["steps"]:
