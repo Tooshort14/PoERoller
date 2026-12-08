@@ -12849,9 +12849,16 @@ def run_plan(j, progress=None):
         if fx and S is None and j.get("fix"):
             a["fixup"] = j["fix"]
         r_ = horti_simulate(pl, **a)
+        # a rare result gets only a few hits in a short run, which overstates its chance: sample it for longer
+        hits = r_.get("p", 0.0) * r_.get("trials", 0)
+        if 0 < hits < 40 and sim.longer[0] > 0:
+            sim.longer[0] -= 1
+            a.update(trials=4000000, min_trials=300000, time_cap=1.5, rel_err=0.12)
+            r_ = horti_simulate(pl, **a)
         sim.last = r_
         return r_.get("p", 0.0)
     sim.last = {}
+    sim.longer = [60]
 
     fp, rp = j.get("fossil_price", {}), j.get("reson_price", {})
 
