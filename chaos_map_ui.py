@@ -3510,7 +3510,7 @@ def base_table_from_repoe(data, names=None):
 def refresh_base_data():
     """Download the current base item data and keep it next to the config, so base levels and stats stay current
     between app releases. Returns (bases saved, bases that were not in the old table)."""
-    req = urllib.request.Request("https://repoe-fork.github.io/data/base_items.json",
+    req = urllib.request.Request("https://repoe-fork.github.io/base_items.min.json",
                                  headers={"User-Agent": "PoERoller"})
     with urllib.request.urlopen(req, timeout=90) as r:
         data = json.loads(r.read().decode("utf-8"))
