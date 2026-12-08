@@ -10687,7 +10687,7 @@ class MapRegexBuilder(tk.Toplevel):
         threading.Thread(target=work, daemon=True).start()
 
     def _show_odds_all(self, gen, rows):
-        if gen != self._odds_gen:
+        if gen != self._odds_gen or not self.winfo_exists():
             return
         chunks = [("Every tier at once (pick one tier above the list for the full details):\n", "muted")]
         for label, t, (p, trials, hits) in rows:
@@ -10709,7 +10709,7 @@ class MapRegexBuilder(tk.Toplevel):
         self._put(self.odds_out, chunks)
 
     def _show_odds(self, gen, tier, res, want, avoid, mwp, mws, mins=None):
-        if gen != self._odds_gen:
+        if gen != self._odds_gen or not self.winfo_exists():
             return
         p, trials, hits = res
         if p == "error":
@@ -10980,6 +10980,7 @@ class MapRegexBuilder(tk.Toplevel):
                 self.side = None
 
     def _close(self):
+        self._odds_gen += 1      # drop any estimate still being worked out
         self._save()
         side = getattr(self, "side", None)
         if side is not None:
