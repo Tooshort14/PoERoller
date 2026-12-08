@@ -4078,6 +4078,25 @@ def hk_of_key(key):
     return ch.lower() if isinstance(ch, str) and ch else None
 
 
+def base_picker_entries(variants):
+    """Entries for a base picker: every base, in tier sections with a heading each, best first. Returns
+    (labels, {label: variant index}, {variant index: its best base's label}). variants = [(label, names, n), ...]."""
+    lv = base_levels()
+    rows = [(nm, vi) for vi, (_lab, names, _n) in enumerate(variants) for nm in names]
+    labels, vmap, first_of = [], {}, {}
+    for title, sec in base_sections([r[0] for r in rows]):
+        labels.append(SearchCombo.HEADER + title)
+        for nm, l in sec:
+            for _nm, vi in (r for r in rows if r[0] == nm):
+                key = f"{nm}  (level {l})" if l is not None else nm
+                if key in vmap:
+                    key = f"{key} [{variants[vi][0]}]"
+                vmap[key] = vi
+                labels.append(key)
+                first_of.setdefault(vi, key)
+    return labels, vmap, first_of
+
+
 class SearchCombo(ttk.Combobox):
     """A drop-down you can type in: the list narrows to entries containing what you typed,
     Enter picks the first match. current() keeps meaning "index in the full list".
@@ -5545,7 +5564,7 @@ class HortiOddsWindow(tk.Toplevel):
         self.cls_cb.grid(row=2, column=1, sticky="w", padx=(8, 12), pady=2)
         self.cls_cb.bind("<<ComboboxSelected>>", lambda e: self._class_changed())
         ttk.Label(f1, text="Base").grid(row=2, column=2, sticky="w")
-        self.base_cb = SearchCombo(f1, textvariable=self.base_var, width=34)
+        self.base_cb = BaseCombo(f1, textvariable=self.base_var, width=34)
         self.base_cb.grid(row=2, column=3, sticky="w", padx=(8, 12))
         self.base_cb.bind("<<ComboboxSelected>>", lambda e: self._refresh())
         ttk.Label(f1, text="Item level").grid(row=2, column=4, sticky="w")
@@ -5867,14 +5886,8 @@ class HortiOddsWindow(tk.Toplevel):
 
     def _load_class(self, keep_base=False):
         d = horti_data()["c"][str(self._ci())]
-        labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _names, n in d["v"]]
-        self.base_cb.config(values=labels)
-        hints = {}
-        for (lab, bnames, n), text in zip(d["v"], labels):
-            hints[text] = (f"{n} base{'s' if n != 1 else ''} with the same modifiers, best first (item level):\n"
-                           if len(d["v"]) == 1 else f"{n} base{'s' if n != 1 else ''}, best first (item level):\n"
-                           ) + base_tier_text(bnames)
-        self.base_cb.set_hints(hints)
+        labels = d["v"]
+        self.base_cb.load(d["v"])
         try:
             bi = int(self.app.vars["h_o_base"].get()) if keep_base else 0
         except (ValueError, tk.TclError):
@@ -13272,22 +13285,7 @@ class RecombTab(ttk.Frame):
         ci = self._cidx.get(self.s_cls.get(), 23)
         self._s_last_cls = self.s_cls.get()
         d = horti_data()["c"][str(ci)]
-        self._base_map, first_of, rows = {}, {}, []
-        lv = base_levels()
-        for vi, (lab, names, _n) in enumerate(d["v"]):
-            for nm in names:
-                rows.append((nm, vi, lv.get(nm)))
-        labels = []
-        for title, sec in base_sections([r[0] for r in rows]):
-            labels.append(SearchCombo.HEADER + title)
-            for nm, l in sec:
-                for r in (r_ for r_ in rows if r_[0] == nm):
-                    key = f"{nm}  (level {l})" if l is not None else nm
-                    if key in self._base_map:
-                        key = f"{key} [{d['v'][r[1]][0]}]"
-                    self._base_map[key] = r[1]
-                    labels.append(key)
-                    first_of.setdefault(r[1], key)
+        labels, self._base_map, first_of = base_picker_entries(d["v"])
         self.s_base_cb.config(values=labels)
         vi0 = 0
         if first:
@@ -13674,6 +13672,29 @@ class RecombTab(ttk.Frame):
         return out
 
 
+class BaseCombo(SearchCombo):
+    """Base picker: lists every base in tier sections (best first). current() still answers with the modifier-group
+    (variant) index of the chosen base, and current(i) picks that group's best base, so code that thinks in groups
+    keeps working."""
+
+    def __init__(self, parent, **kw):
+        super().__init__(parent, values=[], **kw)
+        self._vmap, self._first = {}, {}
+
+    def load(self, variants):
+        labels, self._vmap, self._first = base_picker_entries(variants)
+        self.config(values=labels)
+
+    def current(self, i=None):
+        if i is None:
+            return self._vmap.get(self.get(), -1)
+        key = self._first.get(i)
+        if key is not None:
+            self.set(key)
+            self._good = key
+        ttk.Combobox.configure(self, values=self._all)
+
+
 class PlannerTab(ttk.Frame):
     """Craft planner: type or paste the stats you want (a regex), optionally add the item you have (a picture or
     copied text), and it works out the cheapest way to get there across fossils, Horticrafting, essences and
@@ -13711,7 +13732,7 @@ class PlannerTab(ttk.Frame):
         self.cls_cb.grid(row=1, column=1, sticky="w", padx=(8, 18))
         self.cls_cb.bind("<<ComboboxSelected>>", lambda e: self._class_changed())
         ttk.Label(f1, text="Base").grid(row=1, column=2, sticky="w")
-        self.base_cb = SearchCombo(f1, values=[], textvariable=self.base_var, width=34)
+        self.base_cb = BaseCombo(f1, textvariable=self.base_var, width=34)
         self.base_cb.grid(row=1, column=3, sticky="w", padx=(8, 0))
         ttk.Label(f1, text="Item level").grid(row=2, column=0, sticky="w", pady=(8, 0))
         ttk.Spinbox(f1, textvariable=v["pl_ilvl"], from_=1, to=100, width=5).grid(
@@ -13847,10 +13868,8 @@ class PlannerTab(ttk.Frame):
 
     def _load_class(self, keep_base=False):
         d = horti_data()["c"][str(self._ci())]
-        labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _names, n in d["v"]]
-        self.base_cb.config(values=labels)
-        self.base_cb.set_hints({text: f"{n} base{'s' if n != 1 else ''}, best first (item level):\n" + base_tier_text(bn)
-                                for (lab, bn, n), text in zip(d["v"], labels)})
+        labels = d["v"]
+        self.base_cb.load(d["v"])
         try:
             bi = int(self.vars["pl_base"].get()) if keep_base else 0
         except (ValueError, tk.TclError):
