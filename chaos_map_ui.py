@@ -13755,7 +13755,7 @@ class RecombTab(ttk.Frame):
 
     def _compare_lines(self, results, pr):
         """The same target built four ways, side by side."""
-        k = lambda x: max(1, int(x + 0.5))
+        k = lambda x: int(x + 0.5)
         rows, seen = [], set()
         for g, c, r in results:
             if r.get("trivial"):
@@ -13772,7 +13772,8 @@ class RecombTab(ttk.Frame):
             return [("No way to build that.", "r")]
         score = (lambda r: r["items"] * pr[0] + r["crafts"] * pr[1]) if pr else (lambda r: r["combines"])
         best = min(rows, key=lambda x: score(x[1]))[0]
-        out = [("Four ways to build it, side by side (averages):", "h"), ("", "")]
+        out = [(f"{'Two' if len(rows) == 2 else 'Three' if len(rows) == 3 else 'Four' if len(rows) == 4 else 'The'} "
+                f"way{'s' if len(rows) != 1 else ''} to build it, side by side (averages):", "h"), ("", "")]
         for label, r in rows:
             cost = self._cost_text(r, pr)
             out.append((f"{label}:  {k(r['combines'])} combines, {k(r['items'])} items, {k(r['crafts'])} bench crafts"
