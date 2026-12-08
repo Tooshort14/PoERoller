@@ -848,7 +848,7 @@ def fetch_fracturing_price(league="", get=None):
         return hit[1], hit[2]
     league = _ninja_league(league, get)
     err = None
-    for kind in ("Currency", "Fragments", "Scarab"):
+    for kind in ("Currency", "Fragments"):
         try:
             v = _ninja_exchange(league, kind, get).get("Fracturing Orb", 0)
         except Exception as e:
@@ -7448,6 +7448,8 @@ class App(tk.Tk):
         self.tabs.add(self.essence, text="  Essence crafting  ")
         self.planner = PlannerTab(self.tabs, self)
         self.tabs.add(self.planner, text="  Craft planner  ")
+        self.recomb = RecombTab(self.tabs, self)
+        self.tabs.add(self.recomb, text="  Recombinator  ")
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
 
@@ -8939,7 +8941,6 @@ STAT_LABELS = [
     ("Pack Size", "k size", "Bigger monster packs: more monsters and more loot per map."),
     ("More Maps", "re maps", "Extra maps drop. Shown on Tier 17 (Originator) maps."),
     ("More Currency", "cy:", "Extra currency drops. Shown on Tier 17 (Originator) maps."),
-    ("More Scarabs", "re sc", "Extra scarabs drop. Shown on Tier 17 (Originator) maps."),
     ("More Threads", "re thr", "Extra threads drop. Shown on Tier 17 (Originator) maps."),
 ]
 
@@ -8948,7 +8949,7 @@ BACKGROUND_LINES = [
     "item class: maps", "rarity: rare", "rarity: magic", "rarity: normal", "map tier: #",
     "map (tier #)", "item quantity: +#% (augmented)", "item rarity: +#% (augmented)",
     "monster pack size: +#% (augmented)", "more maps: +#% (augmented)",
-    "more currency: +#% (augmented)", "more scarabs: +#% (augmented)",
+    "more currency: +#% (augmented)",
     "atlas drops: +#% (augmented)", "item level: #", "monster level: #", "quality: +#%",
     "travel to a map of this tier or lower by using this in a personal map device. "
     "maps can only be used once.",
@@ -10037,7 +10038,7 @@ def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=15
     import random
     import time as _time
     dims = {"Atlas Drops": ("b", 0), "Item Rarity": ("b", 1), "Pack Size": ("b", 2), "More Maps": ("m", "maps"),
-            "More Currency": ("m", "currency"), "More Scarabs": ("m", "scarabs"), "More Threads": ("m", "threads")}
+            "More Currency": ("m", "currency"), "More Threads": ("m", "threads")}
     need = [(dims[k], int(v)) for k, v in (mins or {}).items() if k in dims and int(v) > 0]
     if not want and not avoid and not need:
         return None, 0, 0
@@ -10439,9 +10440,9 @@ class MapRegexBuilder(tk.Toplevel):
             a, r, p = affs[0]["bonus"]
             drops = f"+{a} / +{r} / +{p}"
         more = "-"
-        for a_ in affs:                  # Tier 17 modifiers add 'more currency / maps / scarabs / threads'
+        for a_ in affs:                  # Tier 17 modifiers add 'more currency / maps / threads'
             if a_.get("more"):
-                order = ("currency", "maps", "scarabs", "threads")
+                order = ("currency", "maps", "threads")
                 items = sorted(a_["more"].items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 9)
                 more = ", ".join(f"{k.title()} +{v}%" for k, v in items)
                 break
@@ -11873,7 +11874,9 @@ class FractureCostWindow(tk.Toplevel):
         ttk.Label(f1, style="Muted.TLabel", wraplength=920, justify="left",
                   text="Uses the craft, item level, Want / Avoid stats and base from the odds window. A Fracturing "
                        "Orb needs an item with 4 or more modifiers and locks one at random, so it lands on your "
-                       "stat 1 time in the number of mods. A miss spoils that item.").grid(
+                       "stat 1 time in the number of mods. A miss spoils that item. In 3.30 most league sources of Fractured "
+                       "items were removed, so a bought fractured base is likely dearer than before: check the buy "
+                       "price rather than trusting an old one.").grid(
             row=1, column=0, columnspan=8, sticky="w")
         ttk.Label(f1, text="Fracturing Orb").grid(row=2, column=0, sticky="w", pady=(8, 0))
         ttk.Entry(f1, textvariable=self.f_price, width=8).grid(row=2, column=1, padx=(6, 6), pady=(8, 0))
@@ -12709,6 +12712,386 @@ def item_from_text(text, by_class, ench, cur_cls, pool_by_name=None):
     return {"cls": res["cls"], "ilvl": int(mm.group(1)) if mm else None, "rows": res["rows"], "fractured_rows": frows}
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Recombinator (Unpredictable) odds. Numbers are community measurements, not game files:
+#   pool 1-3 = Sage72 / Prohibited Library, patch day 3.30 (about 300 combines per pool; 3.30 nerfed these)
+#   pool 4-6 = the 3.29 research tables (assumed unchanged in 3.30, as the same testers assume)
+# Modifiers are drawn with weight sqrt(spawn weight) (Rusty's testing). Prefixes and suffixes are independent.
+# ---------------------------------------------------------------------------------------------------------------
+RECOMB_COUNTS = {
+    0: {0: 1.0},
+    1: {0: 0.53, 1: 0.47},
+    2: {0: 0.15, 1: 0.81, 2: 0.04},
+    3: {0: 0.00, 1: 0.51, 2: 0.43, 3: 0.06},
+    4: {1: 0.10, 2: 0.60, 3: 0.30},
+    5: {2: 0.43, 3: 0.57},
+    6: {2: 0.30, 3: 0.70},
+}
+RECOMB_MAX_POOL = 12          # modifiers per side the exact calculation will take
+
+
+def recomb_key(text):
+    """Same modifier with different rolled numbers -> same key (one modifier group)."""
+    t = re.sub(r"\(\s*[\d.]+\s*-\s*[\d.]+\s*\)", "", str(text or ""))
+    t = re.sub(r"[+-]?\d+(\.\d+)?", "#", t)
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def recomb_parse_item(text):
+    """Modifiers on a Ctrl+Alt+C copy: [{'side': 'P'|'S', 'text', 'crafted'}]. [] when there are no affix headers."""
+    out, side, crafted, buf = [], None, False, []
+
+    def flush():
+        if side and buf:
+            out.append({"side": side, "text": " / ".join(buf), "crafted": crafted})
+    for line in (text or "").splitlines():
+        t = line.strip()
+        if t.startswith("{"):
+            flush()
+            buf = []
+            low = t.lower()
+            side = "P" if "prefix modifier" in low else "S" if "suffix modifier" in low else None
+            crafted = "crafted" in low
+            continue
+        if t.startswith("--------"):
+            flush()
+            side, buf = None, []
+            continue
+        if side and t and not (t.startswith("(") and t.endswith(")")):
+            buf.append(re.sub(r"\s*\((fractured|crafted)\)\s*$", "", t))
+    flush()
+    return out
+
+
+def recomb_pool_size(mods):
+    """Mods in the pool for one side. Exclusive mods count once between them (they all share one slot of the count)."""
+    n = sum(1 for m in mods if not m.get("excl"))
+    return n + (1 if any(m.get("excl") for m in mods) else 0)
+
+
+def recomb_side(mods, counts=None):
+    """One side (all prefixes or all suffixes of both items). mods: [{'text','w','excl','want'}].
+    Returns {'pool': n, 'kdist': {k: p}, 'sets': {frozenset(indices): p}} (the chance of each final selection)."""
+    counts = counts or RECOMB_COUNTS
+    n = len(mods)
+    if n > RECOMB_MAX_POOL:
+        raise ValueError(f"Too many modifiers on one side ({n}); the calculation takes up to {RECOMB_MAX_POOL}.")
+    pool = recomb_pool_size(mods)
+    if pool > 6:
+        raise ValueError("A pool of more than 6 modifiers on one side is outside the measured tables.")
+    kdist = {k: p for k, p in counts[pool].items() if p > 0}
+    wts = [max(0.0, float(m.get("w", 1000) or 0)) ** 0.5 for m in mods]
+    grp = [("\0excl" if m.get("excl") else recomb_key(m.get("text"))) for m in mods]
+    sets = {}
+    for k, pk in kdist.items():
+        layer = {frozenset(): 1.0}
+        for _step in range(k):
+            nxt = {}
+            for sel, p in layer.items():
+                blocked = {grp[i] for i in sel}
+                avail = [i for i in range(n) if i not in sel and grp[i] not in blocked and wts[i] > 0]
+                tot = sum(wts[i] for i in avail)
+                if not avail or tot <= 0:
+                    nxt[sel] = nxt.get(sel, 0.0) + p            # nothing left to add: the item ends with fewer mods
+                    continue
+                for i in avail:
+                    s2 = sel | {i}
+                    nxt[s2] = nxt.get(s2, 0.0) + p * wts[i] / tot
+            layer = nxt
+        for sel, p in layer.items():
+            sets[sel] = sets.get(sel, 0.0) + pk * p
+    return {"pool": pool, "kdist": kdist, "sets": sets}
+
+
+def recomb_odds(mods, need=None, counts=None):
+    """mods: [{'side': 'P'|'S', 'text', 'w', 'excl', 'want'}]. Chance that the result has at least `need` of the wanted
+    modifiers (need None / 0 = all of them), and the per-side detail."""
+    sides = {}
+    for s in ("P", "S"):
+        sub = [m for m in mods if m["side"] == s]
+        sides[s] = (sub, recomb_side(sub, counts))
+    wanted_groups = {recomb_key(m["text"]) for m in mods if m.get("want")}
+    nw = len(wanted_groups)
+    need = nw if not need or need > nw else int(need)
+    dist = {0: 1.0}
+    per_group = {g: 0.0 for g in wanted_groups}
+    for s, (sub, res) in sides.items():
+        sd = {}
+        for sel, p in res["sets"].items():
+            got = {recomb_key(sub[i]["text"]) for i in sel if sub[i].get("want")}
+            sd[len(got)] = sd.get(len(got), 0.0) + p
+            for g in got:
+                per_group[g] += p
+        nd = {}
+        for a, pa in dist.items():
+            for b, pb in sd.items():
+                nd[a + b] = nd.get(a + b, 0.0) + pa * pb
+        dist = nd
+    ok = sum(p for k, p in dist.items() if k >= need) if nw else 0.0
+    exp_mods = {s: sum(len(sel) * p for sel, p in res["sets"].items()) for s, (sub, res) in sides.items()}
+    return {"p": ok, "need": need, "wanted": nw, "per_group": per_group,
+            "pool": {s: res["pool"] for s, (sub, res) in sides.items()},
+            "kdist": {s: res["kdist"] for s, (sub, res) in sides.items()}, "exp_mods": exp_mods}
+
+
+def recomb_doubling_odds(w=1000, counts=None):
+    """1 wanted + 1 wanted -> 2 on one side with the crafted-doubling trick: each parent also carries the SAME safe crafted
+    mod, so the pool is 4 but the two crafted entries are one modifier. Returns the chance of keeping both wanted mods."""
+    mods = [{"side": "P", "text": "wanted one", "w": w, "want": True},
+            {"side": "P", "text": "wanted two", "w": w, "want": True},
+            {"side": "P", "text": "safe crafted mod", "w": w},
+            {"side": "P", "text": "safe crafted mod", "w": w}]
+    return recomb_odds(mods, counts=counts)["p"]
+
+
+class RecombTab(ttk.Frame):
+    """Recombinator: paste two items (or add modifiers by hand), tick the ones you want, and see the odds of the
+    result and what to do. Uses the community-measured 3.30 tables (see RECOMB_COUNTS)."""
+
+    KINDS = ("Normal", "Crafted / exclusive")
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        self.rows = []
+        self._after = None
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        ttk.Label(root, text="Recombinator", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(root, style="Sub.TLabel", wraplength=800, justify="left",
+                  text="Combine two items in the Recombinator (Unpredictable mode). Paste both items (hover each in "
+                       "game and press Ctrl+Alt+C, then the Paste button), tick the modifiers you want to keep, and "
+                       "it shows the chance the result has them and which approach is worth trying. Odds are "
+                       "community measurements, not game data.").grid(row=1, column=0, sticky="w", pady=(0, 12))
+        c1, f1 = app._card(root, "THE TWO ITEMS")
+        c1.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        f1.columnconfigure(0, weight=1)
+        bar = tk.Frame(f1, bg=CARD)
+        bar.grid(row=1, column=0, sticky="w")
+        for i, (txt, cmd) in enumerate((("Paste item A", lambda: self._paste("A")), ("Paste item B", lambda: self._paste("B")),
+                                        ("Add a modifier", lambda: self._add_row("A", "P", "", True)),
+                                        ("Clear all", self._clear))):
+            ttk.Button(bar, text=txt, command=cmd).pack(side="left", padx=(0, 8))
+        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=800, justify="left")
+        self.note.grid(row=2, column=0, sticky="w", pady=(6, 4))
+        self.grid_f = tk.Frame(f1, bg=CARD)
+        self.grid_f.grid(row=3, column=0, sticky="ew")
+        for c, h in enumerate(("Want", "Item", "Side", "Modifier", "Weight", "Type", "")):
+            ttk.Label(self.grid_f, text=h, style="Muted.TLabel").grid(row=0, column=c, sticky="w", padx=3)
+        ttk.Label(f1, style="Muted.TLabel", wraplength=800, justify="left",
+                  text="Weight is the modifier's spawn weight (1000 is typical); the Recombinator picks by its square "
+                       "root. Leave 1000 if you do not know it. Crafted / exclusive: crafted modifiers that count only "
+                       "once between them in the pool (most crafted mods). The safe crafted list in the notes below is "
+                       "Normal.").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        c2, f2 = app._card(root, "WHAT YOU WANT")
+        c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        ttk.Label(f2, text="Need at least").grid(row=1, column=0, sticky="w")
+        self.need_var = tk.StringVar(value="0")
+        tipped(f2, ttk.Spinbox, "How many of the ticked modifiers the result must have. 0 = all of them.",
+               textvariable=self.need_var, from_=0, to=6, width=5).grid(row=1, column=1, sticky="w", padx=(8, 0))
+        self.need_var.trace_add("write", lambda *a: self._soon())
+        c3, f3 = app._card(root, "RESULT")
+        c3.grid(row=4, column=0, sticky="ew")
+        f3.columnconfigure(0, weight=1)
+        self.big = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 14), anchor="w",
+                            justify="left", wraplength=780)
+        self.big.grid(row=1, column=0, sticky="w")
+        self.out = tk.Text(f3, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
+                           pady=6, highlightthickness=0, height=18, state="disabled")
+        self.out.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("r", RED)):
+            self.out.tag_configure(tag, foreground=col)
+        self._put([("Paste two items or add modifiers, then tick the ones you want.", "m")])
+
+    # ---- rows
+    def _soon(self):
+        if self._after:
+            try:
+                self.after_cancel(self._after)
+            except Exception:
+                pass
+        self._after = self.after(150, self._calc)
+
+    def _add_row(self, parent, side, text, want, crafted=False):
+        r = {"want": tk.BooleanVar(value=want), "item": tk.StringVar(value=parent),
+             "side": tk.StringVar(value="Prefix" if side == "P" else "Suffix"), "text": tk.StringVar(value=text),
+             "w": tk.StringVar(value="1000"), "kind": tk.StringVar(value=self.KINDS[1] if crafted else self.KINDS[0])}
+        self.rows.append(r)
+        for k in r:
+            r[k].trace_add("write", lambda *a: self._soon())
+        self._layout()
+        self._soon()
+
+    def _layout(self):
+        for w in self.grid_f.grid_slaves():
+            if int(w.grid_info()["row"]) > 0:
+                w.destroy()
+        for i, r in enumerate(self.rows, start=1):
+            ttk.Checkbutton(self.grid_f, variable=r["want"]).grid(row=i, column=0, padx=3, pady=2)
+            ttk.Combobox(self.grid_f, textvariable=r["item"], values=("A", "B"), width=3, state="readonly").grid(
+                row=i, column=1, padx=3)
+            ttk.Combobox(self.grid_f, textvariable=r["side"], values=("Prefix", "Suffix"), width=7,
+                         state="readonly").grid(row=i, column=2, padx=3)
+            ttk.Entry(self.grid_f, textvariable=r["text"], width=52).grid(row=i, column=3, padx=3, sticky="ew")
+            ttk.Entry(self.grid_f, textvariable=r["w"], width=7).grid(row=i, column=4, padx=3)
+            ttk.Combobox(self.grid_f, textvariable=r["kind"], values=self.KINDS, width=18, state="readonly").grid(
+                row=i, column=5, padx=3)
+            ttk.Button(self.grid_f, text="x", width=2, command=lambda rr=r: self._del(rr)).grid(row=i, column=6, padx=3)
+
+    def _del(self, r):
+        if r in self.rows:
+            self.rows.remove(r)
+        self._layout()
+        self._soon()
+
+    def _clear(self):
+        self.rows.clear()
+        self._layout()
+        self.note.config(text="")
+        self._soon()
+
+    def _paste(self, which):
+        try:
+            text = pyperclip.paste()
+        except Exception:
+            text = ""
+        mods = recomb_parse_item(text) if text and len(text) < 20000 else []
+        if not mods:
+            messagebox.showinfo("Paste item", "Copy an item in the game first (hover it and press Ctrl+Alt+C, not plain "
+                                              "Ctrl+C), then press the Paste button. No modifiers were found in the "
+                                              "clipboard.", parent=self)
+            return
+        self.rows[:] = [r for r in self.rows if r["item"].get() != which]
+        for m in mods:
+            self._add_row(which, m["side"], m["text"], False, m["crafted"])
+        self.note.config(text=f"Item {which}: {len(mods)} modifier(s) read. Tick the ones you want to keep.")
+
+    # ---- result
+    def _put(self, lines):
+        self.out.config(state="normal")
+        self.out.delete("1.0", "end")
+        for text, tag in lines:
+            self.out.insert("end", text + "\n", tag or None)
+        self.out.config(state="disabled")
+        try:
+            n = int(float(self.out.index("end-1c").split(".")[0]))
+            self.out.config(height=max(6, min(40, n + 1)))
+        except Exception:
+            pass
+
+    def _mods(self):
+        out = []
+        for r in self.rows:
+            t = r["text"].get().strip()
+            if not t:
+                continue
+            try:
+                w = float(r["w"].get())
+            except ValueError:
+                w = 1000.0
+            out.append({"side": "P" if r["side"].get() == "Prefix" else "S", "text": t, "w": w or 1000.0,
+                        "excl": r["kind"].get() == self.KINDS[1], "want": bool(r["want"].get()),
+                        "item": r["item"].get()})
+        return out
+
+    def _calc(self):
+        self._after = None
+        mods = self._mods()
+        if not mods:
+            self.big.config(text="")
+            self._put([("Paste two items or add modifiers, then tick the ones you want.", "m")])
+            return
+        if not any(m["want"] for m in mods):
+            self.big.config(text="Tick the modifiers you want")
+            self._put([("Tick Want beside each modifier the result must keep.", "m")])
+            return
+        try:
+            need = int(self.need_var.get() or 0)
+        except ValueError:
+            need = 0
+        try:
+            res = recomb_odds(mods, need)
+        except ValueError as e:
+            self.big.config(text="Cannot calculate")
+            self._put([(str(e), "r")])
+            return
+        self.big.config(text=f"{res['p'] * 100:.3g}% per combine"
+                             + (f"  (about 1 in {1 / res['p']:,.1f})" if res["p"] > 0 else "  (cannot happen)"))
+        self._put(self._lines(mods, res))
+
+    def _lines(self, mods, res):
+        out = []
+        side_name = {"P": "Prefixes", "S": "Suffixes"}
+        out.append((f"Needs {res['need']} of the {res['wanted']} wanted modifier(s) on the result.", "h"))
+        for s in ("P", "S"):
+            kd = res["kdist"][s]
+            row = ", ".join(f"{k} mod{'s' if k != 1 else ''} {p * 100:.3g}%" for k, p in sorted(kd.items()))
+            out.append((f"{side_name[s]}: {res['pool'][s]} in the pool -> {row}.", ""))
+        out.append(("", ""))
+        out.append(("Chance each wanted modifier is on the result:", "h"))
+        shown = set()
+        for m in mods:
+            if m["want"]:
+                g = recomb_key(m["text"])
+                if g not in shown:
+                    shown.add(g)
+                    out.append((f"  {res['per_group'][g] * 100:.3g}%   {m['text']}", ""))
+        if res["p"] > 0:
+            out.append(("", ""))
+            out.append((f"On average about {1 / res['p']:,.1f} combines (and that many pairs of items) per success. "
+                        "Gold and Thaumaturgic Dust are not included.", "m"))
+        out += self._advice(mods, res)
+        out.append(("", ""))
+        out.append(("Method: the number of final mods per side comes from the measured table for the pool size "
+                    "(1-3: 3.30 data, about 300 combines each; 4-6: assumed unchanged from 3.29). Mods are drawn by the "
+                    "square root of their weight, the same modifier on both items counts twice in the pool but can "
+                    "only be taken once, and crafted / exclusive mods count as one slot between them. This is a "
+                    "simulation of community data, not something this app has checked in game; ilvl, gold and the "
+                    "base chosen are not modelled.", "m"))
+        return out
+
+    def _advice(self, mods, res):
+        out = []
+        tips = []
+        for s, nm in (("P", "prefixes"), ("S", "suffixes")):
+            sub = [m for m in mods if m["side"] == s]
+            want = [m for m in sub if m["want"]]
+            pool = res["pool"][s]
+            wk = {recomb_key(m["text"]) for m in want}
+            parents = {m["item"] for m in want}
+            if len(wk) == 2 and pool == 2 and len(parents) == 2:
+                tips.append(("r", f"1 + 1 -> 2 {nm} is now about 4% (it was about 33% before 3.30)."))
+                tips.append(("g", f"  Crafted doubling: put the same safe crafted modifier on both items and the pool "
+                                  f"becomes 4 with one slot wasted, about {recomb_doubling_odds() * 100:.3g}% by this model "
+                                  "(the testers saw about 40% over 73 combines)."))
+            if len(wk) == 3 and pool == 3:
+                tips.append(("r", f"3 total {nm} hoping to keep all 3 is about 6%. Do not combine at 3 total."))
+            if pool >= 4 and len(wk) >= 2:
+                tips.append(("m", f"{nm.title()}: pools of 4 or more still use the older odds, so they are the better "
+                                  "place to build."))
+        pp = [m for m in mods if m["side"] == "P"]
+        ss = [m for m in mods if m["side"] == "S"]
+        if res["pool"]["P"] == 1 and res["pool"]["S"] == 1 and pp and ss and pp[0]["item"] != ss[0]["item"]:
+            tips.append(("g", "Mod transfer: one prefix on one item and one suffix on the other (1p0s + 0p1s) kept one "
+                              "mod 63% of the time in 3.30 (37% nothing). Moving a single mod onto an empty item "
+                              "worked only about 23-25%. This case does not follow the pool tables, so the number "
+                              "above does not apply to it."))
+        if tips:
+            out.append(("", ""))
+            out.append(("What to do", "h"))
+            out += [(t, tag) for tag, t in tips]
+        out.append(("", ""))
+        out.append(("Safe crafted mods to double (they add to the pool). Armour and jewellery: lowest-tier +15-25 maximum "
+                    "life (prefix), one attribute or one resistance doubled (suffix), Warcries cannot be exerted "
+                    "(suffix), and the 3.30 \"1/2 prefix / suffix can't be changed\" metamods. Weapons: only the 3.30 "
+                    "1/2 metamods, which costs more because other crafted weapon mods are exclusive. Expect these "
+                    "tricks to be patched. Source: community testing on 3.30.0e, not confirmed by this app.", "m"))
+        return out
+
+
 class PlannerTab(ttk.Frame):
     """Craft planner: type or paste the stats you want (a regex), optionally add the item you have (a picture or
     copied text), and it works out the cheapest way to get there across fossils, Horticrafting, essences and
@@ -13308,6 +13691,15 @@ class PlannerTab(ttk.Frame):
             lines.append(("", ""))
             lines.append(("Prices that could not be fetched (those methods are ranked without them):", "r"))
             lines += [("  " + e, "m") for e in pr["errors"]]
+        lines.append(("", ""))
+        lines.append(("Bench mod locks (3.30, not simulated)", "h"))
+        div = _num(self.vars["c_price_div"])
+        dv = (lambda n: f"{n} Divine{'s' if n > 1 else ''}" + (f" (about {n * div:,.0f} chaos)" if div else ""))
+        lines.append((f"Lock 1 prefix or 1 suffix: {dv(1)}. Lock 2: {dv(2)}. Lock a whole side: {dv(4)} plus 1 Sacred Orb "
+                      "(weapons), 4 Blessed Orbs (armour, quivers) or 8 Exalted Orbs (jewellery).", ""))
+        lines.append(("The lock is a crafted modifier and takes a slot on the other side (community testing). The "
+                      "planner does not turn locks into a route, because how a Chaos reroll treats a locked side is not "
+                      "confirmed. Prices are from 3.30 patch coverage; check them at the bench.", "m"))
         lines.append(("", ""))
         lines.append(("Costs are averages from short simulations, so close options are a tie. Fossil attempts "
                       "assume the same mod-count odds as other rerolls. Fossils not modelled: Tangled, Hollow, "

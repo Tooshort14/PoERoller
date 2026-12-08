@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (not yet a version)
+- **New Recombinator tab** (patch 3.30 Covens of Umbra). Paste two items with Ctrl+Alt+C (or add modifiers by hand), tick the modifiers you want and see the chance the Unpredictable Recombinator keeps them, the average combines per success, and what to do instead. Uses the community-measured 3.30 pool tables (pools 1-3 from the patch-day testing, 4-6 assumed unchanged), square-root mod weights and the crafted-doubling trick (about 40% for 1 + 1 -> 2, against 4% plain). A simulation of community data, not checked in game by this app. Gold, Thaumaturgic Dust and item level are not modelled.
+- Map Regex Builder: removed the **More Scarabs** stat minimum (Scarabs are gone in 3.30; Threads remain).
+- Craft planner: results now list the 3.30 bench mod-lock prices (1 mod 1 Divine, 2 mods 2 Divines, full side 4 Divines + extras). Not simulated as a route, because how a Chaos reroll treats a locked side is not confirmed.
+- Fracture cost window: a note that 3.30 removed most league sources of Fractured items, so bought fractured bases are likely dearer.
+- Closing a map-builder window while an odds estimate runs no longer logs an error.
+
 ## 1.3.4 (beta)
 - Map Regex Builder: **Estimated chaos to roll**. Choose a tier (T1-T17 or T16 Originator) and the Want / Avoid mods or stat minimums, and it estimates the chance per reroll and the chaos needed (a simulation from game data 3.30.0.6). Leaving All tiers shows every tier at once. Off by default; tick Show estimate.
 - Map Regex Builder: the tier dropdown filters the list to mods that can roll on that tier; Tier 17 mods are shown in purple.
