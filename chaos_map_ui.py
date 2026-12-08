@@ -13059,6 +13059,17 @@ def recomb_odds(mods, need=None, counts=None):
             "kdist": {s: res["kdist"] for s, (sub, res) in sides.items()}, "exp_mods": exp_mods}
 
 
+def recomb_alts(sel_weight, own_total, other_total):
+    """Alterations needed on average to roll one modifier on a magic item. sel_weight = spawn weight of the wanted
+    mod (the tiers you accept), own_total / other_total = all spawn weights on its side / the opposite side.
+    Same model as the Alteration tab: an Alteration gives 1 or 2 mods equally often, the first drawn from every
+    mod, the second from the opposite side. Returns None when it cannot roll."""
+    if sel_weight <= 0 or own_total <= 0:
+        return None
+    p = sel_weight / (own_total + other_total) * (1 + 0.5 * other_total / own_total)
+    return 1 / p if p > 0 else None
+
+
 def recomb_short(text):
     """A modifier's text without its numbers, for short step lists: "+(46-48)% to Cold Resistance" -> "Cold Resistance"."""
     t = re.sub(r"\([^)]*\)%?|[+\-]?\d[\d.]*%?", " ", str(text))
@@ -13256,8 +13267,17 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
             out.append({"kind": "combine", "x": name(x), "y": name(y), "makes": name(z) if z != zfinal else "the finished item",
                         "p": p, "times": n, "final": z == zfinal})
     c = final[0]
-    leaves = [(name(st), n) for st, n in need.items()]
+    leaves = [(name(st), n, sides["P"][_bits(st[0])[0]] if st[0] else sides["S"][_bits(st[1])[0]])
+              for st, n in need.items()]
     return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out, "leaves": leaves}
+
+
+def _num_or_none(text):
+    try:
+        v = float(str(text).replace(",", "").strip())
+        return v if v > 0 else None
+    except ValueError:
+        return None
 
 
 class RecombTab(ttk.Frame):
@@ -13295,7 +13315,7 @@ class RecombTab(ttk.Frame):
         self.note.grid(row=2, column=0, sticky="w", pady=(6, 4))
         self.grid_f = tk.Frame(f1, bg=CARD)
         self.grid_f.grid(row=3, column=0, sticky="ew")
-        for c, h in enumerate(("Want", "Item", "Side", "Modifier", "Weight", "Type", "")):
+        for c, h in enumerate(("Want", "Item", "Side", "Modifier", "Weight", "Alts", "Type", "")):
             ttk.Label(self.grid_f, text=h, style="Muted.TLabel").grid(row=0, column=c, sticky="w", padx=3)
         ttk.Label(f1, style="Muted.TLabel", wraplength=800, justify="left",
                   text="Weight is the modifier's spawn weight (1000 is typical); the Recombinator picks by its square "
@@ -13335,13 +13355,18 @@ class RecombTab(ttk.Frame):
         pr = ttk.Frame(f5, style="Card.TFrame")
         pr.grid(row=4, column=0, sticky="w", pady=(6, 0))
         v = app.vars
-        ttk.Label(pr, text="Price of each single-modifier item (chaos)").pack(side="left")
+        ttk.Label(pr, text="Alteration price (chaos)").pack(side="left")
+        ttk.Entry(pr, textvariable=v["c_price_alt"], width=8).pack(side="left", padx=(6, 14))
+        ttk.Label(pr, text="Other cost per single-modifier item (chaos)").pack(side="left")
         ttk.Entry(pr, textvariable=v["rc_item_price"], width=8).pack(side="left", padx=(6, 14))
         ttk.Label(pr, text="Price of each bench craft (chaos)").pack(side="left")
         ttk.Entry(pr, textvariable=v["rc_craft_price"], width=8).pack(side="left", padx=(6, 0))
         ttk.Label(f5, style="Muted.TLabel", wraplength=800, justify="left",
-                  text="Fill these in to see what the plan costs in chaos and Divines (the Divine price is the one on the "
-                       "Horticrafting tab). Leave them blank for just the counts.").grid(row=5, column=0, sticky="w", pady=(4, 0))
+                  text="Fill these in to see what the plan costs in chaos and Divines. Each single-modifier item costs its "
+                       "Alts (average Alterations to roll that mod, in the table above, you can edit it) times the "
+                       "Alteration price, plus the other cost (base, Regal, and so on). The Alteration price is shared with "
+                       "the Alteration tab and the Divine price with the Horticrafting tab. Leave them blank for just the "
+                       "counts.").grid(row=5, column=0, sticky="w", pady=(4, 0))
         self.route_out = tk.Text(f5, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
                                  pady=6, highlightthickness=0, height=3, state="disabled")
         self.route_out.grid(row=3, column=0, sticky="ew", pady=(8, 0))
@@ -13383,6 +13408,11 @@ class RecombTab(ttk.Frame):
         self.s_base_cb.pack(side="left", padx=(6, 12))
         ttk.Label(top, text="Item level").pack(side="left")
         ttk.Spinbox(top, textvariable=self.s_ilvl, from_=1, to=100, width=5).pack(side="left", padx=(6, 0))
+        self.s_tiers = tk.StringVar(value=self.TIER_CHOICES[0])
+        ttk.Label(top, text="Accept").pack(side="left", padx=(12, 0))
+        tipped(top, ttk.Combobox, "Which tiers of the modifier count as a hit. This sets the weight and the number of "
+               "Alterations it takes to roll it.", textvariable=self.s_tiers, values=self.TIER_CHOICES, width=9,
+               state="readonly").pack(side="left", padx=(6, 0))
         self.s_cls_cb.bind("<<ComboboxSelected>>", lambda e: self._s_class())
         self.s_cls_cb.bind("<KeyRelease>", lambda e: self._s_class_typed(e), add="+")
         self.s_base_cb.bind("<<ComboboxSelected>>", lambda e: self._s_pool(True))
@@ -13543,21 +13573,39 @@ class RecombTab(ttk.Frame):
         self.s_info.config(text=f"{shown} can roll on this item."
                            if hits else "Nothing matches. Check the item type, base and item level, or the words.")
 
+    TIER_CHOICES = ("Any tier", "T1 only", "T1-T2", "T1-T3")
+
+    def _s_numbers(self, i):
+        """(weight of the accepted tiers, Alterations to roll it) for pool entry i; None when no accepted tier can roll."""
+        e = self._pool.entries[i]
+        top = {"T1 only": 1, "T1-T2": 2, "T1-T3": 3}.get(self.s_tiers.get(), 0)
+        wt = sum(w for _lvl, w, no in e[4] if not top or no <= top)
+        if wt <= 0:
+            return None
+        own = sum(x[3] for x in self._pool.entries if x[1] == e[1])
+        other = sum(x[3] for x in self._pool.entries if x[1] != e[1])
+        return wt, recomb_alts(wt, own, other)
+
     def _s_add(self, which):
         sel = self.s_list.curselection()
         if not sel:
             self.s_info.config(text="Pick a modifier in the list first.")
             return
-        n = 0
+        n = skipped = 0
         for k in sel:
             i = self._found[k]
             e = self._pool.entries[i]
             text = self._labels[i]
             if any(r["item"].get() == which and recomb_key(r["text"].get()) == recomb_key(text) for r in self.rows):
                 continue
-            self._add_row(which, e[1], text, True, False, e[3])
+            nums = self._s_numbers(i)
+            if nums is None:
+                skipped += 1
+                continue
+            self._add_row(which, e[1], text, True, False, nums[0], nums[1])
             n += 1
-        self.s_info.config(text=f"Added {n} modifier(s) to item {which} and ticked them.")
+        self.s_info.config(text=f"Added {n} modifier(s) to item {which} and ticked them."
+                           + (f" {skipped} skipped: none of the accepted tiers can roll at this item level." if skipped else ""))
 
     # ---- rows
     def _soon(self):
@@ -13568,10 +13616,11 @@ class RecombTab(ttk.Frame):
                 pass
         self._after = self.after(150, self._calc)
 
-    def _add_row(self, parent, side, text, want, crafted=False, w=1000):
+    def _add_row(self, parent, side, text, want, crafted=False, w=1000, alts=None):
         r = {"want": tk.BooleanVar(value=want), "item": tk.StringVar(value=parent),
              "side": tk.StringVar(value="Prefix" if side == "P" else "Suffix"), "text": tk.StringVar(value=text),
-             "w": tk.StringVar(value=f"{w:.6g}"), "kind": tk.StringVar(value=self.KINDS[1] if crafted else self.KINDS[0])}
+             "w": tk.StringVar(value=f"{w:.6g}"), "kind": tk.StringVar(value=self.KINDS[1] if crafted else self.KINDS[0]),
+             "alts": tk.StringVar(value="" if alts is None else f"{alts:.4g}")}
         self.rows.append(r)
         for k in r:
             r[k].trace_add("write", lambda *a: self._soon())
@@ -13590,9 +13639,10 @@ class RecombTab(ttk.Frame):
                          state="readonly").grid(row=i, column=2, padx=3)
             ttk.Entry(self.grid_f, textvariable=r["text"], width=52).grid(row=i, column=3, padx=3, sticky="ew")
             ttk.Entry(self.grid_f, textvariable=r["w"], width=7).grid(row=i, column=4, padx=3)
+            ttk.Entry(self.grid_f, textvariable=r["alts"], width=7).grid(row=i, column=5, padx=3)
             ttk.Combobox(self.grid_f, textvariable=r["kind"], values=self.KINDS, width=18, state="readonly").grid(
-                row=i, column=5, padx=3)
-            ttk.Button(self.grid_f, text="x", width=2, command=lambda rr=r: self._del(rr)).grid(row=i, column=6, padx=3)
+                row=i, column=6, padx=3)
+            ttk.Button(self.grid_f, text="x", width=2, command=lambda rr=r: self._del(rr)).grid(row=i, column=7, padx=3)
 
     def _del(self, r):
         if r in self.rows:
@@ -13647,7 +13697,7 @@ class RecombTab(ttk.Frame):
                 w = 1000.0
             out.append({"side": "P" if r["side"].get() == "Prefix" else "S", "text": t, "w": w or 1000.0,
                         "excl": r["kind"].get() == self.KINDS[1], "want": bool(r["want"].get()),
-                        "item": r["item"].get()})
+                        "item": r["item"].get(), "alts": _num_or_none(r["alts"].get())})
         return out
 
     def _calc(self):
@@ -13690,19 +13740,34 @@ class RecombTab(ttk.Frame):
             pass
 
     def _prices(self):
-        """(price per single-mod item, price per bench craft, chaos per Divine or 0), or None when no price is entered."""
+        """Prices dict (alt, item, craft, div), or None when none is entered."""
         v = self.app.vars
-        ip, cp = _num(v["rc_item_price"]) or 0.0, _num(v["rc_craft_price"]) or 0.0
-        if not ip and not cp:
+        pr = {"alt": _num(v["c_price_alt"]) or 0.0, "item": _num(v["rc_item_price"]) or 0.0,
+              "craft": _num(v["rc_craft_price"]) or 0.0, "div": _num(v["c_price_div"]) or 0.0}
+        return pr if (pr["alt"] or pr["item"] or pr["craft"]) else None
+
+    @staticmethod
+    def _cost(r, pr):
+        """(chaos, Alterations in total) for a route, or None without prices. Each single-modifier item costs its Alts
+        times the Alteration price plus the other cost."""
+        if not pr:
             return None
-        return ip, cp, _num(v["c_price_div"]) or 0.0
+        chaos = r["crafts"] * pr["craft"]
+        alts = 0.0
+        for _nm, n, w in r.get("leaves") or []:
+            a = w.get("alts") or 0.0
+            alts += n * a
+            chaos += n * (a * pr["alt"] + pr["item"])
+        if not r.get("leaves"):
+            chaos += r["items"] * pr["item"]
+        return chaos, alts
 
     @staticmethod
     def _cost_text(r, pr):
-        if not pr:
+        c = RecombTab._cost(r, pr)
+        if not c:
             return ""
-        chaos = r["items"] * pr[0] + r["crafts"] * pr[1]
-        return f"{chaos:,.0f} chaos" + (f" ({chaos / pr[2]:.1f} Divine)" if pr[2] else "")
+        return f"{c[0]:,.0f} chaos" + (f" ({c[0] / pr['div']:.1f} Divine)" if pr["div"] else "")
 
     def _route(self, compare=False):
         wants, seen = [], set()
@@ -13710,7 +13775,7 @@ class RecombTab(ttk.Frame):
             k = recomb_key(m["text"])
             if m["want"] and k not in seen:
                 seen.add(k)
-                wants.append({"side": m["side"], "text": m["text"], "w": m["w"]})
+                wants.append({"side": m["side"], "text": m["text"], "w": m["w"], "alts": m.get("alts")})
         if len(wants) < 2:
             self._route_put([("Tick at least two modifiers you want on the finished item (use the search above to "
                               "add them).", "m")])
@@ -13770,7 +13835,7 @@ class RecombTab(ttk.Frame):
             rows.append((label, r))
         if not rows:
             return [("No way to build that.", "r")]
-        score = (lambda r: r["items"] * pr[0] + r["crafts"] * pr[1]) if pr else (lambda r: r["combines"])
+        score = (lambda r: RecombTab._cost(r, pr)[0]) if pr else (lambda r: r["combines"])
         best = min(rows, key=lambda x: score(x[1]))[0]
         out = [(f"{'Two' if len(rows) == 2 else 'Three' if len(rows) == 3 else 'Four' if len(rows) == 4 else 'The'} "
                 f"way{'s' if len(rows) != 1 else ''} to build it, side by side (averages):", "h"), ("", "")]
@@ -13797,8 +13862,13 @@ class RecombTab(ttk.Frame):
         leaves = r.get("leaves") or []
         if leaves:
             out.append(("Before you start, collect these items, each with only the one modifier shown:", "h"))
-            for nm, n in sorted(leaves, key=lambda x: x[0]):
-                out.append((f"   {k(n)} x {nm}", ""))
+            for nm, n, w in sorted(leaves, key=lambda x: x[0]):
+                a = w.get("alts")
+                out.append((f"   {k(n)} x {nm}" + (f"   (about {a:,.0f} Alterations each)" if a else ""), ""))
+            c = RecombTab._cost(r, pr)
+            if c and c[1]:
+                out.append((f"   That is about {c[1]:,.0f} Alterations in total"
+                            + (f", {c[1] * pr['alt']:,.0f} chaos of Alterations" if pr["alt"] else "") + ".", "m"))
             out.append(("", ""))
         n = 0
         for st in r["steps"]:

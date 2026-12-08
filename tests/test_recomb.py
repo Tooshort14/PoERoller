@@ -91,12 +91,24 @@ check("picker label shows stats", 1.0 if any("Phys 90-122" in l for l in labels)
 check("picker hint searchable", 1.0 if any("Needs level 66" in h for h in hints.values()) else 0.0, 1.0, 0)
 class _Tab(m.RecombTab):
     def __init__(self): pass
-cost = m.RecombTab._cost_text({"items": 5.0, "crafts": 5.0}, (10.0, 2.0, 100.0))
+PR = {"alt": 0.0, "item": 10.0, "craft": 2.0, "div": 100.0}
+cost = m.RecombTab._cost_text({"items": 5.0, "crafts": 5.0}, PR)
 check("route cost text", 1.0 if cost == "60 chaos (0.6 Divine)" else 0.0, 1.0, 0)
 check("no price, no cost text", 1.0 if m.RecombTab._cost_text({"items": 5.0, "crafts": 5.0}, None) == "" else 0.0, 1.0, 0)
 res = [(g, c, m.recomb_route([R("P", "a"), R("P", "b")], g, c)) for g in ("combines", "items") for c in (True, False)]
-lines = _Tab()._compare_lines(res, (10.0, 2.0, 100.0))
+lines = _Tab()._compare_lines(res, PR)
 check("compare lists options and marks cheapest", 1.0 if any("<- cheapest" in t for t, _ in lines) and len(lines) >= 4 else 0.0, 1.0, 0)
+check("alts: even pool", m.recomb_alts(100, 1000, 1000), 1 / 0.075, 0.01)
+check("alts: cannot roll", 1.0 if m.recomb_alts(0, 1000, 1000) is None else 0.0, 1.0, 0)
+wa = [dict(R("P", "phys"), alts=400.0), dict(R("P", "speed"), alts=250.0)]
+ra = m.recomb_route(wa)
+PRA = {"alt": 0.5, "item": 0.0, "craft": 0.0, "div": 0.0}
+ca = m.RecombTab._cost(ra, PRA)
+check("alts: total alterations from the pieces", ca[1], sum(n * w["alts"] for _nm, n, w in ra["leaves"]), 0.01)
+check("alts: chaos = alts x price", ca[0], ca[1] * 0.5, 0.01)
+check("alts: phys costs more than speed", 1.0 if max((w["alts"], n) for _nm, n, w in ra["leaves"])[0] == 400.0 else 0.0, 1.0, 0)
+guide = "\n".join(t for t, _ in m.RecombTab._route_lines(ra, wa, "combines", True, PRA))
+check("alts: guide shows alterations each", 1.0 if "about 400 Alterations each" in guide and "in total" in guide else 0.0, 1.0, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")
