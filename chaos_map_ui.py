@@ -4186,6 +4186,7 @@ class SearchCombo(ttk.Combobox):
             lb.see(i)
         elif items:
             lb.selection_set(first)
+            lb.see(0)
         rows = max(1, min(14, len(items)))
         lb.configure(height=rows)
         self.update_idletasks()
