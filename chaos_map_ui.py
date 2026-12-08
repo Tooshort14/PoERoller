@@ -13479,8 +13479,16 @@ class RecombTab(ttk.Frame):
                     f"{r['crafts']:.3g} bench crafts on average "
                     f"({'fewest combines' if goal == 'combines' else 'fewest items'}"
                     f"{', crafted doubling allowed' if craft else ', no crafted doubling'}).", "h"))
-        out.append(("Each item below starts with only the modifiers named; a safe crafted modifier is one bench craft "
-                    "(see the notes under Result for which ones to use). \"times\" is the average number of attempts.", "m"))
+        out.append(("Each item below starts with only the modifiers named.", "m"))
+        if r["crafts"] > 0:
+            out.append(("\"Safe crafted prefix / suffix\" = a throwaway crafted modifier you add at the crafting bench "
+                        "to BOTH items before combining, and it must be the SAME modifier on both. Crafted mods are "
+                        "not wanted on the result; they exist to pad the pool (a pool of 4 instead of 2 gives much "
+                        "better odds) while counting as only one slot, so the Recombinator can take it or ignore it. "
+                        "Use one that cannot hurt the item: a lowest-tier +15-25 maximum Life (prefix), or one "
+                        "attribute / one resistance, or Warcries cannot be exerted (suffix), or the 3.30 \"1/2 prefix "
+                        "or suffix can't be changed\" metamods. If it lands on the result you can remove or ignore it. "
+                        "It takes a free slot, so a side must have room (at most 2 real mods on it).", "m"))
         out.append(("", ""))
         n = 0
         for st in r["steps"]:
