@@ -228,7 +228,7 @@ DEFAULTS = {
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
     "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
-    "pl_ann_price": "", "pl_exa_price": "",
+    "pl_ann_price": "", "pl_exa_price": "", "pl_inf_price": "",
     "pl_use_fossil": True, "pl_use_horti": True, "pl_use_essence": True, "pl_use_fracture": True,
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
     "h_o_inf1": False, "h_o_inf2": False, "h_o_inf3": False, "h_o_inf4": False, "h_o_inf5": False, "h_o_inf6": False,
@@ -12881,6 +12881,24 @@ def run_plan(j, progress=None):
                 tick("horticrafting")
                 add("Horticrafting", f"{c['text']} (guaranteed influence modifier)", p, j.get("horti_unit", {}).get(i),
                     fxr=sim.last, meta={"horti_i": i})
+    # --- influence Exalted Orb: adds the influence and one modifier from that influence's pool
+    inf_set = list(j.get("infl") or [])
+    if len(inf_set) == 1 and inf_set[0] in (3, 4, 5, 6):
+        ii = inf_set[0]
+        hv = set(j.get("have") or [])
+        unmet = [s_ for s_ in j["sets"] if not any(g in hv for g in s_)]
+        met = len(j["sets"]) - len(unmet)
+        if len(unmet) >= 1 and met + 1 >= j["need"] and not any(g in hv for g in j["avoid"]):
+            tot = sum(x[3] for x in pool.entries if x[5] == ii and x[0] not in hv)
+            hit = {g for s_ in unmet for g in s_ if g in pool.by_group and pool.entries[pool.by_group[g]][5] == ii}
+            win = sum(pool.entries[pool.by_group[g]][3] for g in hit)
+            if tot > 0 and win > 0:
+                ip = j.get("infl_price")
+                ip = ip.get(ii) if isinstance(ip, dict) else ip
+                p = win / tot
+                add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on an item with an open slot", p, ip,
+                    ["Adds the influence and one random modifier from its pool. Only works while the item has no "
+                     "different influence, and needs an open prefix or suffix."], meta={"infl_ex": HORTI_INFL[ii]})
     # --- essences
     for c, fx, pr in essences:
         p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0}, fx=True)
@@ -12997,6 +13015,10 @@ def plan_next_steps(best, tab_hint="", money=None, hnames=None, infl=""):
             want = meta.get("mod") or goal
             return (f"Use {ess} on a rare item until it shows {want}" + (f" ({n}, about {money(cost)})" if n else "")
                     + ". Essences guarantee that modifier, so this is the one to look for.")
+        if meta.get("infl_ex"):
+            return (f"Use a {meta['infl_ex']}'s Exalted Orb on the item" + (f" ({n}, about {money(cost)})" if n else "")
+                    + f" until the {meta['infl_ex']} modifier you want appears. It adds the influence and one modifier "
+                    "from that pool, and the item needs an open prefix or suffix.")
         if meta.get("horti_i") is not None:
             nm = hnames.get(meta["horti_i"], text)
             return f"At the Horticrafting bench use \"{nm}\" until the item shows {goal}" + (f" ({n}, about {money(cost)})" if n else "") + "."
@@ -13021,7 +13043,7 @@ def plan_next_steps(best, tab_hint="", money=None, hnames=None, infl=""):
     else:
         goal = "your wanted stats"
         cost = best.get("exp")
-        steps.append(act(best if best.get("essence") or best.get("horti_i") is not None else {}, best["title"],
+        steps.append(act(best if (best.get("essence") or best.get("horti_i") is not None or best.get("infl_ex")) else {}, best["title"],
                          cost, best.get("p"), goal))
         steps.append("Copy the item in game (Ctrl+Alt+C). The planner reads it and tells you whether anything is "
                      "left to do.")
@@ -13038,7 +13060,7 @@ def planner_prices(league="", get=None):
     """Everything the planner prices, each part on its own so one failure does not stop the rest.
     Returns {league, fossil, reson, ess, frac, life, errors}."""
     out = {"league": league, "fossil": {}, "reson": {}, "ess": {}, "frac": None, "life": None, "errors": [],
-           "annul": None, "exalt": None}
+           "annul": None, "exalt": None, "infl_exalt": {}}
     try:
         lg, val = fetch_fracturing_price(league, get)
         out["league"], out["frac"] = lg, val
@@ -13067,6 +13089,10 @@ def planner_prices(league="", get=None):
     try:
         cx = _ninja_exchange(lg, "Currency", get)
         out["annul"], out["exalt"] = cx.get("Orb of Annulment"), cx.get("Exalted Orb")
+        for i_ in (3, 4, 5, 6):
+            v_ = cx.get(f"{HORTI_INFL[i_]}'s Exalted Orb")
+            if v_:
+                out["infl_exalt"][i_] = v_
         for k_, nm_ in (("annul", "Orb of Annulment"), ("exalt", "Exalted Orb")):
             if not out[k_]:
                 out["errors"].append(f"{nm_} price: poe.ninja listed none (type one in the box).")
@@ -14359,6 +14385,8 @@ class PlannerTab(ttk.Frame):
         ttk.Entry(fy_, textvariable=v["pl_ann_price"], width=7).pack(side="left", padx=(6, 14))
         ttk.Label(fy_, text="Exalted orb (chaos)").pack(side="left")
         ttk.Entry(fy_, textvariable=v["pl_exa_price"], width=7).pack(side="left", padx=(6, 14))
+        ttk.Label(fy_, text="Influence Exalted Orb (chaos)").pack(side="left")
+        ttk.Entry(fy_, textvariable=v["pl_inf_price"], width=7).pack(side="left", padx=(6, 14))
         ttk.Label(fy_, text="blank = poe.ninja price", style="Muted.TLabel").pack(side="left")
         ttk.Label(f4, text="One base to craft on (chaos)").grid(row=2, column=0, sticky="w", pady=(8, 0))
         ttk.Entry(f4, textvariable=v["pl_base_cost"], width=8).grid(row=2, column=1, sticky="w", padx=(8, 18),
@@ -14797,6 +14825,7 @@ class PlannerTab(ttk.Frame):
                          "max_ann": max(1, _ival(v["pl_fix_ann"], 6))}),
                    annul_price=(_num(v["pl_ann_price"]) or pr.get("annul")),
                    exalt_price=(_num(v["pl_exa_price"]) or pr.get("exalt")),
+                   infl_price=(_num(v["pl_inf_price"]) or (pr.get("infl_exalt") or {})),
                    use={"fossil": bool(v["pl_use_fossil"].get()), "horti": bool(v["pl_use_horti"].get()),
                         "essence": bool(v["pl_use_essence"].get()), "fracture": bool(v["pl_use_fracture"].get())})
         self._prices = pr
@@ -14871,7 +14900,7 @@ class PlannerTab(ttk.Frame):
         priced = [o for o in opts if o["exp"] is not None]
         best = priced[0] if priced else opts[0]
         verb = {"Fossil": "Use fossils. ", "Chaos Orbs": "Just use Chaos Orbs. ", "Horticrafting": "Use Horticrafting: ",
-                "Essence": "Use the essence: ", "Fracture route": ""}[best["cat"]]
+                "Essence": "Use the essence: ", "Fracture route": "", "Influence Exalt": "Use the influence orb: "}[best["cat"]]
         self.big.config(text=f"Your best bet: {verb}{best['title']}")
         if job.get("frac"):
             lines.append((f"Starting from your item with \"{job['labels'].get(job['frac'], 'a mod')}\" fractured "
