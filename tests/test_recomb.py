@@ -52,6 +52,28 @@ check("same mod on both items counts once", same["p"], 0.81 + 0.04)
 mods = m.recomb_parse_item('{ Prefix Modifier "Heavy" (Tier: 6) }\n+55(50-59) to maximum Life\n{ Master Crafted Suffix Modifier "of X" (Rank: 1) }\n+12 to Strength\n')
 check("parse: two mods read", len(mods), 2, 0)
 check("parse: crafted flagged", 1.0 if mods[1]["crafted"] and not mods[0]["crafted"] else 0.0, 1.0, 0)
+
+def R(side, t, w=1000): return {"side": side, "text": t, "w": w}
+r = m.recomb_route([R("P", "a"), R("P", "b")])
+check("route 2 prefixes with doubling: combines", r["combines"], 2.5, 0.01)
+check("route 2 prefixes with doubling: items", r["items"], 5.0, 0.01)
+r = m.recomb_route([R("P", "a"), R("P", "b")], allow_craft=False)
+check("route 2 prefixes plain: combines", r["combines"], 25.0, 0.5)
+check("route 2 prefixes plain: items", r["items"], 50.0, 1.0)
+check("route one mod is trivial", 1.0 if m.recomb_route([R("P", "a")]).get("trivial") else 0.0, 1.0, 0)
+r = m.recomb_route([R("P", "a"), R("S", "b")])
+check("route prefix+suffix finishes", 1.0 if r["combines"] > 0 and r["steps"] else 0.0, 1.0, 0)
+r = m.recomb_route([R("P", "a"), R("P", "b"), R("P", "c")])
+check("route 3 prefixes is dearer than 2", 1.0 if r["combines"] > 2.5 else 0.0, 1.0, 0)
+try:
+    m.recomb_route([R("P", "a"), R("P", "b"), R("P", "c"), R("P", "d")]); check("route >3 prefixes refused", 0, 1, 0)
+except ValueError:
+    check("route >3 prefixes refused", 1, 1, 0)
+sp = m.recomb_odds([dict(M("P", "a"), item="A"), dict(M("S", "b"), item="B")], need=1)
+check("1p0s+0p1s keeps one 63%", sp["p"], 0.63)
+sp = m.recomb_odds([dict(M("P", "a"), item="A"), dict(M("S", "b"), item="B")])
+check("1p0s+0p1s never keeps both", sp["p"], 0.0, 0)
+check("search terms parse", len(m.RecombTab._terms('"maximum life" "!cold" "fire|cold res"')), 2, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")

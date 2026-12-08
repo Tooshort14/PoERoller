@@ -12806,6 +12806,17 @@ def recomb_side(mods, counts=None):
 def recomb_odds(mods, need=None, counts=None):
     """mods: [{'side': 'P'|'S', 'text', 'w', 'excl', 'want'}]. Chance that the result has at least `need` of the wanted
     modifiers (need None / 0 = all of them), and the per-side detail."""
+    if (len(mods) == 2 and {m["side"] for m in mods} == {"P", "S"} and mods[0].get("item") != mods[1].get("item")
+            and not any(m.get("excl") for m in mods)):
+        # one lone prefix on one item and one lone suffix on the other: measured in 3.30, 37% nothing, 63% exactly one
+        # mod (so both together never happens); this does not follow the pool tables
+        wg = {recomb_key(m["text"]) for m in mods if m.get("want")}
+        need = len(wg) if not need or need > len(wg) else int(need)
+        p1 = 0.63 if wg else 0.0
+        return {"p": p1 if need <= 1 else 0.0, "need": need, "wanted": len(wg),
+                "per_group": {g: p1 / 2 for g in wg}, "pool": {"P": 1, "S": 1},
+                "kdist": {"P": {0: 0.685, 1: 0.315}, "S": {0: 0.685, 1: 0.315}},
+                "exp_mods": {"P": 0.315, "S": 0.315}, "special": True}
     sides = {}
     for s in ("P", "S"):
         sub = [m for m in mods if m["side"] == s]
@@ -12842,6 +12853,184 @@ def recomb_doubling_odds(w=1000, counts=None):
             {"side": "P", "text": "safe crafted mod", "w": w},
             {"side": "P", "text": "safe crafted mod", "w": w}]
     return recomb_odds(mods, counts=counts)["p"]
+
+
+RECOMB_CRAFT_W = 1000          # weight assumed for a safe crafted modifier (the testers assume 1000)
+
+
+def _bits(m):
+    return [i for i in range(8) if m >> i & 1]
+
+
+def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
+    """Cheapest way to build an item that has every wanted modifier, by combining pieces in the Recombinator.
+    wants: [{'side': 'P'|'S', 'text', 'w'}] (distinct modifiers). objective: 'combines' or 'items' (feeder items used).
+    Pieces are items that hold only wanted mods (optionally plus one safe crafted mod on a side). Failed combines
+    destroy both inputs and nothing is salvaged, so costs are slightly pessimistic. Returns
+    {'combines', 'items', 'crafts', 'p', 'steps': [...]} or {'trivial': True}."""
+    cw = RECOMB_CRAFT_W if cw is None else cw
+    P = [w for w in wants if w["side"] == "P"]
+    S = [w for w in wants if w["side"] == "S"]
+    if len(P) > 3 or len(S) > 3:
+        raise ValueError("A Rare item has at most 3 prefixes and 3 suffixes, so at most 3 wanted on each side.")
+    if len(P) + len(S) < 2:
+        return {"trivial": True}
+    sides = {"P": P, "S": S}
+    cache = {}
+
+    def side_p(s, mx, my, cx, cy):
+        """{flag: p}: chance the side keeps every wanted mod of mx|my, flag 1 = the crafted mod is also on the result."""
+        key = (s, mx, my, cx, cy)
+        if key in cache:
+            return cache[key]
+        mods = []
+        for i in _bits(mx):
+            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "X"})
+        for i in _bits(my):
+            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "Y"})
+        if cx:
+            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "X"})
+        if cy:
+            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "Y"})
+        if not mods:
+            cache[key] = {0: 1.0, 1: 0.0}
+            return cache[key]
+        res = recomb_side(mods)
+        need = {recomb_key(sides[s][i]["text"]) for i in _bits(mx | my)}
+        out = {0: 0.0, 1: 0.0}
+        for sel, p in res["sets"].items():
+            got = {recomb_key(mods[i]["text"]) for i in sel}
+            if need <= got:
+                out[1 if "\0safe" in got else 0] += p
+        cache[key] = out
+        return out
+
+    def combine(x, y):
+        """{(flagP, flagS): p} for combining pieces x and y, or {} when the combine cannot give every wanted mod."""
+        (xp, xs, xcp, xcs), (yp, ys, ycp, ycs) = x, y
+        # one lone prefix on one item and one lone suffix on the other: measured to keep at most one mod (3.30)
+        if (not (xcp or xcs or ycp or ycs) and bin(xp | yp).count("1") == 1 and bin(xs | ys).count("1") == 1
+                and ((xp and not xs and ys and not yp) or (yp and not ys and xs and not xp))):
+            return {}
+        a = side_p("P", xp, yp, xcp, ycp)
+        b = side_p("S", xs, ys, xcs, ycs)
+        return {(fp, fs): a[fp] * b[fs] for fp in (0, 1) for fs in (0, 1) if a[fp] * b[fs] > 0}
+
+    full = ((1 << len(P)) - 1, (1 << len(S)) - 1)
+    masks = [(mp, ms) for mp in range(1 << len(P)) for ms in range(1 << len(S)) if mp or ms]
+    masks.sort(key=lambda m: (bin(m[0]).count("1") + bin(m[1]).count("1"), m))
+
+    def flags_for(m):
+        out = [(0, 0)]
+        if allow_craft:
+            if m[0] and bin(m[0]).count("1") <= 2:
+                out.append((1, 0))
+            if m[1] and bin(m[1]).count("1") <= 2:
+                out.append((0, 1))
+            if m[0] and m[1] and bin(m[0]).count("1") <= 2 and bin(m[1]).count("1") <= 2:
+                out.append((1, 1))
+        return out
+
+    def keyf(c):     # (combines, items, crafts) -> ranking key
+        return (c[0], c[1], c[2]) if objective == "combines" else (c[1], c[0], c[2])
+
+    best = {}        # state -> (cost triple, how)
+    final = None     # best way to finish: (cost, p, x, y)
+    for m in masks:
+        size = bin(m[0]).count("1") + bin(m[1]).count("1")
+        is_final = (m == full)
+        for f in flags_for(m):
+            st = (m[0], m[1], f[0], f[1])
+            cand = None
+            if size == 1 and f == (0, 0):
+                cand = ((0.0, 1.0, 0.0), ("leaf",))
+            if f != (0, 0):                     # bench-craft the safe mod onto a piece without it
+                for side_i in (0, 1):
+                    if f[side_i]:
+                        g = (f[0] - (side_i == 0), f[1] - (side_i == 1))
+                        base = best.get((m[0], m[1], g[0], g[1]))
+                        if base:
+                            c = (base[0][0], base[0][1], base[0][2] + 1.0)
+                            if cand is None or keyf(c) < keyf(cand[0]):
+                                cand = (c, ("bench", (m[0], m[1], g[0], g[1])))
+            if size >= 2:
+                subs = [(a, b) for a in range(1 << len(P)) for b in range(1 << len(S))
+                        if (a, b) != (0, 0) and (a & ~m[0]) == 0 and (b & ~m[1]) == 0 and (a, b) != m]
+                for x in subs:
+                    for y in subs:
+                        if (x[0] | y[0], x[1] | y[1]) != m:
+                            continue
+                        for fx in flags_for(x):
+                            sx = best.get((x[0], x[1], fx[0], fx[1]))
+                            if not sx:
+                                continue
+                            for fy in flags_for(y):
+                                sy = best.get((y[0], y[1], fy[0], fy[1]))
+                                if not sy:
+                                    continue
+                                pd = combine((x[0], x[1], fx[0], fx[1]), (y[0], y[1], fy[0], fy[1]))
+                                if not pd:
+                                    continue
+                                if is_final:
+                                    p = sum(pd.values())
+                                else:
+                                    p = pd.get(f, 0.0)
+                                if p <= 0:
+                                    continue
+                                c = ((sx[0][0] + sy[0][0] + 1) / p, (sx[0][1] + sy[0][1]) / p, (sx[0][2] + sy[0][2]) / p)
+                                how = ("combine", (x[0], x[1], fx[0], fx[1]), (y[0], y[1], fy[0], fy[1]), p)
+                                if is_final:
+                                    if final is None or keyf(c) < keyf(final[0]):
+                                        final = (c, how)
+                                elif cand is None or keyf(c) < keyf(cand[0]):
+                                    cand = (c, how)
+            if cand is not None and not is_final:
+                best[st] = cand
+            elif cand is not None and is_final and final is None:
+                final = cand
+    if final is None:
+        return {"impossible": True}
+    # unfold the chosen route into steps, with how many times each is expected to be done
+    steps, need = {}, {}
+
+    def name(st):
+        parts = [sides["P"][i]["text"] for i in _bits(st[0])] + [sides["S"][i]["text"] for i in _bits(st[1])]
+        extra = ("  + safe crafted prefix" if st[2] else "") + ("  + safe crafted suffix" if st[3] else "")
+        return " + ".join(parts) + extra
+
+    def walk(st, n, how):
+        if how[0] == "leaf":
+            need[st] = need.get(st, 0.0) + n
+            return
+        if how[0] == "bench":
+            steps[("bench", st)] = steps.get(("bench", st), 0.0) + n
+            walk(how[1], n, best[how[1]][1])
+            return
+        _t, x, y, p = how
+        att = n / p
+        steps[("combine", st, x, y)] = steps.get(("combine", st, x, y), 0.0) + att
+        for ch in (x, y):
+            walk(ch, att, best[ch][1])
+    fx_, fy_, fp = final[1][1], final[1][2], final[1][3]
+    att = 1.0 / fp
+    zfinal = (full[0], full[1], 0, 0)
+    steps[("combine", zfinal, fx_, fy_)] = att
+    for ch in (fx_, fy_):
+        walk(ch, att, best[ch][1])
+    order = sorted(steps.items(), key=lambda kv: (bin(kv[0][1][0]).count("1") + bin(kv[0][1][1]).count("1"),
+                                                  kv[0][0] == "bench"))
+    out = []
+    for key, n in order:
+        if key[0] == "bench":
+            out.append({"kind": "bench", "piece": name(key[1]), "times": n})
+        else:
+            _k, z, x, y = key
+            pd = combine(x, y)
+            p = sum(pd.values()) if z == zfinal else pd.get((z[2], z[3]), 0.0)
+            out.append({"kind": "combine", "x": name(x), "y": name(y), "makes": name(z) if z != zfinal else "the finished item",
+                        "p": p, "times": n, "final": z == zfinal})
+    c = final[0]
+    return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out}
 
 
 class RecombTab(ttk.Frame):
@@ -12886,15 +13075,41 @@ class RecombTab(ttk.Frame):
                        "root. Leave 1000 if you do not know it. Crafted / exclusive: crafted modifiers that count only "
                        "once between them in the pool (most crafted mods). The safe crafted list in the notes below is "
                        "Normal.").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        c4, f4 = app._card(root, "FIND A MODIFIER")
+        c4.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        f4.columnconfigure(1, weight=1)
+        self._build_search(f4)
         c2, f2 = app._card(root, "WHAT YOU WANT")
-        c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        c2.grid(row=4, column=0, sticky="ew", pady=(0, 12))
         ttk.Label(f2, text="Need at least").grid(row=1, column=0, sticky="w")
         self.need_var = tk.StringVar(value="0")
         tipped(f2, ttk.Spinbox, "How many of the ticked modifiers the result must have. 0 = all of them.",
                textvariable=self.need_var, from_=0, to=6, width=5).grid(row=1, column=1, sticky="w", padx=(8, 0))
         self.need_var.trace_add("write", lambda *a: self._soon())
+        c5, f5 = app._card(root, "FIND A ROUTE")
+        c5.grid(row=5, column=0, sticky="ew", pady=(0, 12))
+        f5.columnconfigure(0, weight=1)
+        ttk.Label(f5, style="Muted.TLabel", wraplength=800, justify="left",
+                  text="Ticked modifiers are the ones you want on the finished item. This works out how to build it "
+                       "from single-modifier pieces by combining them in pairs, and what to do at each step, using "
+                       "the same odds as below. A failed combine destroys both items, so every step is repeated "
+                       "until it works.").grid(row=1, column=0, sticky="w")
+        rb = ttk.Frame(f5, style="Card.TFrame")
+        rb.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.goal_var = tk.StringVar(value="combines")
+        ttk.Radiobutton(rb, text="Fewest combines", value="combines", variable=self.goal_var).pack(side="left")
+        ttk.Radiobutton(rb, text="Fewest items used", value="items", variable=self.goal_var).pack(side="left", padx=(12, 0))
+        self.craft_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(rb, text="Allow crafted doubling", variable=self.craft_var).pack(side="left", padx=(16, 0))
+        self.route_btn = ttk.Button(rb, text="Find a route", command=self._route)
+        self.route_btn.pack(side="left", padx=(16, 0))
+        self.route_out = tk.Text(f5, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
+                                 pady=6, highlightthickness=0, height=3, state="disabled")
+        self.route_out.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("r", RED)):
+            self.route_out.tag_configure(tag, foreground=col)
         c3, f3 = app._card(root, "RESULT")
-        c3.grid(row=4, column=0, sticky="ew")
+        c3.grid(row=6, column=0, sticky="ew")
         f3.columnconfigure(0, weight=1)
         self.big = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 14), anchor="w",
                             justify="left", wraplength=780)
@@ -12906,6 +13121,184 @@ class RecombTab(ttk.Frame):
             self.out.tag_configure(tag, foreground=col)
         self._put([("Paste two items or add modifiers, then tick the ones you want.", "m")])
 
+    # ---- modifier search (item type, base and level come from the Craft planner until changed here)
+    def _build_search(self, f):
+        v = self.app.vars
+        d = horti_data()
+        self._names = {int(k): n for k, n in d["names"].items()}
+        self._cidx = {n: i for i, n in self._names.items()}
+        self._by_class = None
+        self.s_cls = tk.StringVar(value=v["pl_class"].get() if v["pl_class"].get() in self._cidx else "Rings")
+        self.s_base = tk.StringVar()
+        self.s_ilvl = tk.StringVar(value=str(v["pl_ilvl"].get() or 84))
+        self.s_text = tk.StringVar()
+        self._found = []
+        self._pool = None
+        top = ttk.Frame(f, style="Card.TFrame")
+        top.grid(row=1, column=0, columnspan=2, sticky="w")
+        ttk.Label(top, text="Item type").pack(side="left")
+        self.s_cls_cb = SearchCombo(top, values=sorted(self._cidx), textvariable=self.s_cls, width=22)
+        self.s_cls_cb.pack(side="left", padx=(6, 12))
+        ttk.Label(top, text="Base").pack(side="left")
+        self.s_base_cb = SearchCombo(top, values=[], textvariable=self.s_base, width=30)
+        self.s_base_cb.pack(side="left", padx=(6, 12))
+        ttk.Label(top, text="Item level").pack(side="left")
+        ttk.Spinbox(top, textvariable=self.s_ilvl, from_=1, to=100, width=5).pack(side="left", padx=(6, 0))
+        self.s_cls_cb.bind("<<ComboboxSelected>>", lambda e: self._s_class())
+        self.s_base_cb.bind("<<ComboboxSelected>>", lambda e: self._s_pool(True))
+        self.s_ilvl.trace_add("write", lambda *a: self._s_pool_later())
+        sr = ttk.Frame(f, style="Card.TFrame")
+        sr.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        sr.columnconfigure(1, weight=1)
+        ttk.Label(sr, text="Search").grid(row=0, column=0, sticky="w")
+        ent = ttk.Entry(sr, textvariable=self.s_text)
+        ent.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.s_text.trace_add("write", lambda *a: self._s_search())
+        ent.bind("<Return>", lambda e: self._s_add("A"))
+        br = ttk.Frame(f, style="Card.TFrame")
+        br.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        for txt, cmd in (("Use Horticrafting regex", lambda: self._s_regex("h_regex")),
+                         ("Use Essence regex", lambda: self._s_regex("e_regex")),
+                         ("Use Craft planner regex", lambda: self._s_regex("pl_regex"))):
+            ttk.Button(br, text=txt, command=cmd).pack(side="left", padx=(0, 8))
+        self.s_info = ttk.Label(f, text="", style="Muted.TLabel", wraplength=800, justify="left")
+        self.s_info.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        lf = ttk.Frame(f, style="Card.TFrame")
+        lf.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        lf.columnconfigure(0, weight=1)
+        self.s_list = tk.Listbox(lf, height=8, bg=FIELD, fg=TEXT, selectbackground=ACCENT, selectforeground=BG,
+                                 relief="flat", highlightthickness=0, font=("Segoe UI", 10), exportselection=False,
+                                 selectmode="extended", activestyle="none")
+        sb = ttk.Scrollbar(lf, command=self.s_list.yview)
+        self.s_list.config(yscrollcommand=sb.set)
+        self.s_list.grid(row=0, column=0, sticky="ew")
+        sb.grid(row=0, column=1, sticky="ns")
+        self.s_list.bind("<Double-Button-1>", lambda e: self._s_add("A"))
+        ab = ttk.Frame(f, style="Card.TFrame")
+        ab.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Button(ab, text="Add to item A", command=lambda: self._s_add("A")).pack(side="left")
+        ttk.Button(ab, text="Add to item B", command=lambda: self._s_add("B")).pack(side="left", padx=(8, 0))
+        ttk.Label(ab, style="Muted.TLabel",
+                  text="Pick one or more lines (Ctrl/Shift-click), or double-click to add to item A. The side and "
+                       "weight fill in; the weight is the modifier's total at this item level.").pack(
+            side="left", padx=(12, 0))
+        self._s_class(first=True)
+
+    def _s_class(self, first=False):
+        ci = self._cidx.get(self.s_cls.get(), 23)
+        d = horti_data()["c"][str(ci)]
+        labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _n, n in d["v"]]
+        self.s_base_cb.config(values=labels)
+        bi = 0
+        if first:
+            try:
+                bi = int(self.app.vars["pl_base"].get())
+            except (ValueError, tk.TclError):
+                bi = 0
+        self.s_base_cb.current(bi if 0 <= bi < len(labels) else 0)
+        self._s_pool(True)
+
+    def _s_pool_later(self):
+        job = getattr(self, "_s_job", None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._s_job = self.after(400, lambda: self._s_pool(True))
+
+    def _s_pool(self, research=False):
+        try:
+            ilvl = max(1, min(100, int(self.s_ilvl.get())))
+        except (ValueError, tk.TclError):
+            ilvl = 84
+        if self._by_class is None:
+            try:
+                self._by_class = craft_data()[0]
+            except Exception:
+                self._by_class = {}
+        ci = self._cidx.get(self.s_cls.get(), 23)
+        vi = max(0, self.s_base_cb.current())
+        pool = HortiPool(ci, vi, ilvl, set())
+        stub = HortiOddsWindow.__new__(HortiOddsWindow)
+        stub.pool, stub._text = pool, {}
+        for r in self._by_class.get(self.s_cls.get(), []):
+            if r[6] and len(r[6]) > 2:
+                key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
+                for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
+                    stub._text.setdefault(k_, r[6][0])
+        self._pool = pool
+        self._labels = [HortiOddsWindow._label(stub, i) for i in range(pool.n)]
+        if research:
+            self._s_search()
+
+    @staticmethod
+    def _terms(text):
+        """Search words: quoted terms of a regex (a ! term is skipped), or the whole text typed. Each is a list of
+        lowercase words that must all appear; | inside a term means 'or'."""
+        text = str(text or "")
+        quoted = re.findall(r'"([^"]*)"', text)
+        raw = quoted if quoted else [text]
+        out = []
+        for t in raw:
+            t = t.strip()
+            if not t or t.startswith("!"):
+                continue
+            alts = []
+            for a in t.split("|"):
+                a = re.sub(r"[\\^$.*+?()\[\]{}]", " ", a).lower()
+                words = [w for w in a.split() if w]
+                if words:
+                    alts.append(words)
+            if alts:
+                out.append(alts)
+        return out
+
+    def _s_regex(self, var):
+        txt = str(self.app.vars[var].get() or "")
+        self.s_text.set(txt)
+
+    def _s_search(self):
+        if self._pool is None:
+            return
+        pool, labels = self._pool, self._labels
+        terms = self._terms(self.s_text.get())
+        hits = []
+        for i, e in enumerate(pool.entries):
+            lab = labels[i].lower()
+            if terms and not any(any(all(w in lab for w in alt) for alt in t) for t in terms):
+                continue
+            hits.append(i)
+        if terms and len(terms) > 1:
+            hits.sort(key=lambda i: (next(k for k, t in enumerate(terms)
+                                          if any(all(w in labels[i].lower() for w in alt) for alt in t)), -pool.entries[i][3]))
+        else:
+            hits.sort(key=lambda i: (pool.entries[i][1] != "P", -pool.entries[i][3]))
+        self._found = hits[:300]
+        self.s_list.delete(0, "end")
+        for i in self._found:
+            e = pool.entries[i]
+            self.s_list.insert("end", f"{'Prefix' if e[1] == 'P' else 'Suffix'}   weight {e[3]:>5g}   {labels[i]}")
+        shown = f"{len(hits)} modifier(s)" + (f" (first {len(self._found)} shown)" if len(hits) > len(self._found) else "")
+        self.s_info.config(text=f"{shown} can roll on this item."
+                           if hits else "Nothing matches. Check the item type, base and item level, or the words.")
+
+    def _s_add(self, which):
+        sel = self.s_list.curselection()
+        if not sel:
+            self.s_info.config(text="Pick a modifier in the list first.")
+            return
+        n = 0
+        for k in sel:
+            i = self._found[k]
+            e = self._pool.entries[i]
+            text = self._labels[i]
+            if any(r["item"].get() == which and recomb_key(r["text"].get()) == recomb_key(text) for r in self.rows):
+                continue
+            self._add_row(which, e[1], text, True, False, e[3])
+            n += 1
+        self.s_info.config(text=f"Added {n} modifier(s) to item {which} and ticked them.")
+
     # ---- rows
     def _soon(self):
         if self._after:
@@ -12915,10 +13308,10 @@ class RecombTab(ttk.Frame):
                 pass
         self._after = self.after(150, self._calc)
 
-    def _add_row(self, parent, side, text, want, crafted=False):
+    def _add_row(self, parent, side, text, want, crafted=False, w=1000):
         r = {"want": tk.BooleanVar(value=want), "item": tk.StringVar(value=parent),
              "side": tk.StringVar(value="Prefix" if side == "P" else "Suffix"), "text": tk.StringVar(value=text),
-             "w": tk.StringVar(value="1000"), "kind": tk.StringVar(value=self.KINDS[1] if crafted else self.KINDS[0])}
+             "w": tk.StringVar(value=f"{w:.6g}"), "kind": tk.StringVar(value=self.KINDS[1] if crafted else self.KINDS[0])}
         self.rows.append(r)
         for k in r:
             r[k].trace_add("write", lambda *a: self._soon())
@@ -13021,6 +13414,86 @@ class RecombTab(ttk.Frame):
         self.big.config(text=f"{res['p'] * 100:.3g}% per combine"
                              + (f"  (about 1 in {1 / res['p']:,.1f})" if res["p"] > 0 else "  (cannot happen)"))
         self._put(self._lines(mods, res))
+
+    # ---- find a route
+    def _route_put(self, lines):
+        t = self.route_out
+        t.config(state="normal")
+        t.delete("1.0", "end")
+        for text, tag in lines:
+            t.insert("end", text + "\n", tag or None)
+        t.config(state="disabled")
+        try:
+            n = int(float(t.index("end-1c").split(".")[0]))
+            t.config(height=max(3, min(40, n + 1)))
+        except Exception:
+            pass
+
+    def _route(self):
+        wants, seen = [], set()
+        for m in self._mods():
+            k = recomb_key(m["text"])
+            if m["want"] and k not in seen:
+                seen.add(k)
+                wants.append({"side": m["side"], "text": m["text"], "w": m["w"]})
+        if len(wants) < 2:
+            self._route_put([("Tick at least two modifiers you want on the finished item (use the search above to "
+                              "add them).", "m")])
+            return
+        self.route_btn.config(state="disabled")
+        self._route_put([("Working it out...", "m")])
+        goal, craft = self.goal_var.get(), bool(self.craft_var.get())
+        box = {}
+
+        def work():
+            try:
+                box["r"] = recomb_route(wants, goal, craft)
+            except Exception as e:
+                box["err"] = e
+        threading.Thread(target=work, daemon=True).start()
+        self.after(150, lambda: self._route_done(box, wants, goal, craft))
+
+    def _route_done(self, box, wants, goal, craft):
+        if not box:
+            try:
+                self.after(150, lambda: self._route_done(box, wants, goal, craft))
+            except tk.TclError:
+                pass
+            return
+        self.route_btn.config(state="normal")
+        if "err" in box:
+            self._route_put([(str(box["err"]), "r")])
+            return
+        r = box["r"]
+        if r.get("impossible"):
+            self._route_put([("No way to build that by combining pairs of these pieces.", "r")])
+            return
+        self._route_put(self._route_lines(r, wants, goal, craft))
+
+    @staticmethod
+    def _route_lines(r, wants, goal, craft):
+        out = []
+        if r.get("trivial"):
+            return [("You only want one modifier, so there is nothing to combine: put it on an item yourself.", "m")]
+        out.append((f"About {r['combines']:.3g} combines, {r['items']:.3g} feeder items and "
+                    f"{r['crafts']:.3g} bench crafts on average "
+                    f"({'fewest combines' if goal == 'combines' else 'fewest items'}"
+                    f"{', crafted doubling allowed' if craft else ', no crafted doubling'}).", "h"))
+        out.append(("Each item below starts with only the modifiers named; a safe crafted modifier is one bench craft "
+                    "(see the notes under Result for which ones to use). \"times\" is the average number of attempts.", "m"))
+        out.append(("", ""))
+        n = 0
+        for st in r["steps"]:
+            n += 1
+            if st["kind"] == "bench":
+                out.append((f"{n}. Bench craft: {st['piece']}.   about {st['times']:.3g} times", ""))
+            else:
+                out.append((f"{n}. Recombine  [{st['x']}]  with  [{st['y']}]  ->  {st['makes']}.   "
+                            f"{st['p'] * 100:.3g}% each try, about {st['times']:.3g} tries", "g" if st["final"] else ""))
+        out.append(("", ""))
+        out.append(("Pieces start as single-modifier items, so the item count assumes each one costs one item. "
+                    "Gold, dust, bench costs and getting the single-modifier items are not included.", "m"))
+        return out
 
     def _lines(self, mods, res):
         out = []

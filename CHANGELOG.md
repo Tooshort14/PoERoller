@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased (not yet a version)
+
+- Recombinator tab: modifier search (item type, base and item level; type words or load the Horticrafting, Essence or Craft planner regex) that adds modifiers to item A or B with side and weight filled in.
+- Recombinator tab: Find a route (fewest combines or fewest items, optional crafted doubling) lists each bench craft and recombine step with odds and expected tries.
+- Recombinator: one prefix on one item plus one suffix on the other uses the measured 63% one-mod result.
 - **New Recombinator tab** (patch 3.30 Covens of Umbra). Paste two items with Ctrl+Alt+C (or add modifiers by hand), tick the modifiers you want and see the chance the Unpredictable Recombinator keeps them, the average combines per success, and what to do instead. Uses the community-measured 3.30 pool tables (pools 1-3 from the patch-day testing, 4-6 assumed unchanged), square-root mod weights and the crafted-doubling trick (about 40% for 1 + 1 -> 2, against 4% plain). A simulation of community data, not checked in game by this app. Gold, Thaumaturgic Dust and item level are not modelled.
 - Map Regex Builder: removed the **More Scarabs** stat minimum (Scarabs are gone in 3.30; Threads remain).
 - Craft planner: results now list the 3.30 bench mod-lock prices (1 mod 1 Divine, 2 mods 2 Divines, full side 4 Divines + extras). Not simulated as a route, because how a Chaos reroll treats a locked side is not confirmed.
