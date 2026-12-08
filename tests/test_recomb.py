@@ -116,10 +116,15 @@ pf_ = m.plan_fastest([ch, fa, sm])
 check("fastest shown when quicker and dearer", 1.0 if pf_ and pf_[1] is fa and pf_[0] is ch else 0.0, 1.0, 0)
 check("fastest hidden when gap small", 1.0 if m.plan_fastest([ch, sm]) is None else 0.0, 1.0, 0)
 check("fastest hidden when cheapest is also fastest", 1.0 if m.plan_fastest([fa, ch]) is None else 0.0, 1.0, 0)
-st = m.plan_next_steps({"cat": "Fracture route", "title": "T", "extra": ["Land it: x, about 5 chaos.", "Then craft the rest: y."]}, "Open tab.")
+mn = lambda c: f"{c:.0f}c"
+st = m.plan_next_steps({"cat": "Fracture route", "title": "T", "extra": [],
+                        "stages": ((20.0, "x", {"essence": "Screaming Essence of Greed", "mod": "+# to maximum Life"}, 0.1),
+                                   (30.0, "y", {"horti_i": 2}, 0.05), "Life")}, "Open tab.", mn, {2: "Reforge cold"})
 check("steps: fracture route ordered", 1.0 if len(st) == 5 and st[0] == "Open tab." and "Fracturing Orb" in st[2] else 0.0, 1.0, 0)
-st2 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "crafts": 12.0, "extra": []})
-check("steps: essence reload", 1.0 if len(st2) == 2 and "Ctrl+Alt+C" in st2[1] and "12 attempts" in st2[0] else 0.0, 1.0, 0)
+check("steps: names the essence and the mod", 1.0 if "Use Screaming Essence of Greed" in st[1] and "maximum Life" in st[1] and "10 tries" in st[1] else 0.0, 1.0, 0)
+check("steps: names the bench craft", 1.0 if 'use "Reforge cold"' in st[4] else 0.0, 1.0, 0)
+st2 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "p": 0.08, "exp": 12.0, "essence": "Deafening Essence of Zeal", "mod": "Cast Speed", "extra": []}, "", mn)
+check("steps: essence plan", 1.0 if len(st2) == 2 and "Deafening Essence of Zeal" in st2[0] and "Cast Speed" in st2[0] and "Ctrl+Alt+C" in st2[1] else 0.0, 1.0, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")

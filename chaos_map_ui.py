@@ -4846,6 +4846,14 @@ class HortiTab(ttk.Frame):
         except (tk.TclError, AttributeError):
             pass
 
+    def pull(self):
+        """Opening the tab: show the craft the Craft planner picked."""
+        try:
+            self.craft_cb.current(max(0, min(int(self.vars["h_craft"].get()), len(HORTI_CRAFTS) - 1)))
+            self.craft_changed(False)
+        except Exception:
+            pass
+
     def craft_changed(self, from_tab=False):
         try:
             i = self.craft_cb.current()
@@ -7760,7 +7768,7 @@ class App(tk.Tk):
             cur = self.tabs.nametowidget(self.tabs.select())
         except Exception:
             return
-        for tab in (self.planner, self.recomb):
+        for tab in (self.planner, self.recomb, self.horti):
             if cur is tab and hasattr(tab, "pull"):
                 try:
                     tab.pull()
@@ -12825,13 +12833,15 @@ def run_plan(j, progress=None):
                 pr = j.get("ess_price", {}).get(c["text"])
                 essences.append((c, fx, pr))
 
-    def add(cat, title, p, ac, extra=None, fxr=None):
+    def add(cat, title, p, ac, extra=None, fxr=None, meta=None):
         """fxr: the simulation result that also holds the Annul / Exalt fix-up numbers."""
         fix = j.get("fix")
         o = {"cat": cat, "title": title, "p": p, "ac": ac, "extra": list(extra or [])}
         exp = (ac / p) if (ac is not None and p > 0) else None
         o["exp"] = (exp + B) if exp is not None else None
         o["crafts"] = 1 / p if p > 0 else None
+        if meta:
+            o.update(meta)
         if fix and fxr and fxr.get("p_fix", 0) > 0:
             pf, na, ne = fxr["p_fix"], fxr["ann"], fxr["exa"]
             ap, ep = j.get("annul_price"), j.get("exalt_price")
@@ -12855,19 +12865,20 @@ def run_plan(j, progress=None):
             p = sim(pool, "reforge", tag=c["model"][1], fx=True)
             tick("horticrafting")
             add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else ""), p,
-                j.get("horti_unit", {}).get(i), fxr=sim.last)
+                j.get("horti_unit", {}).get(i), fxr=sim.last, meta={"horti_i": i})
         for i, c in enumerate(HORTI_CRAFTS):
             k = c["model"][0] if c["model"] else None
             if k in ("more", "less", "augment") and j.get("have"):
                 p = sim(pool, k, tag=c["model"][1], have=[g for g in j["have"] if g in pool.by_group], fx=True)
                 tick("horticrafting")
                 add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else "") + " on your item",
-                    p, j.get("horti_unit", {}).get(i), fxr=sim.last)
+                    p, j.get("horti_unit", {}).get(i), fxr=sim.last, meta={"horti_i": i})
     # --- essences
     for c, fx, pr in essences:
         p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0}, fx=True)
         tick("essences")
-        add("Essence", c["text"], p, pr, fxr=sim.last)
+        add("Essence", c["text"], p, pr, fxr=sim.last,
+            meta={"essence": c["text"], "mod": j["labels"].get(fx[0], "")})
     # --- fossils
     if use.get("fossil", True):
         res = fossil_beam(lambda pl: sim(pl, "chaos"), 4, 5)
@@ -12899,14 +12910,14 @@ def run_plan(j, progress=None):
                     """Cheapest (cost per success, text) among chaos spam, fossils, reforges and essences."""
                     best = None
 
-                    def consider(cost, text):
+                    def consider(cost, text, meta=None, pp=None):
                         nonlocal best
                         if cost is not None and (best is None or cost < best[0]):
-                            best = (cost, text)
+                            best = (cost, text, meta or {}, pp)
                     if use.get("fossil", True):
                         for c, (p, ac) in fossil_beam(pl_fn, 2, 3)[:6]:
                             if p > 0 and ac is not None:
-                                consider(ac / p, fossil_text(c))
+                                consider(ac / p, fossil_text(c), {}, p)
                     if use.get("horti", True):
                         for i, c in reforges:
                             u = j.get("horti_unit", {}).get(i)
@@ -12914,13 +12925,13 @@ def run_plan(j, progress=None):
                                 p = pl_fn(pool, tag=c["model"][1], craft="reforge")
                                 tick("fracture route")
                                 if p > 0:
-                                    consider(u / p, f"{c['text']} ({c['model'][1]})")
+                                    consider(u / p, f"{c['text']} ({c['model'][1]})", {"horti_i": i}, p)
                     for c, fx, pr in essences:
                         if pr is not None:
                             p = pl_fn(pool, craft="essence", fixed=fx, k_dist=None if mode_land else {4: 1.0})
                             tick("fracture route")
                             if p > 0:
-                                consider(pr / p, c["text"])
+                                consider(pr / p, c["text"], {"essence": c["text"], "mod": j["labels"].get(fx[0], "")}, p)
                     return best
                 # stage one: S on an item with 4+ mods
                 def land(pl, craft="chaos", **kw):
@@ -12940,7 +12951,7 @@ def run_plan(j, progress=None):
                              "extra": [f"Land it: {b1[1]}, about {s1:,.1f} chaos including about {1 / px:.1f} "
                                        f"Fracturing Orbs and spoiled items.",
                                        f"Then craft the rest with it locked: {b2[1]}, about {s2:,.1f} chaos."],
-                             "frac_cost": (s1, s2)})
+                             "frac_cost": (s1, s2), "stages": (b1, b2, label)})
     opts.sort(key=lambda o: (o["exp"] is None, o["exp"] if o["exp"] is not None else 0,
                              1 / o["p"] if o.get("p") else 0))
     return opts
@@ -12964,24 +12975,48 @@ def plan_fastest(opts):
     return None
 
 
-def plan_next_steps(best, tab_hint=""):
-    """A short do-this-then-this guide for the chosen option, ending with reloading the item."""
+def plan_next_steps(best, tab_hint="", money=None, hnames=None):
+    """A short do-this-then-this guide for the chosen option, ending with reloading the item.
+    money: formats chaos as text. hnames: Horticrafting craft names by index."""
+    money = money or (lambda c: f"{c:,.1f} chaos")
+    hnames = hnames or {}
+
+    def act(meta, text, cost, p, goal):
+        """One crafting step in words, naming the essence or craft to use."""
+        n = f"about {1 / p:,.0f} tries" if p else ""
+        if meta.get("essence"):
+            ess = meta["essence"]
+            want = meta.get("mod") or goal
+            return (f"Use {ess} on a rare item until it shows {want}" + (f" ({n}, about {money(cost)})" if n else "")
+                    + ". Essences guarantee that modifier, so this is the one to look for.")
+        if meta.get("horti_i") is not None:
+            nm = hnames.get(meta["horti_i"], text)
+            return f"At the Horticrafting bench use \"{nm}\" until the item shows {goal}" + (f" ({n}, about {money(cost)})" if n else "") + "."
+        return f"{text} until the item shows {goal}" + (f" ({n}, about {money(cost)})" if n else "") + "."
+
     steps = []
-    if best["cat"] == "Fracture route":
+    if best["cat"] == "Fracture route" and best.get("stages"):
+        b1, b2, label = best["stages"]
+        steps.append(act(b1[2], b1[1], b1[0], b1[3], f"\"{label}\" on an item with 4 or more modifiers"))
+        steps.append(f"Fracture it with a Fracturing Orb. It locks one random modifier, so only do this when \"{label}\" "
+                     "is on the item; if the wrong one locks, start another item.")
+        steps.append("Copy the item in game (Ctrl+Alt+C). The planner reads it, sees the fractured modifier and "
+                     "re-plans from there.")
+        steps.append(act(b2[2], b2[1], b2[0], b2[3], "the rest of your wanted stats") + " The fractured modifier stays.")
+    elif best["cat"] == "Fracture route":
         ex = best.get("extra") or []
-        land = ex[0] if ex else "Land the mod you want to keep."
-        steps.append("Land the mod you want to lock. " + land.replace("Land it: ", "Method: ", 1))
-        steps.append("Fracture it with a Fracturing Orb (it picks one mod at random, so land the wanted one on an item "
-                     "with 4 or more mods, and repeat on a new item if the wrong one is fractured).")
-        steps.append("Copy the item in game (Ctrl+Alt+C). The planner reads it, sees the fractured mod and works out "
-                     "the next step from there.")
+        steps.append("Land the mod you want to lock. " + (ex[0] if ex else ""))
+        steps.append("Fracture it with a Fracturing Orb.")
+        steps.append("Copy the item in game (Ctrl+Alt+C). The planner re-plans from there.")
         if len(ex) > 1:
-            steps.append("Then, " + ex[1][0].lower() + ex[1][1:])
+            steps.append(ex[1])
     else:
-        n = best.get("crafts")
-        steps.append(f"{best['title']}" + (f": about {n:,.0f} attempts on average." if n else "."))
-        steps.append("Stop when the item shows what you want, then copy it in game (Ctrl+Alt+C). The planner reads "
-                     "it and tells you whether anything is left to do.")
+        goal = "your wanted stats"
+        cost = best.get("exp")
+        steps.append(act(best if best.get("essence") or best.get("horti_i") is not None else {}, best["title"],
+                         cost, best.get("p"), goal))
+        steps.append("Copy the item in game (Ctrl+Alt+C). The planner reads it and tells you whether anything is "
+                     "left to do.")
     if tab_hint:
         steps.insert(0, tab_hint)
     return steps
@@ -14842,7 +14877,16 @@ class PlannerTab(ttk.Frame):
                 "Chaos Orbs": "", "Fossil": ""}.get(best["cat"], "")
         lines.append(("", ""))
         lines.append(("Do this, in order:", "h"))
-        for i, t in enumerate(plan_next_steps(best, hint), 1):
+        hnames = {i: c["text"] + (f" ({c['model'][1]})" if c["model"] and c["model"][1] else "")
+                  for i, c in enumerate(HORTI_CRAFTS)}
+        hi = best.get("horti_i")
+        if hi is None and best.get("stages"):
+            hi = next((st[2].get("horti_i") for st in best["stages"][:2] if st[2].get("horti_i") is not None), None)
+        if hi is not None:
+            self.vars["h_craft"].set(str(hi))
+            hint = (f"Open the Horticrafting tab: the craft \"{HORTI_CRAFTS[hi]['text']}\" is already picked and your "
+                    "stats are already there.")
+        for i, t in enumerate(plan_next_steps(best, hint, self._money, hnames), 1):
             lines.append((f"  {i}. {t}", ""))
         lines.append(("", ""))
         lines.append(("Best of each method:", "h"))
