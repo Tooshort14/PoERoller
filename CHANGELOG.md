@@ -2,6 +2,8 @@
 
 ## Unreleased (not yet a version)
 
+- Bases are ranked best to worst by item level requirement, in tier sections (Top 75+, High 65-74, Mid 50-64, Low 30-49, Starter): in the base hover tips and notes on the odds windows and Craft planner, and as headed sections in the Recombinator base list, which now lists each base.
+
 - Recombinator tab: modifier search (item type, base and item level; type words or load the Horticrafting, Essence or Craft planner regex) that adds modifiers to item A or B with side and weight filled in.
 - Recombinator tab: Find a route (fewest combines or fewest items, optional crafted doubling) lists each bench craft and recombine step with odds and expected tries.
 - Recombinator: one prefix on one item plus one suffix on the other uses the measured 63% one-mod result.

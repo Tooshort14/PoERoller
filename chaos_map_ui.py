@@ -3433,6 +3433,59 @@ def horti_data():
     return _horti_cache
 
 
+_baselv_cache = {}
+BASE_TIERS = ((75, "Top tier (level 75+)"), (65, "High (level 65-74)"), (50, "Mid (level 50-64)"),
+              (30, "Low (level 30-49)"), (0, "Starter (under level 30)"))
+
+
+def base_levels():
+    """{base name: item level requirement}, from the game data (current league). Used to rank bases."""
+    if not _baselv_cache:
+        import base64
+        import zlib
+        for line in zlib.decompress(base64.b64decode("".join(_BASELV_B64))).decode().split("\n"):
+            n, _t, l = line.rpartition("\t")
+            if n:
+                _baselv_cache[n] = int(l)
+    return _baselv_cache
+
+
+def base_sections(names):
+    """Bases grouped into tiers, best first: [(title, [(name, level or None), ...])]. The best bases are the ones with
+    the highest item level requirement (more base stats, and the top implicits roll only on them)."""
+    lv = base_levels()
+    out = []
+    for floor, title in BASE_TIERS:
+        sec = sorted(((n, lv[n]) for n in names if n in lv and lv[n] >= floor and
+                      not any(lv[n] >= f2 for f2, _t in BASE_TIERS if f2 > floor)), key=lambda x: (-x[1], x[0]))
+        if sec:
+            out.append((title, sec))
+    unk = [(n, None) for n in names if n not in lv]
+    if unk:
+        out.append(("No level data", sorted(unk)))
+    return out
+
+
+def base_tier_text(names, limit=0):
+    """Multi-line text for a tooltip: each tier heading, then its bases with their level, best first."""
+    secs = base_sections(names)
+    if len(secs) == 1 and secs[0][0] != "No level data" and len({l for _n, l in secs[0][1]}) == 1:
+        return ", ".join(n for n, _l in secs[0][1]) + f"\n(all level {secs[0][1][0][1]}, so no base is better than another)"
+    lines = []
+    for title, sec in secs:
+        lines.append(f"{title}:")
+        lines.append("  " + ", ".join(n if l is None else f"{n} ({l})" for n, l in sec))
+    return "\n".join(lines)
+
+
+def base_tier_line(names):
+    """One line, best first, for notes under a picker: tier name, then its bases."""
+    parts = []
+    for title, sec in base_sections(names):
+        parts.append(title.split(" (")[0] + ": " + ", ".join(n if l is None else f"{n} {l}" for n, l in sec))
+    return "  |  ".join(parts)
+
+
 def horti_max_affixes(class_name):
     """(max prefixes, max suffixes). Jewels have 2 and 2; everything else 3 and 3."""
     return (2, 2) if "Jewel" in class_name else (3, 3)
@@ -4027,7 +4080,9 @@ def hk_of_key(key):
 
 class SearchCombo(ttk.Combobox):
     """A drop-down you can type in: the list narrows to entries containing what you typed,
-    Enter picks the first match. current() keeps meaning "index in the full list"."""
+    Enter picks the first match. current() keeps meaning "index in the full list".
+    Entries starting with HEADER are section headings: shown while nothing is typed, never picked."""
+    HEADER = "\u2500\u2500 "
 
     def __init__(self, parent, values=(), **kw):
         kw.pop("state", None)
@@ -4120,13 +4175,17 @@ class SearchCombo(ttk.Combobox):
         lb.delete(0, "end")
         for v in items:
             lb.insert("end", v)
+        for k, v in enumerate(items):
+            if v.startswith(self.HEADER):
+                lb.itemconfig(k, fg=ACCENT, selectforeground=ACCENT, selectbackground=FIELD)
         cur = self.get()
+        first = next((k for k, v in enumerate(items) if not v.startswith(self.HEADER)), 0)
         if everything and cur in items:
             i = items.index(cur)
             lb.selection_set(i)
             lb.see(i)
         elif items:
-            lb.selection_set(0)
+            lb.selection_set(first)
         rows = max(1, min(14, len(items)))
         lb.configure(height=rows)
         self.update_idletasks()
@@ -4140,6 +4199,10 @@ class SearchCombo(ttk.Combobox):
         sel = lb.curselection()
         i = (sel[0] if sel else -1) + d
         i = max(0, min(len(self._shown) - 1, i))
+        while 0 < i < len(self._shown) - 1 and self._shown[i].startswith(self.HEADER):
+            i += d
+        if self._shown[i].startswith(self.HEADER):
+            return
         lb.selection_clear(0, "end")
         lb.selection_set(i)
         lb.see(i)
@@ -4152,7 +4215,7 @@ class SearchCombo(ttk.Combobox):
 
     def _lb_hover(self, event):
         i = self._lb.nearest(event.y)
-        if 0 <= i < len(self._shown):
+        if 0 <= i < len(self._shown) and not self._shown[i].startswith(self.HEADER):
             self._lb.selection_clear(0, "end")
             self._lb.selection_set(i)
             self._show_tip(i)
@@ -4197,7 +4260,7 @@ class SearchCombo(ttk.Combobox):
 
     def _lb_pick(self, event):
         i = self._lb.nearest(event.y)
-        if 0 <= i < len(self._shown):
+        if 0 <= i < len(self._shown) and not self._shown[i].startswith(self.HEADER):
             self._choose(self._shown[i])
 
     def _choose(self, text):
@@ -4282,8 +4345,8 @@ class SearchCombo(ttk.Combobox):
             return list(self._all)
         h = self._hints
         words = q.split()
-        return [v for v in self._all
-                if all(w in v.lower() or w in h.get(v, "").lower() for w in words)]
+        return [v for v in self._all if not v.startswith(self.HEADER)
+                and all(w in v.lower() or w in h.get(v, "").lower() for w in words)]
 
     def _typed(self, event):
         if event.keysym in ("Up", "Down", "Return", "Escape", "Tab", "Left", "Right", "Shift_L", "Shift_R"):
@@ -5807,8 +5870,9 @@ class HortiOddsWindow(tk.Toplevel):
         self.base_cb.config(values=labels)
         hints = {}
         for (lab, bnames, n), text in zip(d["v"], labels):
-            hints[text] = (f"{n} base{'s' if n != 1 else ''} with the same modifiers:\n" + ", ".join(bnames)
-                           if len(d["v"]) == 1 else f"{n} base{'s' if n != 1 else ''}:\n" + ", ".join(bnames))
+            hints[text] = (f"{n} base{'s' if n != 1 else ''} with the same modifiers, best first (item level):\n"
+                           if len(d["v"]) == 1 else f"{n} base{'s' if n != 1 else ''}, best first (item level):\n"
+                           ) + base_tier_text(bnames)
         self.base_cb.set_hints(hints)
         try:
             bi = int(self.app.vars["h_o_base"].get()) if keep_base else 0
@@ -5832,7 +5896,8 @@ class HortiOddsWindow(tk.Toplevel):
         if 0 <= i < len(d["v"]):
             names = d["v"][i][1]
             more = d["v"][i][2] - len(names)
-            self._bases_note = "Bases in this group: " + ", ".join(names) + (f" and {more} more" if more > 0 else "")
+            self._bases_note = ("Bases in this group, best first (item level): " + base_tier_line(names)
+                                + (f"  and {more} more" if more > 0 else ""))
         else:
             self._bases_note = ""
 
@@ -13206,13 +13271,22 @@ class RecombTab(ttk.Frame):
         ci = self._cidx.get(self.s_cls.get(), 23)
         self._s_last_cls = self.s_cls.get()
         d = horti_data()["c"][str(ci)]
-        self._base_map, labels, first_of = {}, [], {}
+        self._base_map, first_of, rows = {}, {}, []
+        lv = base_levels()
         for vi, (lab, names, _n) in enumerate(d["v"]):
-            for nm in sorted(names):
-                key = nm if nm not in self._base_map else f"{nm} ({lab})"
-                self._base_map[key] = vi
-                labels.append(key)
-                first_of.setdefault(vi, key)
+            for nm in names:
+                rows.append((nm, vi, lv.get(nm)))
+        labels = []
+        for title, sec in base_sections([r[0] for r in rows]):
+            labels.append(SearchCombo.HEADER + title)
+            for nm, l in sec:
+                for r in (r_ for r_ in rows if r_[0] == nm):
+                    key = f"{nm}  (level {l})" if l is not None else nm
+                    if key in self._base_map:
+                        key = f"{key} [{d['v'][r[1]][0]}]"
+                    self._base_map[key] = r[1]
+                    labels.append(key)
+                    first_of.setdefault(r[1], key)
         self.s_base_cb.config(values=labels)
         vi0 = 0
         if first:
@@ -13774,6 +13848,8 @@ class PlannerTab(ttk.Frame):
         d = horti_data()["c"][str(self._ci())]
         labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _names, n in d["v"]]
         self.base_cb.config(values=labels)
+        self.base_cb.set_hints({text: f"{n} base{'s' if n != 1 else ''}, best first (item level):\n" + base_tier_text(bn)
+                                for (lab, bn, n), text in zip(d["v"], labels)})
         try:
             bi = int(self.vars["pl_base"].get()) if keep_base else 0
         except (ValueError, tk.TclError):
@@ -17463,6 +17539,100 @@ _CRAFT_W_B64 = (
     "3YrehwCZC0fhv4uRtpcAf90EseoN6RDTR3I3xNVLx1F+62cUMXSvTi936aJGFw6G+tOeHTPdSwKskSC4TLcGen8+cNuNo3juvHUPmhsSn+93//"
     "P8fFEs0="
 )
+
+
+_BASELV_B64 = [
+    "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",
+]
 
 
 _HORTI_B64 = (
