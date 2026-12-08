@@ -252,7 +252,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -12946,6 +12946,47 @@ def run_plan(j, progress=None):
     return opts
 
 
+def plan_fastest(opts):
+    """The option with the fewest attempts, but only when it is clearly quicker AND clearly dearer than the cheapest.
+    Returns (cheapest, fastest) or None."""
+    priced = [o for o in opts if o.get("exp") is not None]
+    if not priced:
+        return None
+    cheap = priced[0]
+    cands = [o for o in priced if o.get("crafts")]
+    if not cands or not cheap.get("crafts"):
+        return None
+    fast = min(cands, key=lambda o: (o["crafts"], o["exp"]))
+    if fast is cheap:
+        return None
+    if fast["crafts"] <= 0.8 * cheap["crafts"] and fast["exp"] >= 1.25 * cheap["exp"] and fast["exp"] - cheap["exp"] >= 1:
+        return cheap, fast
+    return None
+
+
+def plan_next_steps(best, tab_hint=""):
+    """A short do-this-then-this guide for the chosen option, ending with reloading the item."""
+    steps = []
+    if best["cat"] == "Fracture route":
+        ex = best.get("extra") or []
+        land = ex[0] if ex else "Land the mod you want to keep."
+        steps.append("Land the mod you want to lock. " + land.replace("Land it: ", "Method: ", 1))
+        steps.append("Fracture it with a Fracturing Orb (it picks one mod at random, so land the wanted one on an item "
+                     "with 4 or more mods, and repeat on a new item if the wrong one is fractured).")
+        steps.append("Copy the item in game (Ctrl+Alt+C). The planner reads it, sees the fractured mod and works out "
+                     "the next step from there.")
+        if len(ex) > 1:
+            steps.append("Then, " + ex[1][0].lower() + ex[1][1:])
+    else:
+        n = best.get("crafts")
+        steps.append(f"{best['title']}" + (f": about {n:,.0f} attempts on average." if n else "."))
+        steps.append("Stop when the item shows what you want, then copy it in game (Ctrl+Alt+C). The planner reads "
+                     "it and tells you whether anything is left to do.")
+    if tab_hint:
+        steps.insert(0, tab_hint)
+    return steps
+
+
 def planner_prices(league="", get=None):
     """Everything the planner prices, each part on its own so one failure does not stop the rest.
     Returns {league, fossil, reson, ess, frac, life, errors}."""
@@ -14245,6 +14286,8 @@ class PlannerTab(ttk.Frame):
                           ("pl_use_essence", "Essences"), ("pl_use_fracture", "Fracture first")):
             ttk.Checkbutton(r_, text=text, variable=v[key]).pack(side="left", padx=(0, 14))
         ttk.Checkbutton(r_, text="Annul / Exalt fix-up", variable=v["pl_use_fix"]).pack(side="left", padx=(0, 14))
+        tipped(r_, ttk.Checkbutton, "When the quickest method costs a lot more than the cheapest, show both so you can "
+               "choose.", text="Show the fastest way too", variable=v["pl_show_fast"]).pack(side="left", padx=(0, 14))
         fx_ = ttk.Frame(f4, style="Card.TFrame")
         fx_.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
         for lab, key, lo, hi, tip in (
@@ -14776,6 +14819,31 @@ class PlannerTab(ttk.Frame):
             lines.append((f"   Each attempt costs {self._money(best['ac'])}"
                           + (" including the orbs of the fix-up." if best.get("fix") and best["fix"].get("exp") else "."), ""))
         lines += self._fix_lines(best, True)
+        if self.vars["pl_show_fast"].get():
+            pf = plan_fastest(opts)
+            if pf:
+                ch, fa = pf
+                lines.append(("", ""))
+                lines.append((f"Fastest way: {fa['cat']}: {fa['title']}", "h"))
+                lines.append((f"   About {fa['crafts']:,.0f} attempts instead of {ch['crafts']:,.0f}, but "
+                              f"{self._money(fa['exp'])} instead of {self._money(ch['exp'])} "
+                              f"({self._money(fa['exp'] - ch['exp'])} more).", ""))
+                lines.append(("   The cheapest way above is slower; pick this one if your time matters more than the "
+                              "currency.", "m"))
+        if best["exp"] is not None:
+            lines.append(("", ""))
+            tot = f"Estimated total for the finished item: {self._money(best['exp'])}"
+            if _num(self.vars["pl_base_cost"]):
+                tot += " (includes the base)"
+            lines.append((tot + ". This is an average over many tries from the odds above; a single run can cost "
+                          "less or several times more.", "h"))
+        hint = {"Essence": "Open the Essence crafting tab: your wanted stats are already there.",
+                "Horticrafting": "Open the Horticrafting tab: your wanted stats are already there.",
+                "Chaos Orbs": "", "Fossil": ""}.get(best["cat"], "")
+        lines.append(("", ""))
+        lines.append(("Do this, in order:", "h"))
+        for i, t in enumerate(plan_next_steps(best, hint), 1):
+            lines.append((f"  {i}. {t}", ""))
         lines.append(("", ""))
         lines.append(("Best of each method:", "h"))
         seen = set()

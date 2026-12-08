@@ -109,6 +109,17 @@ check("alts: chaos = alts x price", ca[0], ca[1] * 0.5, 0.01)
 check("alts: phys costs more than speed", 1.0 if max((w["alts"], n) for _nm, n, w in ra["leaves"])[0] == 400.0 else 0.0, 1.0, 0)
 guide = "\n".join(t for t, _ in m.RecombTab._route_lines(ra, wa, "combines", True, PRA))
 check("alts: guide shows alterations each", 1.0 if "about 400 Alterations each" in guide and "in total" in guide else 0.0, 1.0, 0)
+ch = {"cat": "Essence", "title": "A", "exp": 33.0, "crafts": 400.0, "p": 0.0025, "extra": []}
+fa = {"cat": "Fossil", "title": "B", "exp": 50.0, "crafts": 40.0, "p": 0.025, "extra": []}
+sm = {"cat": "Fossil", "title": "C", "exp": 34.0, "crafts": 390.0, "p": 0.0026, "extra": []}
+pf_ = m.plan_fastest([ch, fa, sm])
+check("fastest shown when quicker and dearer", 1.0 if pf_ and pf_[1] is fa and pf_[0] is ch else 0.0, 1.0, 0)
+check("fastest hidden when gap small", 1.0 if m.plan_fastest([ch, sm]) is None else 0.0, 1.0, 0)
+check("fastest hidden when cheapest is also fastest", 1.0 if m.plan_fastest([fa, ch]) is None else 0.0, 1.0, 0)
+st = m.plan_next_steps({"cat": "Fracture route", "title": "T", "extra": ["Land it: x, about 5 chaos.", "Then craft the rest: y."]}, "Open tab.")
+check("steps: fracture route ordered", 1.0 if len(st) == 5 and st[0] == "Open tab." and "Fracturing Orb" in st[2] else 0.0, 1.0, 0)
+st2 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "crafts": 12.0, "extra": []})
+check("steps: essence reload", 1.0 if len(st2) == 2 and "Ctrl+Alt+C" in st2[1] and "12 attempts" in st2[0] else 0.0, 1.0, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")

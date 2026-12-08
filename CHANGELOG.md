@@ -2,6 +2,7 @@
 
 ## 1.3.5
 
+- Craft planner: an "Estimated total for the finished item" line, a numbered "Do this, in order" guide for the best method, and a "Show the fastest way too" option that lists the quickest method when it is clearly faster but costs much more.
 - **Linked tabs**: one wanted-stats regex and one item (type, base, level) are shared by the Craft planner, Horticrafting, Essence, Alteration and Recombinator tabs, so a stat line you make in one is ready in all. Map regexes and the final-check regex stay separate. The "Use Horticrafting / Essence / Alteration regex" buttons are gone. Turn it off in Settings > Linked tabs and automation.
 - Craft planner works out the plan by itself when you open the tab or change stats, item or fractured mod. Items copied in game (Ctrl+Alt+C) load into the Craft planner, or into Recombinator item A then B, without pressing Paste.
 - Cards fold away when you click their title (remembered); Screen positions, Finding orbs, Keyboard shortcuts and the First-run checklist start folded.
