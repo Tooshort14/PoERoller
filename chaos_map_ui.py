@@ -12758,7 +12758,8 @@ def run_plan(j, progress=None):
 
     def sim(pl, craft, S=None, fx=False, **kw):
         """S given: chance the craft puts S on the item (land stage). Otherwise the full wanted result."""
-        a = dict(craft=craft, tag=None, fixed=None, max_p=mp, max_s=ms, infl_item=(), trials=40000, min_trials=6000,
+        a = dict(craft=craft, tag=None, fixed=None, max_p=mp, max_s=ms, infl_item=tuple(j.get("infl") or ()),
+                 trials=40000, min_trials=6000,
                  rel_err=0.08, time_cap=0.08, k_dist=kd)
         if S is None:
             a.update(want={g: None for s_ in j["sets"] for g in s_}, want_any=j["sets"], need=j["need"],
@@ -12873,6 +12874,13 @@ def run_plan(j, progress=None):
                 tick("horticrafting")
                 add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else "") + " on your item",
                     p, j.get("horti_unit", {}).get(i), fxr=sim.last, meta={"horti_i": i})
+    if use.get("horti", True) and j.get("infl"):
+        for i, c in enumerate(HORTI_CRAFTS):
+            if c["model"] and c["model"][0] == "influence":
+                p = sim(pool, "influence", fx=True)
+                tick("horticrafting")
+                add("Horticrafting", f"{c['text']} (guaranteed influence modifier)", p, j.get("horti_unit", {}).get(i),
+                    fxr=sim.last, meta={"horti_i": i})
     # --- essences
     for c, fx, pr in essences:
         p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0}, fx=True)
@@ -12975,7 +12983,7 @@ def plan_fastest(opts):
     return None
 
 
-def plan_next_steps(best, tab_hint="", money=None, hnames=None):
+def plan_next_steps(best, tab_hint="", money=None, hnames=None, infl=""):
     """A short do-this-then-this guide for the chosen option, ending with reloading the item.
     money: formats chaos as text. hnames: Horticrafting craft names by index."""
     money = money or (lambda c: f"{c:,.1f} chaos")
@@ -13017,6 +13025,10 @@ def plan_next_steps(best, tab_hint="", money=None, hnames=None):
                          cost, best.get("p"), goal))
         steps.append("Copy the item in game (Ctrl+Alt+C). The planner reads it and tells you whether anything is "
                      "left to do.")
+    if infl:
+        steps.insert(0, f"Your item is {infl} influenced, so influenced modifiers can show up on every roll below and "
+                        "use prefix and suffix slots. A wanted modifier tagged with its influence can only be "
+                        "rolled while the item keeps that influence.")
     if tab_hint:
         steps.insert(0, tab_hint)
     return steps
@@ -14279,6 +14291,16 @@ class PlannerTab(ttk.Frame):
                   text="A fractured mod stays through every craft and takes one slot. Pick it here (veiled jewel "
                        "mods are listed too) so the plan does not tell you to fracture it again.").grid(
             row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.infl_row = ttk.Frame(f1, style="Card.TFrame")
+        self.infl_row.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        ttk.Label(self.infl_row, text="Item influences", style="Muted.TLabel").pack(side="left")
+        for i_ in range(1, 7):
+            ttk.Checkbutton(self.infl_row, text=HORTI_INFL[i_], variable=v[f"h_o_inf{i_}"],
+                            command=self._reparse).pack(side="left", padx=(8, 0))
+        ttk.Label(f1, style="Muted.TLabel", wraplength=760, justify="left",
+                  text="Tick the influences your item has. Influenced modifiers can then roll, can be wanted, and the "
+                       "steps use the influence reforge when it is the better way.").grid(
+            row=6, column=0, columnspan=4, sticky="w", pady=(2, 0))
         # ---- stats
         c2, f2 = app._card(root, "STATS YOU WANT")
         c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
@@ -14411,7 +14433,7 @@ class PlannerTab(ttk.Frame):
         except (ValueError, tk.TclError):
             ilvl = 84
         vi = max(0, self.base_cb.current())
-        pool = HortiPool(self._ci(), vi, ilvl, set())
+        pool = HortiPool(self._ci(), vi, ilvl, self._infl())
         stub = HortiOddsWindow.__new__(HortiOddsWindow)
         stub.pool, stub._text = pool, {}
         for r in self.by_class.get(self.cls_var.get(), []):
@@ -14433,6 +14455,16 @@ class PlannerTab(ttk.Frame):
 
     def _take(self, var):
         self.vars["pl_regex"].set(self.vars[var].get())
+
+    def _infl(self):
+        out = set()
+        for i in range(1, 7):
+            try:
+                if self.vars[f"h_o_inf{i}"].get():
+                    out.add(i)
+            except tk.TclError:
+                pass
+        return out
 
     # ---------- linked tabs / automation ----------
     def pull(self):
@@ -14463,7 +14495,7 @@ class PlannerTab(ttk.Frame):
     def _plan_sig(self):
         v = self.vars
         return (v["pl_regex"].get(), self.cls_var.get(), self.base_cb.current(), str(v["pl_ilvl"].get()),
-                str(v["pl_need"].get()), tuple(self.have), self.frac_group)
+                str(v["pl_need"].get()), tuple(self.have), self.frac_group, tuple(sorted(self._infl())))
 
     def _auto_plan_later(self, ms=1500):
         if not self.vars["auto_plan"].get():
@@ -14756,7 +14788,10 @@ class PlannerTab(ttk.Frame):
                    fossil_price=pr["fossil"], reson_price={n: pr["reson"][n] for n in pr["reson"]},
                    ess_price=pr["ess"], frac_price=pr["frac"], base=base,
                    horti_unit={i: horti_chaos(v, c["cost"], 1) for i, c in enumerate(HORTI_CRAFTS)},
-                   labels={g: label(pool.by_group[g]) for g in want if g in pool.by_group},
+                   infl=sorted(self._infl()),
+                   labels={g: label(pool.by_group[g]) + (f" [{HORTI_INFL[pool.entries[pool.by_group[g]][5]]}]"
+                                                         if pool.entries[pool.by_group[g]][5] else "")
+                           for g in want if g in pool.by_group},
                    fix=(None if not v["pl_use_fix"].get() else
                         {"miss": max(1, _ival(v["pl_fix_miss"], 1)), "max_ex": max(0, _ival(v["pl_fix_exa"], 2)),
                          "max_ann": max(1, _ival(v["pl_fix_ann"], 6))}),
@@ -14886,7 +14921,8 @@ class PlannerTab(ttk.Frame):
             self.vars["h_craft"].set(str(hi))
             hint = (f"Open the Horticrafting tab: the craft \"{HORTI_CRAFTS[hi]['text']}\" is already picked and your "
                     "stats are already there.")
-        for i, t in enumerate(plan_next_steps(best, hint, self._money, hnames), 1):
+        infl = " and ".join(HORTI_INFL[i] for i in sorted(self._infl()))
+        for i, t in enumerate(plan_next_steps(best, hint, self._money, hnames, infl), 1):
             lines.append((f"  {i}. {t}", ""))
         lines.append(("", ""))
         lines.append(("Best of each method:", "h"))

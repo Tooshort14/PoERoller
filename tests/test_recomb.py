@@ -125,6 +125,8 @@ check("steps: names the essence and the mod", 1.0 if "Use Screaming Essence of G
 check("steps: names the bench craft", 1.0 if 'use "Reforge cold"' in st[4] else 0.0, 1.0, 0)
 st2 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "p": 0.08, "exp": 12.0, "essence": "Deafening Essence of Zeal", "mod": "Cast Speed", "extra": []}, "", mn)
 check("steps: essence plan", 1.0 if len(st2) == 2 and "Deafening Essence of Zeal" in st2[0] and "Cast Speed" in st2[0] and "Ctrl+Alt+C" in st2[1] else 0.0, 1.0, 0)
+st3 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "p": 0.08, "exp": 12.0, "essence": "E", "mod": "M", "extra": []}, "", mn, None, "Shaper and Elder")
+check("steps: influence note first", 1.0 if len(st3) == 3 and st3[0].startswith("Your item is Shaper and Elder influenced") else 0.0, 1.0, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")
