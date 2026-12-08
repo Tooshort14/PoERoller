@@ -79,6 +79,24 @@ check("bases: best tier first", 1.0 if secs[0][1][0][0] == "Apex Cleaver" else 0
 check("bases: sorted by level inside a tier", 1.0 if [n for n, _l in secs[0][1]] == ["Apex Cleaver", "Despot Axe"] else 0.0, 1.0, 0)
 check("bases: unknown base kept last", 1.0 if secs[-1][0] == "No level data" else 0.0, 1.0, 0)
 check("bases: levels loaded", len(m.base_levels()) > 900, True, 0)
+ns = m.base_table_from_repoe({"a": {"name": "Test Plate", "release_state": "released", "drop_level": 62, "properties": {"armour": {"min": 711, "max": 782}}, "requirements": {"level": 62, "strength": 180}},
+                              "b": {"name": "Test Axe", "release_state": "released", "drop_level": 55, "properties": {"physical_damage_min": 81, "physical_damage_max": 121, "attack_time": 800, "critical_strike_chance": 500}, "requirements": {"level": 55}},
+                              "c": {"name": "Old", "release_state": "unreleased", "drop_level": 1, "properties": {}, "requirements": {}}})
+check("base table: armour text", 1.0 if ns["Test Plate"] == (62, "AR 711-782", "AR 711-782. Needs level 62, 180 Str") else 0.0, 1.0, 0)
+check("base table: weapon text", 1.0 if ns["Test Axe"][1] == "Phys 81-121 \u00b7 1.25 APS \u00b7 5% crit" else 0.0, 1.0, 0)
+check("base table: unreleased skipped", 1.0 if "Old" not in ns else 0.0, 1.0, 0)
+check("base info has stats", 1.0 if m.base_info()["Despot Axe"][1].startswith("Phys") else 0.0, 1.0, 0)
+labels, vmap, first, hints = m.base_picker_entries([("g", ["Despot Axe", "Abyssal Axe"], 2)])
+check("picker label shows stats", 1.0 if any("Phys 90-122" in l for l in labels) else 0.0, 1.0, 0)
+check("picker hint searchable", 1.0 if any("Needs level 66" in h for h in hints.values()) else 0.0, 1.0, 0)
+class _Tab(m.RecombTab):
+    def __init__(self): pass
+cost = m.RecombTab._cost_text({"items": 5.0, "crafts": 5.0}, (10.0, 2.0, 100.0))
+check("route cost text", 1.0 if cost == "60 chaos (0.6 Divine)" else 0.0, 1.0, 0)
+check("no price, no cost text", 1.0 if m.RecombTab._cost_text({"items": 5.0, "crafts": 5.0}, None) == "" else 0.0, 1.0, 0)
+res = [(g, c, m.recomb_route([R("P", "a"), R("P", "b")], g, c)) for g in ("combines", "items") for c in (True, False)]
+lines = _Tab()._compare_lines(res, (10.0, 2.0, 100.0))
+check("compare lists options and marks cheapest", 1.0 if any("<- cheapest" in t for t, _ in lines) and len(lines) >= 4 else 0.0, 1.0, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")
