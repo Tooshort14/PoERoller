@@ -13145,6 +13145,7 @@ class RecombTab(ttk.Frame):
         ttk.Label(top, text="Item level").pack(side="left")
         ttk.Spinbox(top, textvariable=self.s_ilvl, from_=1, to=100, width=5).pack(side="left", padx=(6, 0))
         self.s_cls_cb.bind("<<ComboboxSelected>>", lambda e: self._s_class())
+        self.s_cls_cb.bind("<KeyRelease>", lambda e: self._s_class_typed(e), add="+")
         self.s_base_cb.bind("<<ComboboxSelected>>", lambda e: self._s_pool(True))
         self.s_ilvl.trace_add("write", lambda *a: self._s_pool_later())
         sr = ttk.Frame(f, style="Card.TFrame")
@@ -13184,8 +13185,25 @@ class RecombTab(ttk.Frame):
             side="left", padx=(12, 0))
         self._s_class(first=True)
 
+    def _s_class_typed(self, event):
+        """Typing in Item type applies as soon as the text names one item type (no Enter or click needed)."""
+        if event.keysym in ("Up", "Down", "Return", "Escape", "Tab", "Left", "Right", "Shift_L", "Shift_R"):
+            return
+        q = self.s_cls.get().strip().lower()
+        if not q:
+            return
+        names = sorted(self._cidx)
+        hit = [n for n in names if n.lower() == q] or [n for n in names if all(w in n.lower() for w in q.split())]
+        if len(hit) == 1 and hit[0] != getattr(self, "_s_last_cls", None):
+            self._s_last_cls = hit[0]
+            self.s_cls.set(hit[0])
+            self.s_cls_cb._good = hit[0]
+            self.s_cls_cb.icursor("end")
+            self._s_class()
+
     def _s_class(self, first=False):
         ci = self._cidx.get(self.s_cls.get(), 23)
+        self._s_last_cls = self.s_cls.get()
         d = horti_data()["c"][str(ci)]
         labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _n, n in d["v"]]
         self.s_base_cb.config(values=labels)
