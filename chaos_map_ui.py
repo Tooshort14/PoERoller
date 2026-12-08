@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog, filedialog
+import tkinter.font as tkfont
 
 import pyautogui
 import pyperclip
@@ -1280,6 +1281,52 @@ def tipped(parent, cls, tip, **kw):
     return fr
 
 
+_AUTO_TEXTS = []
+
+
+def autosize_text(widget, n, lo=6, hi=40):
+    """Height a result text box to its content, but never taller than the window can show, so the whole box
+    is on screen and its own scrollbar reaches the last line."""
+    widget._auto_n = (n, lo, hi)
+    if widget not in _AUTO_TEXTS:
+        _AUTO_TEXTS.append(widget)
+        try:
+            top = widget.winfo_toplevel()
+            if not getattr(top, "_auto_bound", False):
+                top._auto_bound = True
+                top.bind("<Configure>", lambda e, t=top: _autosize_all() if e.widget is t else None, add="+")
+        except Exception:
+            pass
+    _autosize_one(widget)
+
+
+def _autosize_one(widget):
+    try:
+        n, lo, hi = widget._auto_n
+        top = widget.winfo_toplevel()
+        lh = tkfont.Font(font=widget.cget("font")).metrics("linespace") or 18
+        room = int((top.winfo_height() - 260) / lh)
+        if top.winfo_height() > 200:
+            hi = min(hi, max(lo, room))
+        widget.config(height=max(min(lo, hi), min(hi, n + 1)))
+    except Exception:
+        pass
+
+
+def _autosize_all():
+    for w in list(_AUTO_TEXTS):
+        try:
+            if w.winfo_exists():
+                _autosize_one(w)
+            else:
+                _AUTO_TEXTS.remove(w)
+        except Exception:
+            try:
+                _AUTO_TEXTS.remove(w)
+            except ValueError:
+                pass
+
+
 class ScrollFrame(tk.Frame):
     """A frame whose content scrolls vertically when the window is too short for it, instead
     of being cut off. Put widgets in .inner."""
@@ -1320,7 +1367,16 @@ class ScrollFrame(tk.Frame):
             return
         # only react when the pointer is over this frame; lists, text boxes and
         # drop-downs keep their own scrolling
-        if w is not None and w.winfo_class() in ("Text", "Treeview", "Listbox", "TCombobox", "TSpinbox"):
+        if w is not None and w.winfo_class() in ("Text", "Treeview", "Listbox"):
+            # the box scrolls itself; once it is at its end the page takes over
+            try:
+                lo_, hi_ = w.yview()
+                at_end = (event.delta < 0 and hi_ >= 0.999) or (event.delta > 0 and lo_ <= 0.001)
+            except Exception:
+                at_end = False
+            if not at_end:
+                return
+        elif w is not None and w.winfo_class() in ("TCombobox", "TSpinbox"):
             return
         node = w
         while node is not None and node is not self:
@@ -13950,7 +14006,7 @@ class RecombTab(ttk.Frame):
         self.out.config(state="disabled")
         try:
             n = int(float(self.out.index("end-1c").split(".")[0]))
-            self.out.config(height=max(6, min(40, n + 1)))
+            autosize_text(self.out, n, 6)
         except Exception:
             pass
 
@@ -14004,7 +14060,7 @@ class RecombTab(ttk.Frame):
         t.config(state="disabled")
         try:
             n = int(float(t.index("end-1c").split(".")[0]))
-            t.config(height=max(3, min(40, n + 1)))
+            autosize_text(t, n, 3)
         except Exception:
             pass
 
@@ -14429,7 +14485,7 @@ class PlannerTab(ttk.Frame):
         self.out.config(state="disabled")
         try:
             n = int(float(self.out.index("end-1c").split(".")[0]))
-            self.out.config(height=max(8, min(40, n + 1)))
+            autosize_text(self.out, n, 8)
         except Exception:
             pass
 
