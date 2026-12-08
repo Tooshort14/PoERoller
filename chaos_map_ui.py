@@ -12924,6 +12924,15 @@ def recomb_odds(mods, need=None, counts=None):
             "kdist": {s: res["kdist"] for s, (sub, res) in sides.items()}, "exp_mods": exp_mods}
 
 
+def recomb_short(text):
+    """A modifier's text without its numbers, for short step lists: "+(46-48)% to Cold Resistance" -> "Cold Resistance"."""
+    t = re.sub(r"\([^)]*\)%?|[+\-]?\d[\d.]*%?", " ", str(text))
+    t = t.replace("+", " ").replace("%", " ")
+    t = re.sub(r"\b(to|increased|reduced|more|less|of|the|your)\b", " ", t, flags=re.I)
+    t = re.sub(r"\s+", " ", t).strip(" :,.")
+    return t or str(text)
+
+
 def recomb_doubling_odds(w=1000, counts=None):
     """1 wanted + 1 wanted -> 2 on one side with the crafted-doubling trick: each parent also carries the SAME safe crafted
     mod, so the pool is 4 but the two crafted entries are one modifier. Returns the chance of keeping both wanted mods."""
@@ -13073,9 +13082,10 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
     steps, need = {}, {}
 
     def name(st):
-        parts = [sides["P"][i]["text"] for i in _bits(st[0])] + [sides["S"][i]["text"] for i in _bits(st[1])]
-        extra = ("  + safe crafted prefix" if st[2] else "") + ("  + safe crafted suffix" if st[3] else "")
-        return " + ".join(parts) + extra
+        parts = [recomb_short(sides["P"][i]["text"]) for i in _bits(st[0])] + \
+                [recomb_short(sides["S"][i]["text"]) for i in _bits(st[1])]
+        extra = (" + spare prefix" if st[2] else "") + (" + spare suffix" if st[3] else "")
+        return "[" + " & ".join(parts) + extra + "]"
 
     def walk(st, n, how):
         if how[0] == "leaf":
@@ -13571,41 +13581,31 @@ class RecombTab(ttk.Frame):
 
     @staticmethod
     def _route_lines(r, wants, goal, craft):
-        out = []
         if r.get("trivial"):
             return [("You only want one modifier, so there is nothing to combine: put it on an item yourself.", "m")]
-        out.append((f"About {r['combines']:.3g} combines, {r['items']:.3g} feeder items and "
-                    f"{r['crafts']:.3g} bench crafts on average "
-                    f"({'fewest combines' if goal == 'combines' else 'fewest items'}"
-                    f"{', crafted doubling allowed' if craft else ', no crafted doubling'}).", "h"))
-        out.append(("Each item below starts with only the modifiers named.", "m"))
-        if r["crafts"] > 0:
-            out.append(("\"Safe crafted prefix / suffix\" = a throwaway crafted modifier you add at the crafting bench "
-                        "to BOTH items before combining, and it must be the SAME modifier on both. Crafted mods are "
-                        "not wanted on the result; they exist to pad the pool (a pool of 4 instead of 2 gives much "
-                        "better odds) while counting as only one slot, so the Recombinator can take it or ignore it. "
-                        "Use one that cannot hurt the item: a lowest-tier +15-25 maximum Life (prefix), or one "
-                        "attribute / one resistance, or Warcries cannot be exerted (suffix), or the 3.30 \"1/2 prefix "
-                        "or suffix can't be changed\" metamods. If it lands on the result you can remove or ignore it. "
-                        "It takes a free slot, so a side must have room (at most 2 real mods on it).", "m"))
-            out.append(("For example: to combine two wanted prefixes, craft the same crafted prefix, such as \"+(15-25) to "
-                        "maximum Life\" (lowest tier), on item A and on item B. Each item now has your wanted prefix plus "
-                        "that crafted prefix, the pool is 4 (the two crafted copies count as one modifier), and the "
-                        "chance to keep both wanted prefixes rises from about 4% to about 40%. For a suffix, craft the same "
-                        "resistance (say \"+(6-9)% to Cold Resistance\") or \"Cannot be Exerted by Warcries\" on both. "
-                        "Pick the tiers and values shown in the game's bench menu.", "g"))
-        out.append(("", ""))
+        out = [(f"Plan: about {r['combines']:.0f} combines, using about {r['items']:.0f} items.", "h"),
+               ("Do the steps in order. \"x8\" means you will do that step about 8 times on average, because a combine "
+                "that fails destroys both items.", "m"), ("", "")]
         n = 0
         for st in r["steps"]:
             n += 1
+            times = f"x{max(1, round(st['times']))}"
             if st["kind"] == "bench":
-                out.append((f"{n}. Bench craft: {st['piece']}.   about {st['times']:.3g} times", ""))
+                out.append((f"{n}. Craft a spare mod onto {st['piece']}   ({times})", ""))
+            elif st["final"]:
+                out.append((f"{n}. Combine {st['x']} with {st['y']}  =  FINISHED ITEM.   "
+                            f"Works {st['p'] * 100:.0f}% of the time   ({times})", "g"))
             else:
-                out.append((f"{n}. Recombine  [{st['x']}]  with  [{st['y']}]  ->  {st['makes']}.   "
-                            f"{st['p'] * 100:.3g}% each try, about {st['times']:.3g} tries", "g" if st["final"] else ""))
-        out.append(("", ""))
-        out.append(("Pieces start as single-modifier items, so the item count assumes each one costs one item. "
-                    "Gold, dust, bench costs and getting the single-modifier items are not included.", "m"))
+                out.append((f"{n}. Combine {st['x']} with {st['y']}  =  {st['makes']}.   "
+                            f"Works {st['p'] * 100:.0f}% of the time   ({times})", ""))
+        if r["crafts"] > 0:
+            out += [("", ""),
+                    ("What is a spare crafted mod? A crafted mod you add at the bench to BOTH items before combining, the "
+                     "same one on each. You do not want it on the result. It only improves the odds.", "m"),
+                    ("For example: to combine two wanted prefixes, craft \"+(15-25) to maximum Life\" (lowest tier) on both "
+                     "items. The chance to keep both wanted prefixes goes from about 4% to about 40%. For suffixes, use the "
+                     "same resistance on both, or \"Cannot be Exerted by Warcries\". Use the values your bench shows.", "g")]
+        out += [("", ""), ("Does not include gold, dust, or getting the single-modifier items.", "m")]
         return out
 
     def _lines(self, mods, res):
