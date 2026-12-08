@@ -14779,11 +14779,8 @@ class PlannerTab(ttk.Frame):
             need = 0
         need = len(sets) if need <= 0 else min(need, len(sets))
         hv = {g for g in self.have if g in pool.by_group}
-        if hv and sum(1 for s_ in sets if any(g in hv for g in s_)) >= need and not any(g in hv for g in avoid):
-            self.big.config(text="Your item already has what you want")
-            self._put([("The mods read from your item already satisfy the wanted stats, so there is nothing to craft.", "g"),
-                       ("To plan a different result, change the wanted stats or clear the item.", "m")])
-            return
+        self._scratch = bool(hv and sum(1 for s_ in sets if any(g in hv for g in s_)) >= need
+                             and not any(g in hv for g in avoid))
         self._busy = True
         self.go.config(state="disabled")
         self.status.config(text="Fetching prices from poe.ninja...")
@@ -14822,10 +14819,11 @@ class PlannerTab(ttk.Frame):
         pool, label, cn, vi = self._state()
         base = _num(v["pl_base_cost"]) or 0.0
         d = horti_data()["c"][str(self._ci())]
-        have = [g for g in self.have if g in pool.by_group]
+        have = [] if getattr(self, "_scratch", False) else [g for g in self.have if g in pool.by_group]
         want = {g: None for s_ in sets for g in s_}
         job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need,
-                   have=have, frac=(self.frac_group if (self.frac_group in pool.by_group or str(self.frac_group).startswith("VEILED:")) else None),
+                   have=have, frac=(None if getattr(self, "_scratch", False) else
+                                    (self.frac_group if (self.frac_group in pool.by_group or str(self.frac_group).startswith("VEILED:")) else None)),
                    kd=horti_k_dist(cn), mp=horti_max_affixes(cn)[0], ms=horti_max_affixes(cn)[1],
                    fossil_price=pr["fossil"], reson_price={n: pr["reson"][n] for n in pr["reson"]},
                    ess_price=pr["ess"], frac_price=pr["frac"], base=base,
@@ -14906,6 +14904,10 @@ class PlannerTab(ttk.Frame):
     def _render(self, opts, job):
         pr = self._prices
         lines = []
+        if getattr(self, "_scratch", False):
+            lines.append(("Your item already has these stats, so this is how to craft a new copy of it from scratch "
+                          "(starting from a fresh rare base, not from your item).", "m"))
+            lines.append(("", ""))
         if not opts:
             self.big.config(text="No method can make this")
             self._put([("None of the methods can make that result with these stats and this item level. Try "
