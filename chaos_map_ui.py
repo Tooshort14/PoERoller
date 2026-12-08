@@ -13147,6 +13147,7 @@ class RecombTab(ttk.Frame):
         self.s_cls_cb.bind("<<ComboboxSelected>>", lambda e: self._s_class())
         self.s_cls_cb.bind("<KeyRelease>", lambda e: self._s_class_typed(e), add="+")
         self.s_base_cb.bind("<<ComboboxSelected>>", lambda e: self._s_pool(True))
+        self._base_map = {}
         self.s_ilvl.trace_add("write", lambda *a: self._s_pool_later())
         sr = ttk.Frame(f, style="Card.TFrame")
         sr.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
@@ -13205,15 +13206,22 @@ class RecombTab(ttk.Frame):
         ci = self._cidx.get(self.s_cls.get(), 23)
         self._s_last_cls = self.s_cls.get()
         d = horti_data()["c"][str(ci)]
-        labels = [f"{lab}  ({n} base{'s' if n != 1 else ''})" for lab, _n, n in d["v"]]
+        self._base_map, labels, first_of = {}, [], {}
+        for vi, (lab, names, _n) in enumerate(d["v"]):
+            for nm in sorted(names):
+                key = nm if nm not in self._base_map else f"{nm} ({lab})"
+                self._base_map[key] = vi
+                labels.append(key)
+                first_of.setdefault(vi, key)
         self.s_base_cb.config(values=labels)
-        bi = 0
+        vi0 = 0
         if first:
             try:
-                bi = int(self.app.vars["pl_base"].get())
+                vi0 = int(self.app.vars["pl_base"].get())
             except (ValueError, tk.TclError):
-                bi = 0
-        self.s_base_cb.current(bi if 0 <= bi < len(labels) else 0)
+                vi0 = 0
+        self.s_base.set(first_of.get(vi0) or (labels[0] if labels else ""))
+        self.s_base_cb._good = self.s_base.get()
         self._s_pool(True)
 
     def _s_pool_later(self):
@@ -13236,7 +13244,7 @@ class RecombTab(ttk.Frame):
             except Exception:
                 self._by_class = {}
         ci = self._cidx.get(self.s_cls.get(), 23)
-        vi = max(0, self.s_base_cb.current())
+        vi = self._base_map.get(self.s_base.get(), 0)
         pool = HortiPool(ci, vi, ilvl, set())
         stub = HortiOddsWindow.__new__(HortiOddsWindow)
         stub.pool, stub._text = pool, {}
