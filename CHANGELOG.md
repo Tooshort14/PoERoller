@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (not yet a version)
+## 1.3.5
 
 - Bases are ranked best to worst by item level requirement, in tier sections (Top 75+, High 65-74, Mid 50-64, Low 30-49, Starter): in the base hover tips and notes on the odds windows and Craft planner, and as headed sections in the Recombinator base list, which now lists each base.
 

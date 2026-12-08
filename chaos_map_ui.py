@@ -47,7 +47,7 @@ def _guarded_click(*a, **k):
 
 pyautogui.click = _guarded_click
 
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
 WHATS_NEW_ID = "2026-12-07b"
 WHATS_NEW = [
