@@ -8487,31 +8487,62 @@ class App(tk.Tk):
         show("Working out the odds...", MUTED)
 
         def work():
+            orig = tier == ODDS_ORIG
             try:
                 p, trials, hits = odds_estimate(tier, want, avoid, and_mode, mwp, mws, mins=nums, mins_or=nums_or,
                                                 open_pre=opre, open_suf=osuf, either=either,
                                                 cancel=lambda: gen != self._odds_gen)
             except Exception as exc:
                 p, trials, hits = "error", str(exc), 0
+            try:
+                n, h = measured_odds(tier, want=want, avoid=avoid, and_mode=and_mode, min_wp=mwp, min_ws=mws,
+                                     either=either, open_pre=opre, open_suf=osuf, mins=nums, mins_or=nums_or)
+            except Exception:
+                n, h = 0, 0
             if gen != self._odds_gen:
                 return
+            col = MUTED
+            sim = ""
             if p == "error":
-                msg, col = f"Could not work out the odds: {trials}", RED
+                sim, col = f"Could not work out the simulated odds: {trials}", RED
             elif not hits:
-                msg = (f"Probably not possible on {tier}: no map matched in {trials:,} simulated rerolls. "
-                       f"Loosen a count, an avoid or a stat minimum.")
+                sim = f"The simulation found no match in {trials:,} rerolls of {tier}."
                 col = RED
             else:
                 one = 1 / p
                 if odds_group(tier) == 3:
-                    msg = f"About {p * 100:.2f}% of {tier} maps match (1 in {one:,.0f}). {tier} cannot be rerolled with chaos."
+                    sim = f"About {p * 100:.2f}% of {tier} maps match (1 in {one:,.0f}). {tier} cannot be rerolled with chaos."
                 else:
                     n90 = math.log(0.1) / math.log(1 - p) if p < 1 else 1
-                    msg = (f"Likely to roll on {tier}: about {one:,.0f} chaos per match ({p * 100:.2f}% per reroll, "
-                           f"9 in 10 within {n90:,.0f}).")
-                if hits < 20:
-                    msg += " Very rough: few matches were seen."
+                    sim = (f"The simulation says about {one:,.0f} chaos per match on {tier} "
+                           f"({p * 100:.2f}% per reroll, 9 in 10 within {n90:,.0f}).")
                 col = GREEN if one <= 300 else (ACCENT if one <= 2000 else RED)
+            meas = ""
+            mcol = None
+            if n >= 60:
+                lo, hi = wilson(h, n)
+                if h:
+                    one_m = n / h
+                    meas = (f"Counted on {n:,} of your own rerolled {tier} maps: {h} matched, about {one_m:,.0f} "
+                            f"chaos per match (likely between {1 / hi:,.0f} and {1 / lo:,.0f})")
+                    if h < 5:
+                        meas += ", few matches so far, so rough"
+                    meas += "."
+                    mcol = GREEN if one_m <= 300 else (ACCENT if one_m <= 2000 else RED)
+                else:
+                    meas = (f"Counted on {n:,} of your own rerolled {tier} maps: none matched, so it is probably "
+                            f"worse than 1 chaos in {n / 3:,.0f} per match.")
+                    mcol = RED
+            if orig and meas and n >= 150:
+                msg = meas + " " + sim.replace("The simulation says", "The simulation says (it does not model Originator maps well)")
+                col = mcol
+            elif orig:
+                msg = (sim + f" Originator odds are only a guess until the roller has seen about 150 of your maps "
+                             f"({n} so far); the simulation does not model Originator maps well.")
+            else:
+                msg = sim + ((" " + meas) if meas else "")
+                if meas and n >= 150:
+                    col = mcol
             if hand and p != "error":
                 msg += " Your regex text differs from the builder's, so this follows the builder marks."
             self.after(0, lambda: show(msg, col))
@@ -9123,6 +9154,8 @@ class App(tk.Tk):
                 q.put(("status", "ROLLING", GREEN,
                        f"{label}   |   chaos used {total} of {cfg['max_rolls']}"))
                 text = read_item(pos)
+                if used > 0 and text:
+                    sample_add(text)
                 if used > 0 and not text:
                     self._sleep(0.3)
                     text = read_item(pos)
@@ -10724,6 +10757,121 @@ def odds_group(tier):
     return 0 if n <= 5 else 1 if n <= 10 else 2 if n <= 16 else 3
 
 
+# ---------- measured odds: every map the roller rerolls is remembered, so odds can be counted from real maps ----------
+SAMPLES_FILE = os.path.join(DATA_DIR, "chaos_map_samples.json")      # one small JSON record per line
+SAMPLES = {"rows": None, "last": None}
+SAMPLES_LOCK = threading.Lock()
+SAMPLE_STATS = (("Atlas Drops", "Atlas Drops"), ("Item Rarity", "Item Rarity"), ("Pack Size", "Monster Pack Size"),
+                ("More Maps", "More Maps"), ("More Currency", "More Currency"), ("More Threads", "More Threads"))
+
+
+def map_sample(text):
+    """Compact record of a Ctrl+Alt+C map copy: tier label, stat totals and [side, modifier template] pairs.
+    None when the text is not a rare map with affix headers."""
+    if not text or "Item Class: Maps" not in text or not has_adv_text(text):
+        return None
+    mt = re.search(r"Map \(Tier (\d+)\)", text)
+    if not mt:
+        return None
+    tier = "orig" if "Originator's Memories" in text else "T" + mt.group(1)
+    stats = {}
+    for key, label in SAMPLE_STATS:
+        mo = re.search(re.escape(label) + r": \+?(\d+)%", text)
+        stats[key] = int(mo.group(1)) if mo else 0
+    mods = []
+    for kind, body in adv_mod_blocks(text):
+        side = "P" if kind == "prefix" else "S"
+        mods.append([side, [to_template(x).lower() for x in body.split("\n") if x.strip()]])
+    return {"t": tier, "st": stats, "m": mods}
+
+
+def samples_load():
+    with SAMPLES_LOCK:
+        if SAMPLES["rows"] is None:
+            rows = []
+            try:
+                with open(SAMPLES_FILE, "r", encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            rows.append(json.loads(line))
+                        except Exception:
+                            pass
+            except OSError:
+                pass
+            SAMPLES["rows"] = rows[-20000:]
+        return list(SAMPLES["rows"])
+
+
+def sample_add(text):
+    """Remember one rerolled map (called after every chaos click). Identical back-to-back reads are skipped."""
+    try:
+        rec = map_sample(text)
+        if rec is None or text == SAMPLES["last"]:
+            return
+        SAMPLES["last"] = text
+        samples_load()
+        with SAMPLES_LOCK:
+            SAMPLES["rows"].append(rec)
+            if len(SAMPLES["rows"]) > 22000:
+                SAMPLES["rows"] = SAMPLES["rows"][-20000:]
+        with open(SAMPLES_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+    except Exception:
+        pass
+
+
+def sample_matches(rec, want, avoid, and_mode, min_wp, min_ws, either, open_pre, open_suf, mins, mins_or):
+    """Does this remembered map pass the same conditions the roller checks?"""
+    cnt = {"P": 0, "S": 0}
+    seen = set()
+    wp = ws = 0
+    for side, lines in rec["m"]:
+        cnt[side] += 1
+        ks = set(lines)
+        if ks & avoid:
+            return False
+        seen |= ks
+        if ks & want:
+            if side == "P":
+                wp += 1
+            else:
+                ws += 1
+    if either and min_wp and min_ws:
+        if wp < min_wp and ws < min_ws:
+            return False
+    elif wp < min_wp or ws < min_ws:
+        return False
+    if 3 - cnt["P"] < open_pre or 3 - cnt["S"] < open_suf:
+        return False
+    if mins:
+        got = [rec["st"].get(k, 0) >= v for k, v in mins.items()]
+        if not (any(got) if mins_or else all(got)):
+            return False
+    if want and (not want <= seen if and_mode else not (want & seen)):
+        return False
+    return True
+
+
+def measured_odds(tier, **cond):
+    """(maps of this tier remembered, how many pass). Tier is a builder tier such as 'T16' or the Originator label."""
+    label = "orig" if tier == ODDS_ORIG else str(tier)
+    rows = [r for r in samples_load() if r.get("t") == label]
+    return len(rows), sum(1 for r in rows if sample_matches(r, **cond))
+
+
+def wilson(h, n, z=1.64):
+    """Roughly 90% range for a hit rate h/n."""
+    if n <= 0:
+        return 0.0, 1.0
+    ph = h / n
+    d = 1 + z * z / n
+    c = ph + z * z / (2 * n)
+    r = z * math.sqrt(ph * (1 - ph) / n + z * z / (4 * n * n))
+    return max(0.0, (c - r) / d), min(1.0, (c + r) / d)
+
+
+
+
 def odds_pool(tier):
     """[(side, group, weight, poedb index)] of the modifiers that can roll on a map of this tier."""
     g = odds_group(tier)
@@ -11475,8 +11623,9 @@ class MapRegexBuilder(tk.Toplevel):
                        f"{len(avoid)} avoided" + ("; " + "; ".join(extra) if extra else "") +
                        f".  {trials:,} simulated rerolls.\n", "muted"))
         if odds_group(tier) == 4:
-            chunks.append(("Originator maps: this assumes every modifier comes from the Tier 17 pool (my best reading "
-                           "of the game data and player reports, not confirmed).\n", "purple"))
+            chunks.append(("Originator maps: this simulation is a rough guess. Real Originator maps roll many more "
+                           "modifiers than it assumes. The Map tab counts the odds on the maps the roller has "
+                           "actually rolled, which is more reliable.\n", "purple"))
         chunks.append(("Estimate from game data (version 3.30.0.6): modifier weights per tier, 4/5/6 modifiers at "
                        "8:3:1, max 3 prefixes and 3 suffixes. Stat totals add up the listed modifiers' bonuses.", "muted"))
         self._put(self.odds_out, chunks)
