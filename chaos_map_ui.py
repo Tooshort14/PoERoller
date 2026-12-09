@@ -9113,6 +9113,7 @@ class App(tk.Tk):
             """Chaos one map until it matches. Returns (outcome, item_text)."""
             nonlocal total
             last, stalls, used = None, 0, 0
+            recent = []
             while True:
                 wait_if_paused()
                 if self.stop_event.is_set():
@@ -9122,6 +9123,13 @@ class App(tk.Tk):
                 q.put(("status", "ROLLING", GREEN,
                        f"{label}   |   chaos used {total} of {cfg['max_rolls']}"))
                 text = read_item(pos)
+                if used > 0 and not text:
+                    self._sleep(0.3)
+                    text = read_item(pos)
+                    if not text:
+                        # We were rolling this map and now the slot is empty: the map has been picked up,
+                        # which happens when the chaos orb stack runs out and the left click grabs the map.
+                        return "lost", None
                 if used == 0:
                     if not text:
                         self._sleep(0.3)
@@ -9150,6 +9158,10 @@ class App(tk.Tk):
                 stalls = stalls + 1 if text == last else 0
                 last = text
                 if stalls >= cfg["stall"]:
+                    return "stall", text
+                recent = (recent + [text])[-6:]
+                if used >= 6 and len(recent) == 6 and len(set(recent)) <= 2:
+                    # Two maps trading places on every click: the cursor is holding a map and swapping it.
                     return "stall", text
                 chaos(pos)
                 used += 1
@@ -9189,6 +9201,8 @@ class App(tk.Tk):
                         "corrupted": ("Map is corrupted and cannot be rerolled.", RED),
                         "stall": ("Item not changing. Out of chaos orbs or clicks missing. "
                                   "Check your cursor.", RED),
+                        "lost": ("The map disappeared from its slot while rolling. It was probably picked up "
+                                 "because the chaos orb stack ran out. Check your cursor and your chaos.", RED),
                         "gaveup": ("Gave up on this map.", ACCENT),
                     }
                     m, col = msgs[outcome]
@@ -9241,6 +9255,13 @@ class App(tk.Tk):
                         flush_matches()
                         q.put(("done", f"{label}: item not changing. Out of chaos orbs or "
                                        f"clicks missing. Check your cursor.", RED))
+                        return
+                    if outcome == "lost":
+                        q.put(("cell", r, c, "gaveup"))
+                        flush_matches()
+                        q.put(("done", f"{label}: the map vanished from its slot after {used} chaos. It was "
+                                       f"probably picked up because the chaos orb stack ran out. Check your "
+                                       f"cursor and put the map back before starting again.", RED))
                         return
 
                     if outcome == "match":

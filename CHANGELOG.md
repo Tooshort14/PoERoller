@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Map rolling: the run now stops with a clear message when the chaos orb stack runs out. It catches a map vanishing from its slot mid-roll (picked up by the click) and two maps swapping places on every click, instead of carrying on and shuffling your maps.
 - Map tab: a live "is this likely to roll?" line under the regex. It uses the Needs at least / Wanted mods counts and what you marked in the Regex builder, and says whether the combination is likely, rare or not possible, with the chaos per match. Pick the map tier it is worked out for next to it.
 - Settings: "Pause when I move the mouse, resume when it is still". While a run is going, moving the mouse yourself pauses it (the title bar says so), and it carries on after the mouse has been still for 2 seconds. Off by default.
 
