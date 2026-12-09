@@ -2,6 +2,7 @@
 
 ## 1.3.5
 
+- Layout: long hint text wraps to the window, the map inventory legend sits under the grid, and the Item Regex Editor, Odds window and Run history tables fit without cutting text off.
 - Essence tab is now **Essence / Chaos**: tick "Chaos spam" to put a Chaos Orb stack at the first position and reroll a Rare item until it matches the shared regex (no Scouring, max-rolls and stall limits, budget in chaos).
 - Craft planner: tick the item's influences and influenced modifiers can be wanted and roll; the plan can use the influence reforge or a Crusader / Redeemer / Hunter / Warlord Exalted Orb (adds the influence and one modifier), and the step lines say so. Steps now name the essence or bench craft to use and what to look for, and the planner picks the Horticrafting craft for you.
 - Craft planner: an "Estimated total for the finished item" line, a numbered "Do this, in order" guide for the best method, and a "Show the fastest way too" option that lists the quickest method when it is clearly faster but costs much more.
