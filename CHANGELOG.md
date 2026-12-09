@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.5
+## 1.3.6
 
 - Layout: long hint text wraps to the window, the map inventory legend sits under the grid, and the Item Regex Editor, Odds window and Run history tables fit without cutting text off.
 - Essence tab is now **Essence / Chaos**: tick "Chaos spam" to put a Chaos Orb stack at the first position and reroll a Rare item until it matches the shared regex (no Scouring, max-rolls and stall limits, budget in chaos).
