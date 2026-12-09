@@ -5339,7 +5339,7 @@ class EssenceTab(HortiTab):
 
         c1, f1 = app._card(left, "SCREEN POSITIONS")
         c1.pack(fill="x", pady=(0, 12))
-        self._pos_row(f1, 1, "Essence or Chaos Orb|the stack to use", "e_ess_x", "e_ess_y")
+        self._pos_row(f1, 1, "Essence or Chaos Orb", "e_ess_x", "e_ess_y")
         self._pos_row(f1, 2, "Scouring orb", "e_scour_x", "e_scour_y")
         self._pos_row(f1, 3, "Item", "e_item_x", "e_item_y", "The Normal item to craft.")
         self.pos_hint = ttk.Label(f1, style="Muted.TLabel", wraplength=270, justify="left",
@@ -5780,21 +5780,27 @@ class HortiOddsWindow(tk.Toplevel):
             ttk.Radiobutton(bar, text=t_, value=t_, variable=self.side_var,
                             command=self._fill).pack(side="left", padx=(0, 6))
         cols = ("want", "avoid", "have", "side", "odds", "stat")
-        self.tree = ttk.Treeview(f2, columns=cols, show="headings", selectmode="browse")
-        for col, text, w, anc in (("want", "Want", 60, "center"), ("avoid", "Avoid", 52, "center"),
-                                  ("have", "Have", 48, "center"), ("side", "P/S", 36, "center"),
-                                  ("odds", "Odds", 60, "e"),
-                                  ("stat", "Modifier (best tier)", 400, "w")):
+        tw = ttk.Frame(f2, style="Card.TFrame")
+        tw.grid(row=2, column=0, columnspan=2, sticky="nsew")
+        tw.columnconfigure(0, weight=1)
+        tw.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(tw, columns=cols, show="headings", selectmode="browse")
+        for col, text, w, anc in (("want", "Want", 54, "center"), ("avoid", "Avoid", 52, "center"),
+                                  ("have", "Have", 48, "center"), ("side", "P/S", 40, "center"),
+                                  ("odds", "Odds", 52, "e"),
+                                  ("stat", "Modifier (best tier)", 150, "w")):
             self.tree.heading(col, text=text,
                               command=(lambda c_=col: self._sort_by(c_)) if col in ("odds", "stat") else "")
-            self.tree.column(col, width=w, anchor=anc, stretch=(col == "stat"))
+            self.tree.column(col, width=w, anchor=anc, stretch=(col == "stat"), minwidth=(100 if col == "stat" else 30))
         self._sort = None
-        sb = ttk.Scrollbar(f2, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
-        self.tree.grid(row=2, column=0, sticky="nsew")
-        sb.grid(row=2, column=1, sticky="ns")
+        sb = ttk.Scrollbar(tw, orient="vertical", command=self.tree.yview)
+        hsb = ttk.Scrollbar(tw, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=sb.set, xscrollcommand=hsb.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        sb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
         self.tree.bind("<Button-1>", self._click)
-        ttk.Label(f2, style="Muted.TLabel", wraplength=560, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=380, justify="left",
                   text="Want: cycles any tier, T1, T1-2, T1-3. Avoid: must not be on the result. Have: the item "
                        "already has it (needed by the more / less likely and add-and-remove crafts). Odds: the "
                        "chance one craft leaves that modifier on the item (any tier).").grid(
@@ -5803,7 +5809,7 @@ class HortiOddsWindow(tk.Toplevel):
         pbar.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(pbar, text="Preset").pack(side="left")
         self.preset_var = tk.StringVar()
-        self.preset_cb = ttk.Combobox(pbar, textvariable=self.preset_var, width=24, values=[],
+        self.preset_cb = ttk.Combobox(pbar, textvariable=self.preset_var, width=9, values=[],
                                       postcommand=self._preset_fill)
         self.preset_cb.pack(side="left", padx=(6, 6))
         tipped(pbar, ttk.Button, "Saves the current Want / Avoid / Have marks under a name, for this item type.",
@@ -7469,6 +7475,7 @@ class App(tk.Tk):
                     w.grid()
                 state["hidden"] = []
                 lbl.config(text="\u25be  " + title)
+            self._fit_later(200)
             if save:
                 cur = self._collapsed_set()
                 (cur.add if collapse else cur.discard)(title)
@@ -7479,6 +7486,57 @@ class App(tk.Tk):
         if title in self._collapsed_set():
             inner.after(50, lambda: apply(True, False))
         return lbl
+
+    def _fit_later(self, ms=120):
+        """Re-wrap long text labels so nothing runs off the right edge of the window."""
+        try:
+            if getattr(self, "_fit_job", None):
+                self.after_cancel(self._fit_job)
+            self._fit_job = self.after(ms, self._fit_labels)
+        except Exception:
+            pass
+
+    def _fit_labels(self, top=None):
+        self._fit_job = None
+        try:
+            top = top or self.nametowidget(self.tabs.select())
+        except Exception:
+            return
+
+        def walk(w):
+            try:
+                kids = w.winfo_children()
+            except Exception:
+                return
+            for k in kids:
+                cls = k.winfo_class()
+                if cls in ("TLabel", "Label"):
+                    try:
+                        txt = str(k.cget("text"))
+                        try:
+                            wl = int(float(str(k.cget("wraplength")) or 0))
+                        except Exception:
+                            wl = 0
+                        base = getattr(k, "_wl0", None)
+                        if base is None:
+                            if wl <= 0 and len(txt) < 70:
+                                continue
+                            base = wl if wl > 0 else 2000
+                            k._wl0 = base
+                        cv = getattr(top, "canvas", None)
+                        if cv is None or not k.winfo_ismapped():
+                            continue
+                        avail = cv.winfo_width() - (k.winfo_rootx() - cv.winfo_rootx()) - 64
+                        if cv.winfo_width() > 60:
+                            new = max(140, min(base, avail))
+                            if new != wl:
+                                k.configure(wraplength=new, justify="left")
+                    except Exception:
+                        pass
+                elif cls in ("Text", "Listbox", "Treeview", "TCombobox", "TEntry", "Entry"):
+                    continue
+                walk(k)
+        walk(top)
 
     def _build_ui(self):
         self.tabs = ttk.Notebook(self)
@@ -7691,7 +7749,7 @@ class App(tk.Tk):
         self.grid_canvas = tk.Canvas(f4b, width=gcols * (cell + gap) + gap,
                                      height=grows * (cell + gap) + gap, bg=FIELD,
                                      highlightthickness=0)
-        self.grid_canvas.grid(row=1, column=0, rowspan=2, sticky="w")
+        self.grid_canvas.grid(row=1, column=0, sticky="w")
         self.cells = {}
         for r in range(grows):
             for c in range(gcols):
@@ -7719,12 +7777,12 @@ class App(tk.Tk):
         self.grid_canvas.bind("<B3-Motion>", self._grid_drag)
         self.grid_canvas.bind("<ButtonRelease-3>", self._grid_release)
         legend = ttk.Frame(f4b, style="Card.TFrame")
-        legend.grid(row=1, column=1, sticky="nw", padx=(18, 0))
-        for name, key in (("Selected", "pending"), ("Rolling", "rolling"), ("Match", "match"),
+        legend.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        for li, (name, key) in enumerate((("Selected", "pending"), ("Rolling", "rolling"), ("Match", "match"),
                           ("Gave up", "gaveup"), ("Skipped", "skipped"), ("Empty", "empty"),
-                          ("Not selected", "off"), ("Paused", "paused")):
+                          ("Not selected", "off"), ("Paused", "paused"))):
             row = ttk.Frame(legend, style="Card.TFrame")
-            row.pack(anchor="w", pady=1)
+            row.grid(row=li // 4, column=li % 4, sticky="w", padx=(0, 12), pady=1)
             tk.Label(row, bg=CELL_COLORS[key], width=2).pack(side="left", padx=(0, 6))
             ttk.Label(row, text=name, style="Muted.TLabel").pack(side="left")
         ttk.Label(f4b, style="Muted.TLabel",
@@ -7735,10 +7793,12 @@ class App(tk.Tk):
         sel_row.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
         tipped(sel_row, ttk.Button, 'Selects every inventory slot.', text="Select all", command=self._select_all).pack(side="left")
         tipped(sel_row, ttk.Button, 'Deselects every inventory slot.', text="Clear", command=self._select_none).pack(side="left", padx=6)
-        tipped(sel_row, ttk.Checkbutton, 'On: only the slots you painted on the grid are rolled. Off: every slot in the inventory area is used.', text="Only roll selected slots", variable=self.vars["use_selection"],
-                        command=self._refresh_selection_view).pack(side="left", padx=(6, 0))
-        self.sel_label = ttk.Label(f4b, text="", style="Muted.TLabel")
-        self.sel_label.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self.sel_label = ttk.Label(sel_row, text="", style="Muted.TLabel")
+        self.sel_label.pack(side="left", padx=(10, 0))
+        sel_row2 = ttk.Frame(f4b, style="Card.TFrame")
+        sel_row2.grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        tipped(sel_row2, ttk.Checkbutton, 'On: only the slots you painted on the grid are rolled. Off: every slot in the inventory area is used.', text="Only roll selected slots", variable=self.vars["use_selection"],
+                        command=self._refresh_selection_view).pack(side="left")
         self._refresh_selection_view()
 
         # item + log
@@ -7803,6 +7863,9 @@ class App(tk.Tk):
             self.vars[a].trace_add("write", lambda *a_, n=a, o=b: self._link_pair(n, o))
             self.vars[b].trace_add("write", lambda *a_, n=b, o=a: self._link_pair(n, o))
         self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed(), add="+")
+        self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._fit_later(250), add="+")
+        self.bind("<Configure>", lambda e: self._fit_later(250) if e.widget is self else None, add="+")
+        self.after(900, self._fit_labels)
         self.after(1500, self._clip_watch)
 
     def _link_on(self):
@@ -15630,11 +15693,11 @@ class CraftRegexEditor(tk.Toplevel):
         self.tree = ttk.Treeview(sf, columns=("state", "pool", "name", "t1", "t2", "t3", "t4", "wt", "odds", "mod"),
                                  show="headings", selectmode="browse", height=16)
         for col, text, w, anc in (("state", "Pick", 52, "center"), ("pool", "Pool", 70, "center"),
-                                  ("name", "Affix name (T1 / T2)", 165, "w"),
-                                  ("t1", "T1 (ilvl)", 140, "center"), ("t2", "T2 (ilvl)", 130, "center"),
-                                  ("t3", "T3 (ilvl)", 120, "center"), ("t4", "T4 (ilvl)", 120, "center"),
+                                  ("name", "Affix name (T1 / T2)", 150, "w"),
+                                  ("t1", "T1 (ilvl)", 115, "center"), ("t2", "T2 (ilvl)", 105, "center"),
+                                  ("t3", "T3 (ilvl)", 95, "center"), ("t4", "T4 (ilvl)", 95, "center"),
                                   ("wt", "Weight", 54, "center"), ("odds", "Odds ≈", 60, "center"),
-                                  ("mod", "Stat", 420, "w")):
+                                  ("mod", "Stat", 300, "w")):
             self.tree.heading(col, text=text, anchor=anc)
             self.tree.column(col, width=w, anchor=anc, stretch=(col == "mod"))
         self.tree.tag_configure("want", foreground=GREEN)
@@ -15642,9 +15705,11 @@ class CraftRegexEditor(tk.Toplevel):
         self.tree.tag_configure("header", foreground=ACCENT, background=CARD,
                                 font=("Segoe UI", 10, "bold"))
         sb = ttk.Scrollbar(sf, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
+        hsb = ttk.Scrollbar(sf, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=sb.set, xscrollcommand=hsb.set)
         self.tree.grid(row=3, column=0, sticky="nsew")
         sb.grid(row=3, column=1, sticky="ns")
+        hsb.grid(row=4, column=0, sticky="ew")
         self.tree.bind("<Button-1>", self._on_click)
         self.tree.bind("<Button-3>", self._on_rclick)
 
