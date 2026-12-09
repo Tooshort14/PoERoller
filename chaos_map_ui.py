@@ -9063,7 +9063,7 @@ class App(tk.Tk):
                 text = pyperclip.paste()
                 if text:
                     break
-            dbg(f"READ at {pos}: {len(text)} chars {text[:140]!r}")
+            dbg(f"READ at {pos}: {len(text)} chars {text[:2500]!r}")
             return text
 
         def chaos(pos):
