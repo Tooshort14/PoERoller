@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings: "Pause when I move the mouse, resume when it is still". While a run is going, moving the mouse yourself pauses it (the title bar says so), and it carries on after the mouse has been still for 2 seconds. Off by default.
+
 ## 1.3.6
 
 - Layout: long hint text wraps to the window, the map inventory legend sits under the grid, and the Item Regex Editor, Odds window and Run history tables fit without cutting text off.

@@ -48,6 +48,39 @@ def _guarded_click(*a, **k):
 
 pyautogui.click = _guarded_click
 
+# Where the program last put the cursor. The mouse auto-pause watcher compares the real cursor
+# against this to tell the person's hand from the program's own moves.
+APP_MOUSE = {"pos": None, "until": 0.0}
+_real_moveTo = getattr(pyautogui, "moveTo", None)
+_click_inner = pyautogui.click
+
+
+def _tracked_moveTo(x=None, y=None, duration=0.0, *a, **k):
+    APP_MOUSE["until"] = time.time() + float(duration or 0) + 0.15
+    r = _real_moveTo(x, y, duration, *a, **k)
+    try:
+        APP_MOUSE["pos"] = tuple(pyautogui.position())
+    except Exception:
+        pass
+    APP_MOUSE["until"] = time.time() + 0.15
+    return r
+
+
+def _tracked_click(*a, **k):
+    APP_MOUSE["until"] = time.time() + 0.3
+    r = _click_inner(*a, **k)
+    try:
+        APP_MOUSE["pos"] = tuple(pyautogui.position())
+    except Exception:
+        pass
+    APP_MOUSE["until"] = time.time() + 0.15
+    return r
+
+
+if _real_moveTo is not None:
+    pyautogui.moveTo = _tracked_moveTo
+pyautogui.click = _tracked_click
+
 APP_VERSION = "1.3.6"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
 WHATS_NEW_ID = "2026-12-07b"
@@ -253,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -966,6 +999,7 @@ HORTI_TIPS = {
 }
 
 EXTRA_TIPS = {
+    "mouse_autopause": "While a run is going, moving the mouse yourself pauses it, and it carries on by itself after the mouse has been still for 2 seconds. Lets you use the mouse for other things between steps. Move the mouse only while it is waiting: a move mid-click can still land the program's click in the wrong place. Stop (F8) and Pause still work as normal.",
     "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
     "c_smart_pair": "For a target of two or more stats (for example a prefix AND a suffix): an Augmentation orb is used only when the item shows one of your stats and the open slot is where the other lives.",
     "c_smart_open": "For a target of a single stat: an Augmentation orb is used when the item has one mod and the open slot is the side your stat lives on (prefix or suffix).",
@@ -7140,6 +7174,8 @@ class SettingsTab(ttk.Frame):
             side="left", padx=(8, 0))
         for i, (var, text, tp) in enumerate((
                 ("focus_guard", "Only run while Path of Exile is the active window", EXTRA_TIPS["focus_guard"]),
+                ("mouse_autopause", "Pause when I move the mouse, resume when it is still",
+                 EXTRA_TIPS["mouse_autopause"]),
                 ("alert_on", "Sound and taskbar flash when a run finishes", EXTRA_TIPS["alert_on"]),
                 ("on_top", "Keep this window on top",
                  "Keeps the program above other windows, including a windowed-fullscreen game."),
@@ -7272,6 +7308,10 @@ class App(tk.Tk):
         self.hotkeys.daemon = True
         self.hotkeys.start()
 
+        self._auto_paused = False
+        self._mp_on = False
+        self._mp_sync()
+        threading.Thread(target=self._mouse_watch, daemon=True).start()
         self.after(100, self._poll)
         self.after(2500, lambda: threading.Thread(target=self._check_update, daemon=True).start())
         if self._first_run:
@@ -8659,6 +8699,67 @@ class App(tk.Tk):
         history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "map", "result": result,
                      "detail": detail, "counts": {"chaos": self.rolls}, "secs": round(max(el, 0), 1),
                      "regex": self.regex_text.get("1.0", "end").strip(), "items": items})
+
+    # ---------- pause when the person uses the mouse ----------
+    def _any_run(self):
+        if self.run_active:
+            return True
+        for t in (getattr(self, "craft", None), getattr(self, "horti", None), getattr(self, "essence", None)):
+            try:
+                if t is not None and t.busy():
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _mouse_watch(self):
+        """Pauses a run when the cursor is moved by hand and resumes it once the hand has been still."""
+        IDLE, TOL = 2.0, 8
+        last_move = 0.0
+        prev = None
+        while True:
+            time.sleep(0.05)
+            try:
+                on = self._mp_on
+                if not on or not self._any_run():
+                    if self._auto_paused:
+                        self._auto_paused = False
+                        self.pause_event.clear()
+                        self.after(0, self._auto_note, False)
+                    prev = None
+                    continue
+                cur = tuple(pyautogui.position())
+                now = time.time()
+                app = APP_MOUSE["pos"]
+                mine = now < APP_MOUSE["until"] or (
+                    app is not None and abs(cur[0] - app[0]) <= TOL and abs(cur[1] - app[1]) <= TOL)
+                if prev is not None and cur != prev and not mine:
+                    last_move = now
+                    if not self.pause_event.is_set():
+                        self._auto_paused = True
+                        self.pause_event.set()
+                        self.after(0, self._auto_note, True)
+                prev = cur
+                if self._auto_paused and now - last_move >= IDLE:
+                    self._auto_paused = False
+                    APP_MOUSE["pos"] = cur      # carry on from wherever the hand left the cursor
+                    self.pause_event.clear()
+                    self.after(0, self._auto_note, False)
+            except Exception:
+                pass
+
+    def _mp_sync(self):
+        try:
+            self._mp_on = bool(self.vars["mouse_autopause"].get())
+        except Exception:
+            pass
+        self.after(400, self._mp_sync)
+
+    def _auto_note(self, paused):
+        try:
+            self.title(f"PoE Roller {APP_VERSION}" + ("  -  paused: mouse in use" if paused else ""))
+        except Exception:
+            pass
 
     # ---------- pause / resume ----------
     def toggle_pause(self):
