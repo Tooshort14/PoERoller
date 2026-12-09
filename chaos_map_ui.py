@@ -1791,7 +1791,7 @@ class HistoryWindow(tk.Toplevel):
         self.tree = ttk.Treeview(f, columns=("time", "mode", "result", "orbs"), show="headings",
                                  selectmode="browse", height=10)
         for col, text, w, anc in (("time", "When", 150, "w"), ("mode", "Tab", 70, "center"),
-                                  ("result", "Result", 90, "center"), ("orbs", "Orbs used", 460, "w")):
+                                  ("result", "Result", 130, "center"), ("orbs", "Orbs used", 380, "w")):
             self.tree.heading(col, text=text, anchor=anc)
             self.tree.column(col, width=w, anchor=anc, stretch=(col == "orbs"))
         sb = ttk.Scrollbar(f, orient="vertical", command=self.tree.yview)
@@ -13839,10 +13839,10 @@ class RecombTab(ttk.Frame):
         ab.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Button(ab, text="Add to item A", command=lambda: self._s_add("A")).pack(side="left")
         ttk.Button(ab, text="Add to item B", command=lambda: self._s_add("B")).pack(side="left", padx=(8, 0))
-        ttk.Label(ab, style="Muted.TLabel",
+        ttk.Label(f, style="Muted.TLabel", wraplength=520, justify="left",
                   text="Pick one or more lines (Ctrl/Shift-click), or double-click to add to item A. The side and "
-                       "weight fill in; the weight is the modifier's total at this item level.").pack(
-            side="left", padx=(12, 0))
+                       "weight fill in; the weight is the modifier's total at this item level.").grid(
+            row=7, column=0, columnspan=2, sticky="w", pady=(4, 0))
         self._s_class(first=True)
 
     def _s_class_typed(self, event):
