@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -7762,6 +7762,20 @@ class App(tk.Tk):
         Tooltip(info, "Counts open prefix and suffix slots, which the stash search box cannot do, so it only works in the "
                       "Roller. When it is on, maps are read with Ctrl+Alt+C (turn on advanced item descriptions in "
                       "the game if the count is never found). It is added to your regex terms: a map must match both.")
+        orow = ttk.Frame(f3, style="Card.TFrame")
+        orow.grid(row=7, column=0, columnspan=6, sticky="w", pady=(8, 0))
+        ttk.Label(orow, text="Odds for map tier", style="Muted.TLabel").pack(side="left")
+        otb = ttk.Combobox(orow, textvariable=self.vars["m_odds_tier"], state="readonly", width=14,
+                           values=ODDS_TIERS[1:])
+        otb.pack(side="left", padx=(8, 4))
+        Tooltip(otb, "The map tier the odds line below is worked out for.")
+        self.map_odds = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=560, justify="left")
+        self.map_odds.grid(row=8, column=0, columnspan=6, sticky="w", pady=(4, 0))
+        self._odds_gen = 0
+        self._odds_job = None
+        for _v in ("m_pre", "m_suf", "m_wp", "m_ws", "m_wmode", "m_odds_tier"):
+            self.vars[_v].trace_add("write", lambda *a: self._map_odds_soon())
+        self.after(1500, self._map_odds_soon)
         self._check_regex()
 
         # live status
@@ -8417,7 +8431,98 @@ class App(tk.Tk):
         self.status_lbl.config(text=label, fg=color)
         self.detail_lbl.config(text=detail)
 
+    # ---------- "is this likely to roll?" line ----------
+    def _map_odds_soon(self):
+        if not hasattr(self, "map_odds"):
+            return
+        if self._odds_job:
+            try:
+                self.after_cancel(self._odds_job)
+            except Exception:
+                pass
+        self._odds_job = self.after(600, self._map_odds_run)
+
+    def _map_odds_run(self):
+        self._odds_job = None
+        self._odds_gen += 1
+        gen = self._odds_gen
+        st = self.builder_state if isinstance(self.builder_state, dict) else {}
+        tier = self.vars["m_odds_tier"].get()
+        if tier not in ODDS_TIERS or tier == ODDS_ALL:
+            tier = "T16"
+        want = set(st.get("want", []))
+        avoid = set(st.get("avoid", []))
+        and_mode = bool(st.get("and", False))
+        nums = {}
+        for k, v in (st.get("nums") or {}).items():
+            v = str(v).strip()
+            if v.isdigit() and int(v) > 0 and k != "Item Quantity":
+                nums[k] = int(v) // 10 * 10 if st.get("opt10", True) else int(v)
+        nums_or = bool(st.get("nums_or", False))
+        wp, ws = self.vars["m_wp"].get(), self.vars["m_ws"].get()
+        mwp = int(wp) if str(wp).isdigit() else 0
+        mws = int(ws) if str(ws).isdigit() else 0
+        pre, suf = self.vars["m_pre"].get(), self.vars["m_suf"].get()
+        opre = int(pre) if str(pre).isdigit() else 0
+        osuf = int(suf) if str(suf).isdigit() else 0
+        either = self.vars["m_wmode"].get() != "Both"
+        wpieces = list(st.get("want_pieces", []))
+        hand = bool(st.get("regex")) and st.get("regex", "").strip() != self.regex_text.get("1.0", "end").strip()
+
+        def show(text, color):
+            if gen == self._odds_gen:
+                try:
+                    self.map_odds.config(text=text, foreground=color)
+                except Exception:
+                    pass
+
+        if (mwp or mws) and not wpieces:
+            show("Not possible as set: the wanted-mod counts are on but no modifier is marked Want in the Regex "
+                 "builder.", RED)
+            return
+        if not want and not avoid and not nums and not (mwp or mws or opre or osuf):
+            show("Odds: mark modifiers or stats in the Regex builder, or set the counts above, to see how likely "
+                 "this is to roll.", MUTED)
+            return
+        show("Working out the odds...", MUTED)
+
+        def work():
+            try:
+                p, trials, hits = odds_estimate(tier, want, avoid, and_mode, mwp, mws, mins=nums, mins_or=nums_or,
+                                                open_pre=opre, open_suf=osuf, either=either,
+                                                cancel=lambda: gen != self._odds_gen)
+            except Exception as exc:
+                p, trials, hits = "error", str(exc), 0
+            if gen != self._odds_gen:
+                return
+            if p == "error":
+                msg, col = f"Could not work out the odds: {trials}", RED
+            elif not hits:
+                msg = (f"Probably not possible on {tier}: no map matched in {trials:,} simulated rerolls. "
+                       f"Loosen a count, an avoid or a stat minimum.")
+                col = RED
+            else:
+                one = 1 / p
+                if odds_group(tier) == 3:
+                    msg = f"About {p * 100:.2f}% of {tier} maps match (1 in {one:,.0f}). {tier} cannot be rerolled with chaos."
+                else:
+                    n90 = math.log(0.1) / math.log(1 - p) if p < 1 else 1
+                    msg = (f"Likely to roll on {tier}: about {one:,.0f} chaos per match ({p * 100:.2f}% per reroll, "
+                           f"9 in 10 within {n90:,.0f}).")
+                if hits < 20:
+                    msg += " Very rough: few matches were seen."
+                col = GREEN if one <= 300 else (ACCENT if one <= 2000 else RED)
+            if hand and p != "error":
+                msg += " Your regex text differs from the builder's, so this follows the builder marks."
+            self.after(0, lambda: show(msg, col))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _check_regex(self):
+        try:
+            self._map_odds_soon()
+        except Exception:
+            pass
         try:
             _, raw = parse_terms(self.regex_text.get("1.0", "end"))
             if not raw:
@@ -10628,7 +10733,8 @@ def odds_tier_keys(tier):
     return keys
 
 
-def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=150000, cancel=None, seed=11, mins=None, mins_or=False):
+def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=150000, cancel=None, seed=11, mins=None, mins_or=False,
+                  open_pre=0, open_suf=0, either=False):
     """Monte Carlo estimate of the chance one rerolled map of this tier matches. Returns
     (probability or None, trials, hits). 'want'/'avoid' are sets of builder row keys; 'mins' maps a
     stat name (More Currency, Pack Size ...) to the least total the map must show."""
@@ -10720,7 +10826,14 @@ def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=15
                     else:
                         ws += 1
             trials += 1
-            if bad or wp < min_wp or ws < min_ws:
+            if bad:
+                continue
+            if either and min_wp and min_ws:
+                if wp < min_wp and ws < min_ws:
+                    continue
+            elif wp < min_wp or ws < min_ws:
+                continue
+            if 3 - cnt["P"] < open_pre or 3 - cnt["S"] < open_suf:
                 continue
             if need and (all(tot[j] < need[j][1] for j in range(len(need))) if mins_or
                          else any(tot[j] < need[j][1] for j in range(len(need)))):
@@ -11421,8 +11534,10 @@ class MapRegexBuilder(tk.Toplevel):
                 "want_pieces": self._want_pieces(),
                 "nums_or": bool(self.nums_or.get()), "tier": self.tier_var.get(), "odds_on": bool(self.odds_on.get()),
                 "odds_wp": self.odds_wp.get(), "odds_ws": self.odds_ws.get(),
+                "regex": getattr(self, "regex", ""),
             }
             self.app._save_config(quiet=True)
+            self.app._map_odds_soon()
         except Exception:
             pass
 
