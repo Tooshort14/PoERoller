@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -7176,6 +7176,8 @@ class SettingsTab(ttk.Frame):
                 ("focus_guard", "Only run while Path of Exile is the active window", EXTRA_TIPS["focus_guard"]),
                 ("mouse_autopause", "Pause when I move the mouse, resume when it is still",
                  EXTRA_TIPS["mouse_autopause"]),
+                ("sidebar_nav", "Menu on the left instead of tabs along the top (applies after a restart)",
+                 "Shows the sections as a list down the left side. Takes effect the next time the program starts."),
                 ("alert_on", "Sound and taskbar flash when a run finishes", EXTRA_TIPS["alert_on"]),
                 ("on_top", "Keep this window on top",
                  "Keeps the program above other windows, including a windowed-fullscreen game."),
@@ -7650,6 +7652,8 @@ class App(tk.Tk):
         s.configure("TNotebook.Tab", background=CARD, foreground=MUTED, padding=(14, 7),
                     font=("Segoe UI Semibold", 10), borderwidth=0)
         s.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", ACCENT)])
+        s.configure("Hidden.TNotebook", background=BG, borderwidth=0, tabmargins=0)
+        s.layout("Hidden.TNotebook.Tab", [])
         s.configure("TLabel", background=CARD, foreground=TEXT)
         s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=("Segoe UI", 9))
         s.configure("Title.TLabel", background=CARD, foreground=ACCENT,
@@ -8216,6 +8220,8 @@ class App(tk.Tk):
         self.tabs.add(self.dashboard, text="  Dashboard  ")
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
+        if self.vars["sidebar_nav"].get():
+            self._build_sidebar()
         self._link_setup()
 
     # ---------- linked tabs ----------
@@ -8379,6 +8385,48 @@ class App(tk.Tk):
             self.grid_canvas.itemconfig(item, fill=CELL_COLORS.get(state, CELL_COLORS["pending"]))
 
     # ---------- first run and error handling ----------
+    SIDEBAR_GROUPS = (("ROLL", ("Map chaos", "Dashboard")),
+                      ("CRAFT", ("Alteration crafting", "Horticrafting", "Essence / Chaos")),
+                      ("PLAN", ("Craft planner", "Recombinator")),
+                      ("APP", ("Settings",)))
+
+    def _build_sidebar(self):
+        """Left-hand menu that drives the (now tab-less) notebook, so every other part of the app keeps working."""
+        self.tabs.configure(style="Hidden.TNotebook")
+        bar = tk.Frame(self, bg=CARD, width=188, highlightbackground=BORDER, highlightthickness=1)
+        bar.pack(side="left", fill="y", before=self.tabs)
+        bar.pack_propagate(False)
+        tk.Label(bar, text="PoE Roller", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 13)).pack(
+            anchor="w", padx=16, pady=(16, 10))
+        by_text = {}
+        for i, tid in enumerate(self.tabs.tabs()):
+            by_text[self.tabs.tab(tid, "text").strip()] = tid
+        self._side_btns = {}
+        for group, names in self.SIDEBAR_GROUPS:
+            tk.Label(bar, text=group, bg=CARD, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w", padx=16, pady=(10, 2))
+            for name in names:
+                tid = by_text.get(name)
+                if tid is None:
+                    continue
+                b = tk.Label(bar, text=name, bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w", padx=16, pady=6,
+                             cursor="hand2")
+                b.pack(fill="x")
+                b.bind("<Button-1>", lambda _e, t=tid: self.tabs.select(t))
+                b.bind("<Enter>", lambda _e, w=b: w.config(bg=FIELD) if w.cget("fg") != ACCENT else None)
+                b.bind("<Leave>", lambda _e, w=b: w.config(bg=FIELD if w.cget("fg") == ACCENT else CARD))
+                self._side_btns[str(tid)] = b
+        self.tabs.bind("<<NotebookTabChanged>>", self._side_sync, add="+")
+        self._side_sync()
+
+    def _side_sync(self, _e=None):
+        try:
+            cur = str(self.tabs.select())
+        except Exception:
+            return
+        for tid, b in getattr(self, "_side_btns", {}).items():
+            on = tid == cur
+            b.config(bg=FIELD if on else CARD, fg=ACCENT if on else TEXT)
+
     def open_guide(self):
         g = getattr(self, "setup_guide", None)
         try:

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Menu on the left: the sections are listed down the left side instead of tabs along the top. Settings has a switch to go back to tabs (applies after a restart).
 - New first-launch Setup guide (also on the Map tab): Positions, Target, Check the odds (with a plain verdict and cost) and Roll. Every step can be skipped.
 - New Dashboard tab: live chaos used, rolls per minute, matches and chaos per match, a chart of matches found against what the odds predict, and a "what if you loosened a minimum" table counted from your own saved maps.
 - Map tab: "Compact view" opens a small always-on-top window with the odds, progress, a mini inventory and Start / Pause / Stop, so you can watch a run while you play.
