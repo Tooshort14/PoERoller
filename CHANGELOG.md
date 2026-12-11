@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New Dashboard tab: live chaos used, rolls per minute, matches and chaos per match, a chart of matches found against what the odds predict, and a "what if you loosened a minimum" table counted from your own saved maps.
 - Map tab: "Compact view" opens a small always-on-top window with the odds, progress, a mini inventory and Start / Pause / Stop, so you can watch a run while you play.
 - Map odds line now also counts real odds: every map the roller rerolls is remembered (chaos_map_samples.json next to the program) and the line shows how many of your own maps matched and the chaos per match, with a range. The simulation is a rough guess for Originator maps (real ones roll many more modifiers than it assumes), so the counted odds are shown first once about 150 maps are known. About 4,900 real Originator maps ship built in, so the counted odds work from the first launch.
 - Map rolling: the run now stops with a clear message when the chaos orb stack runs out. It catches a map vanishing from its slot mid-roll (picked up by the click) and two maps swapping places on every click, instead of carrying on and shuffling your maps.

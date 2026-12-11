@@ -8009,6 +8009,8 @@ class App(tk.Tk):
         self.tabs.add(self.planner, text="  Craft planner  ")
         self.recomb = RecombTab(self.tabs, self)
         self.tabs.add(self.recomb, text="  Recombinator  ")
+        self.dashboard = DashboardTab(self.tabs, self)
+        self.tabs.add(self.dashboard, text="  Dashboard  ")
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
         self._link_setup()
@@ -8670,6 +8672,7 @@ class App(tk.Tk):
             elif p != "error":
                 big, sub, bcol = "not likely", "no simulated match", RED
             self._odds_big, self._odds_sub, self._odds_col = big, sub, bcol
+            self._odds_one = (n / h) if (meas and n >= 150 and h) else ((1 / p) if (p != "error" and hits) else None)
             if hand and p != "error":
                 msg += " Your regex text differs from the builder's, so this follows the builder marks."
             self.after(0, lambda: show(msg, col))
@@ -8964,6 +8967,26 @@ class App(tk.Tk):
                      "regex": self.regex_text.get("1.0", "end").strip(), "items": items})
 
     # ---------- pause when the person uses the mouse ----------
+    def map_conditions(self):
+        """The Map tab's target as the odds code wants it: tier, want / avoid sets, stat minimums and counts."""
+        st = self.builder_state if isinstance(self.builder_state, dict) else {}
+        tier = self.vars["m_odds_tier"].get()
+        if tier not in ODDS_TIERS or tier == ODDS_ALL:
+            tier = "T16"
+        nums = {}
+        for k, v in (st.get("nums") or {}).items():
+            v = str(v).strip()
+            if v.isdigit() and int(v) > 0 and k != "Item Quantity":
+                nums[k] = int(v) // 10 * 10 if st.get("opt10", True) else int(v)
+
+        def num(name):
+            v = self.vars[name].get()
+            return int(v) if str(v).isdigit() else 0
+        return dict(tier=tier, want=set(st.get("want", [])), avoid=set(st.get("avoid", [])),
+                    and_mode=bool(st.get("and", False)), nums=nums, nums_or=bool(st.get("nums_or", False)),
+                    mwp=num("m_wp"), mws=num("m_ws"), opre=num("m_pre"), osuf=num("m_suf"),
+                    either=self.vars["m_wmode"].get() != "Both")
+
     def open_compact(self):
         c = getattr(self, "compact", None)
         try:
@@ -12425,15 +12448,21 @@ def baseline_rows():
     return SAMPLES["base"]
 
 
-def measured_odds(tier, **cond):
-    """(maps of this tier remembered, how many pass). Tier is a builder tier such as 'T16' or the Originator label.
-    Originator maps also include the built-in sample, minus any map the user's own file already holds."""
+def tier_rows(tier):
+    """Every remembered map of this builder tier (Originator ones include the built-in sample)."""
     label = "orig" if tier == ODDS_ORIG else str(tier)
     rows = [r for r in samples_load() if r.get("t") == label]
     if label == "orig":
         key = lambda r: json.dumps(r, sort_keys=True, separators=(",", ":"))
         have = {key(r) for r in rows}
         rows = rows + [r for r in baseline_rows() if key(r) not in have]
+    return rows
+
+
+def measured_odds(tier, **cond):
+    """(maps of this tier remembered, how many pass). Tier is a builder tier such as 'T16' or the Originator label.
+    Originator maps also include the built-in sample, minus any map the user's own file already holds."""
+    rows = tier_rows(tier)
     return len(rows), sum(1 for r in rows if sample_matches(r, **cond))
 
 
@@ -16370,6 +16399,187 @@ class BaseCombo(SearchCombo):
             self.set(key)
             self._good = key
         ttk.Combobox.configure(self, values=self._all)
+
+
+class DashboardTab(ttk.Frame):
+    """Live numbers for the Map chaos run, plus what the saved maps say about loosening a stat minimum."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        self.series = [(0, 0)]
+        self._last_rolls = 0
+        self._wi_gen = 0
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        ttk.Label(root, text="Dashboard", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
+                  text="Live numbers for the Map chaos run, and what your saved maps say about loosening a stat "
+                       "minimum.").grid(row=1, column=0, sticky="w", pady=(0, 12))
+        kp = tk.Frame(root, bg=BG)
+        kp.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        self.tiles = {}
+        for i, (key, title) in enumerate((("used", "Chaos used"), ("rate", "Rolls / min"), ("matches", "Matches"),
+                                          ("per", "Chaos per match (this run)"))):
+            kp.columnconfigure(i, weight=1, uniform="k")
+            outer = tk.Frame(kp, bg=BORDER)
+            outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
+            inner = tk.Frame(outer, bg=CARD)
+            inner.pack(fill="both", expand=True, padx=1, pady=1)
+            tk.Label(inner, text=title, bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(8, 0))
+            lbl = tk.Label(inner, text="0", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 20))
+            lbl.pack(anchor="w", padx=12, pady=(0, 8))
+            self.tiles[key] = lbl
+        mid = tk.Frame(root, bg=BG)
+        mid.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        mid.columnconfigure(0, weight=1, uniform="m")
+        mid.columnconfigure(1, weight=1, uniform="m")
+        co, ci = self._box(mid, "THIS RUN AGAINST WHAT TO EXPECT")
+        co.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        self.chart = tk.Canvas(ci, width=420, height=210, bg=CARD, highlightthickness=0)
+        self.chart.pack(anchor="w")
+        self.chart_note = ttk.Label(ci, text="", style="Muted.TLabel", wraplength=400, justify="left")
+        self.chart_note.pack(anchor="w", pady=(4, 0))
+        wo, wi = self._box(mid, "IF YOU LOOSENED A MINIMUM")
+        wo.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        self.wi_box = tk.Frame(wi, bg=CARD)
+        self.wi_box.pack(fill="x")
+        self.wi_note = ttk.Label(wi, text="", style="Muted.TLabel", wraplength=400, justify="left")
+        self.wi_note.pack(anchor="w", pady=(6, 0))
+        ttk.Button(wi, text="Refresh", command=self.refresh_whatif).pack(anchor="w", pady=(6, 0))
+        ro, ri = self._box(root, "MATCHES THIS RUN")
+        ro.grid(row=4, column=0, sticky="ew")
+        self.recent = ttk.Label(ri, text="No matches yet.", style="Muted.TLabel", justify="left")
+        self.recent.pack(anchor="w")
+        app.tabs.bind("<<NotebookTabChanged>>", self._tab_changed, add="+")
+        self._tick()
+
+    def _box(self, parent, title):
+        outer = tk.Frame(parent, bg=BORDER)
+        inner = ttk.Frame(outer, style="Card.TFrame", padding=14)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        ttk.Label(inner, text=title, style="Title.TLabel").pack(anchor="w", pady=(0, 8))
+        return outer, inner
+
+    def _tab_changed(self, _e=None):
+        try:
+            if self.app.tabs.nametowidget(self.app.tabs.select()) is self:
+                self.refresh_whatif()
+        except Exception:
+            pass
+
+    def _tick(self):
+        a = self.app
+        try:
+            used = int(a.rolls or 0)
+            if used < self._last_rolls:
+                self.series = [(0, 0)]
+            if used != self._last_rolls:
+                self.series.append((used, len(a.hits)))
+                self.series = self.series[-4000:]
+            self._last_rolls = used
+            m = len(a.hits)
+            self.tiles["used"].config(text=f"{used:,}")
+            self.tiles["rate"].config(text=a.stat_rate.cget("text"))
+            self.tiles["matches"].config(text=str(m), fg=GREEN if m else TEXT)
+            self.tiles["per"].config(text=f"{used / m:,.0f}" if m else "-")
+            self._draw_chart(used, m)
+            self.recent.config(text="\n".join(f"Slot {r + 1},{c + 1}   {note}" for r, c, note, _t in a.hits)
+                               or "No matches yet.")
+        except Exception:
+            pass
+        self.after(1000, self._tick)
+
+    def _draw_chart(self, used, matches):
+        cv = self.chart
+        cv.delete("all")
+        w, h, l, b, t, r = 420, 210, 34, 30, 14, 12
+        one = getattr(self.app, "_odds_one", None)
+        xmax = max(1000, int(used * 1.1))
+        exp_end = used / one if one else 0
+        ymax = max(5, int(max(matches, exp_end)) + 2)
+        px = lambda x: l + (w - l - r) * x / xmax
+        py = lambda y: h - b - (h - b - t) * y / ymax
+        for gy in range(0, ymax + 1, max(1, ymax // 5)):
+            cv.create_line(l, py(gy), w - r, py(gy), fill=BORDER)
+            cv.create_text(l - 6, py(gy), text=str(gy), fill=MUTED, anchor="e", font=("Segoe UI", 8))
+        for gx in range(0, xmax + 1, max(250, (xmax // 4) // 250 * 250)):
+            cv.create_text(px(gx), h - b + 12, text=f"{gx:,}", fill=MUTED, font=("Segoe UI", 8))
+        if one:
+            cv.create_line(px(0), py(0), px(xmax), py(xmax / one), fill=MUTED, dash=(4, 4), width=2)
+        pts = []
+        prev = 0
+        for x, y in self.series:
+            pts += [px(x), py(prev), px(x), py(y)]
+            prev = y
+        pts += [px(used), py(prev)]
+        if len(pts) >= 4:
+            cv.create_line(*pts, fill=GREEN, width=2)
+        self.chart_note.config(text=(f"Found {matches}; expected about {exp_end:.1f} at 1 in {one:,.0f} chaos."
+                                     if one else f"Found {matches}. Set odds on the Map chaos tab to see the expected line."))
+
+    def refresh_whatif(self):
+        self._wi_gen += 1
+        gen = self._wi_gen
+        try:
+            cond = self.app.map_conditions()
+        except Exception:
+            return
+        self.wi_note.config(text="Counting...")
+
+        def work():
+            try:
+                rows = tier_rows(cond["tier"])
+                n = len(rows)
+                if n < 60:
+                    out, note = [], f"Needs at least 60 saved {cond['tier']} maps; {n} so far. Roll some maps first."
+                elif not cond["nums"]:
+                    out, note = [], "Set a stat minimum (for example Item Rarity) in the Regex builder to see what loosening it does."
+                else:
+                    def hits(mins):
+                        return sum(1 for r in rows if sample_matches(
+                            r, cond["want"], cond["avoid"], cond["and_mode"], cond["mwp"], cond["mws"], cond["either"],
+                            cond["opre"], cond["osuf"], mins, cond["nums_or"]))
+                    base = hits(cond["nums"])
+                    out = [("Your settings now", base)]
+                    for k, cur in cond["nums"].items():
+                        vals = sorted({r["st"].get(k, 0) // 10 * 10 for r in rows if 0 < r["st"].get(k, 0) < cur},
+                                      reverse=True)
+                        for v in vals[:3]:
+                            if v <= 0:
+                                continue
+                            m2 = dict(cond["nums"])
+                            m2[k] = v
+                            h2 = hits(m2)
+                            if h2 > base * 1.1:
+                                out.append((f"{k} {v}+ instead of {cur}+", h2))
+                    out = out[:1] + sorted(out[1:], key=lambda x: x[1])[:5]
+                    note = f"Counted on {n:,} of your own {cond['tier']} maps. Matches also need your Want / Avoid and counts."
+            except Exception as exc:
+                out, note, n = [], f"Could not count: {exc}", 0
+            if gen == self._wi_gen:
+                self.after(0, lambda: self._show_whatif(out, note, n))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_whatif(self, out, note, n):
+        for wdg in self.wi_box.winfo_children():
+            wdg.destroy()
+        top = max([h for _l, h in out] + [1])
+        for label, h in out:
+            row = tk.Frame(self.wi_box, bg=CARD)
+            row.pack(fill="x", pady=3)
+            odds = f"1 in {n / h:,.0f}" if h else "none matched"
+            tk.Label(row, text=label, bg=CARD, fg=ACCENT if label.startswith("Your") else TEXT,
+                     font=("Segoe UI", 9)).pack(side="left")
+            tk.Label(row, text=odds, bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(side="right")
+            bar = tk.Canvas(self.wi_box, height=8, bg=FIELD, highlightthickness=0)
+            bar.pack(fill="x")
+            bar.bind("<Configure>", lambda e, b=bar, hh=h: (b.delete("all"), b.create_rectangle(
+                0, 0, e.width * hh / top, 8, fill=ACCENT if label.startswith("Your") else BLUE, outline="")))
+        self.wi_note.config(text=note)
 
 
 class PlannerTab(ttk.Frame):
