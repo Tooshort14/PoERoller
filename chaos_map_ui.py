@@ -7453,8 +7453,7 @@ class SetupGuide(tk.Toplevel):
             try:
                 c = a.map_conditions()
                 if c["nums"]:
-                    k = max(c["nums"], key=lambda x: c["nums"][x])
-                    tip = f"Tip: lowering {k} a notch makes this much cheaper. The Dashboard tab shows by how much."
+                    tip = "Tip: lowering one of your stat minimums a notch can make this much cheaper. The Dashboard tab shows which one and by how much."
             except Exception:
                 pass
         self.tip.config(text=tip)
