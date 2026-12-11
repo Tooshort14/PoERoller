@@ -7269,6 +7269,115 @@ class SettingsTab(ttk.Frame):
         self.note("Back to F9 / F8 / F10.", GREEN)
 
 
+class CompactView(tk.Toplevel):
+    """Small always-on-top window that mirrors the Map tab's run: odds, progress, inventory and the run buttons."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.title("PoE Roller - compact")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        try:
+            self.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        pad = tk.Frame(self, bg=BG)
+        pad.pack(fill="both", expand=True, padx=14, pady=12)
+        head = tk.Frame(pad, bg=BG)
+        head.pack(fill="x")
+        tk.Label(head, text="PoE Roller", bg=BG, fg=ACCENT, font=("Segoe UI Semibold", 13)).pack(side="left")
+        self.status = tk.Label(head, text="IDLE", bg=BG, fg=MUTED, font=("Segoe UI Semibold", 10))
+        self.status.pack(side="right")
+        card = tk.Frame(pad, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        card.pack(fill="x", pady=(10, 8))
+        tk.Label(card, text="ODDS", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(8, 0))
+        self.big = tk.Label(card, text="...", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 22))
+        self.big.pack(anchor="w", padx=12)
+        self.sub = tk.Label(card, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), wraplength=330, justify="left")
+        self.sub.pack(anchor="w", padx=12, pady=(0, 8))
+        card2 = tk.Frame(pad, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        card2.pack(fill="x")
+        row = tk.Frame(card2, bg=CARD)
+        row.pack(fill="x", padx=12, pady=(8, 4))
+        self.used = tk.Label(row, text="0", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 16))
+        self.used.pack(side="left")
+        tk.Label(row, text=" chaos used", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", pady=(5, 0))
+        self.where = tk.Label(row, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9))
+        self.where.pack(side="right")
+        self.bar = ttk.Progressbar(card2, mode="determinate", maximum=100)
+        self.bar.pack(fill="x", padx=12)
+        row2 = tk.Frame(card2, bg=CARD)
+        row2.pack(fill="x", padx=12, pady=(4, 8))
+        self.rate = tk.Label(row2, text="0 / min", bg=CARD, fg=MUTED, font=("Segoe UI", 9))
+        self.rate.pack(side="left")
+        self.elapsed = tk.Label(row2, text="0:00", bg=CARD, fg=MUTED, font=("Segoe UI", 9))
+        self.elapsed.pack(side="right")
+        gr, gc = app.grid_dims
+        cell, gap = 13, 2
+        self.cv = tk.Canvas(card2, width=gc * (cell + gap) + gap, height=gr * (cell + gap) + gap, bg=FIELD,
+                            highlightthickness=0)
+        self.cv.pack(padx=12, pady=(0, 10), anchor="w")
+        self.rects = {}
+        for r in range(gr):
+            for c in range(gc):
+                x, y = gap + c * (cell + gap), gap + r * (cell + gap)
+                self.rects[(r, c)] = self.cv.create_rectangle(x, y, x + cell, y + cell, fill=CELL_COLORS["off"], outline="")
+        ctl = tk.Frame(pad, bg=BG)
+        ctl.pack(fill="x", pady=(10, 0))
+        self.b_start = ttk.Button(ctl, text=hk_text("start"), style="Start.TButton", command=app.start)
+        self.b_start.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.b_pause = ttk.Button(ctl, text=hk_text("pause"), style="Pause.TButton", command=app.toggle_pause)
+        self.b_pause.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.b_stop = ttk.Button(ctl, text=hk_text("stop"), style="Stop.TButton", command=app.stop)
+        self.b_stop.pack(side="left", fill="x", expand=True)
+        ttk.Button(pad, text="Show the full window", command=self._full).pack(fill="x", pady=(8, 0))
+        sw = self.winfo_screenwidth()
+        self.geometry(f"+{max(sw - 420, 0)}+60")
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self._job = None
+        self._tick()
+
+    def _full(self):
+        try:
+            self.app.deiconify()
+            self.app.lift()
+        except tk.TclError:
+            pass
+
+    def _close(self):
+        if self._job:
+            try:
+                self.after_cancel(self._job)
+            except Exception:
+                pass
+        self.app.compact = None
+        self.destroy()
+
+    def _tick(self):
+        a = self.app
+        try:
+            self.status.config(text=a.status_lbl.cget("text"), fg=a.status_lbl.cget("fg"))
+            self.big.config(text=getattr(a, "_odds_big", "...") or "...", fg=getattr(a, "_odds_col", MUTED))
+            self.sub.config(text=getattr(a, "_odds_sub", ""))
+            self.used.config(text=a.stat_rolls.cget("text"))
+            self.rate.config(text=f"{a.stat_rate.cget('text')} / min")
+            self.elapsed.config(text=a.stat_time.cget("text"))
+            self.where.config(text=a.detail_lbl.cget("text")[:34])
+            self.bar["value"] = float(a.progress["value"])
+            for key, item in a.cells.items():
+                if key in self.rects:
+                    self.cv.itemconfig(self.rects[key], fill=a.grid_canvas.itemcget(item, "fill"))
+            for mine, theirs in ((self.b_start, a.start_btn), (self.b_pause, a.pause_btn), (self.b_stop, a.stop_btn)):
+                mine.config(state=str(theirs.cget("state")), text=theirs.cget("text"))
+        except Exception:
+            pass
+        try:
+            self._job = self.after(250, self._tick)
+        except tk.TclError:
+            pass
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -7309,6 +7418,7 @@ class App(tk.Tk):
         self.hotkeys.start()
 
         self._auto_paused = False
+        self.compact = None
         self._mp_on = False
         self._mp_sync()
         threading.Thread(target=self._mouse_watch, daemon=True).start()
@@ -7682,6 +7792,10 @@ class App(tk.Tk):
         self.reset_btn = _rf.w
         _rf.pack(side="left", fill="x", expand=True, padx=(0, 6))
         tipped(diag2, ttk.Button, 'Copies the activity log to your clipboard, handy for bug reports.', text="Copy log", command=self.copy_log).pack(
+            side="left", fill="x", expand=True)
+        diag3 = tk.Frame(left, bg=BG)
+        diag3.pack(fill="x", pady=(6, 0))
+        tipped(diag3, ttk.Button, 'Opens a small always-on-top window with the odds, progress, inventory and Start / Pause / Stop, so you can keep an eye on a run while you play.', text="Compact view", command=self.open_compact).pack(
             side="left", fill="x", expand=True)
 
         # right column
@@ -8543,6 +8657,19 @@ class App(tk.Tk):
                 msg = sim + ((" " + meas) if meas else "")
                 if meas and n >= 150:
                     col = mcol
+            big, sub, bcol = "no odds yet", "", MUTED
+            if meas and n >= 150:
+                bcol = mcol
+                if h:
+                    big = f"1 in {n / h:,.0f}"
+                    sub = f"likely {1 / hi:,.0f} to {1 / lo:,.0f}  |  {n:,} of your maps"
+                else:
+                    big, sub = f"worse than 1 in {n / 3:,.0f}", f"none of {n:,} of your maps matched"
+            elif p != "error" and hits:
+                big, sub, bcol = f"1 in {1 / p:,.0f}", "simulated estimate", col
+            elif p != "error":
+                big, sub, bcol = "not likely", "no simulated match", RED
+            self._odds_big, self._odds_sub, self._odds_col = big, sub, bcol
             if hand and p != "error":
                 msg += " Your regex text differs from the builder's, so this follows the builder marks."
             self.after(0, lambda: show(msg, col))
@@ -8837,6 +8964,20 @@ class App(tk.Tk):
                      "regex": self.regex_text.get("1.0", "end").strip(), "items": items})
 
     # ---------- pause when the person uses the mouse ----------
+    def open_compact(self):
+        c = getattr(self, "compact", None)
+        try:
+            if c is not None and c.winfo_exists():
+                c.lift()
+                return
+        except tk.TclError:
+            pass
+        try:
+            self.compact = CompactView(self)
+        except Exception as exc:
+            self.compact = None
+            messagebox.showerror("Compact view", f"Could not open the compact view: {exc}", parent=self)
+
     def _any_run(self):
         if self.run_active:
             return True
