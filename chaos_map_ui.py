@@ -7269,6 +7269,206 @@ class SettingsTab(ttk.Frame):
         self.note("Back to F9 / F8 / F10.", GREEN)
 
 
+class SetupGuide(tk.Toplevel):
+    """First-launch walkthrough: Positions, Target, Check the odds, Roll. Every step can be skipped."""
+    STEPS = ("Positions", "Target", "Check the odds", "Roll")
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.title("PoE Roller - setup guide")
+        self.configure(bg=BG)
+        self.transient(app)
+        self.step = 0
+        self._job = None
+        self.body = None
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=20, pady=(16, 6))
+        self.dots = []
+        for i, name in enumerate(self.STEPS):
+            f = tk.Frame(top, bg=BG)
+            f.pack(side="left", padx=(0, 18))
+            d = tk.Label(f, text=str(i + 1), width=2, bg=FIELD, fg=MUTED, font=("Segoe UI Semibold", 10))
+            d.pack(side="left")
+            t = tk.Label(f, text=name, bg=BG, fg=MUTED, font=("Segoe UI", 10))
+            t.pack(side="left", padx=(6, 0))
+            self.dots.append((d, t))
+        self.holder = tk.Frame(self, bg=BG, width=560, height=300)
+        self.holder.pack(fill="both", expand=True, padx=20, pady=8)
+        self.holder.pack_propagate(False)
+        nav = tk.Frame(self, bg=BG)
+        nav.pack(fill="x", padx=20, pady=(0, 16))
+        ttk.Button(nav, text="Skip the guide", command=self._finish).pack(side="left")
+        self.b_next = ttk.Button(nav, text="Next", command=lambda: self._go(1))
+        self.b_next.pack(side="right")
+        self.b_back = ttk.Button(nav, text="Back", command=lambda: self._go(-1))
+        self.b_back.pack(side="right", padx=(0, 8))
+        self.protocol("WM_DELETE_WINDOW", self._finish)
+        self._show()
+        try:
+            self.geometry(f"+{app.winfo_rootx() + 60}+{app.winfo_rooty() + 60}")
+        except Exception:
+            pass
+        self._tick()
+
+    def _finish(self):
+        if self._job:
+            try:
+                self.after_cancel(self._job)
+            except Exception:
+                pass
+        self.app.setup_guide = None
+        self.destroy()
+
+    def _go(self, d):
+        if self.step + d >= len(self.STEPS):
+            self._finish()
+            return
+        self.step = max(0, self.step + d)
+        self._show()
+
+    def _lbl(self, text, fg=TEXT, font=("Segoe UI", 10), **kw):
+        lab = tk.Label(self.body, text=text, bg=BG, fg=fg, font=font, justify="left", wraplength=520, anchor="w", **kw)
+        lab.pack(anchor="w", pady=(0, 8))
+        return lab
+
+    def _show(self):
+        for i, (d, t) in enumerate(self.dots):
+            on = i == self.step
+            d.config(bg=ACCENT if on else (GREEN if i < self.step else FIELD), fg=BG if (on or i < self.step) else MUTED)
+            t.config(fg=TEXT if on else MUTED)
+        if self.body is not None:
+            self.body.destroy()
+        self.body = tk.Frame(self.holder, bg=BG)
+        self.body.pack(fill="both", expand=True)
+        a = self.app
+        self.live = None
+        self.b_back.config(state="normal" if self.step else "disabled")
+        self.b_next.config(text="Finish" if self.step == len(self.STEPS) - 1 else "Next")
+        if self.step == 0:
+            self._lbl("Tell it where things are", ACCENT, ("Segoe UI Semibold", 14))
+            self._lbl("In Path of Exile use Windowed Fullscreen, open your stash and put your maps in your inventory. "
+                      "Then pick each spot below: click Pick, hover the spot in the game, and wait for the countdown.")
+            self.pos_rows = []
+            for label, keys, defaults in (
+                    ("Chaos orb stack", ("chaos_x", "chaos_y"), (200, 300)),
+                    ("First inventory slot (top-left)", ("inv_x1", "inv_y1"), (1290, 620)),
+                    ("Last inventory slot (bottom-right)", ("inv_x2", "inv_y2"), (1807, 808))):
+                row = tk.Frame(self.body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+                row.pack(fill="x", pady=3)
+                mark = tk.Label(row, text="", bg=CARD, width=3, font=("Segoe UI Semibold", 11))
+                mark.pack(side="left", padx=(8, 0), pady=6)
+                tk.Label(row, text=label, bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
+                ttk.Button(row, text="Pick", width=7,
+                           command=lambda l=label, k=keys: a.pick_position(l, k[0], k[1])).pack(side="right", padx=8)
+                self.pos_rows.append((mark, keys, defaults))
+            self._lbl("A tick means the spot has been changed from the default.", MUTED, ("Segoe UI", 9))
+            self.live = self._live_positions
+        elif self.step == 1:
+            self._lbl("Say what a good map looks like", ACCENT, ("Segoe UI Semibold", 14))
+            self._lbl("Open the Regex builder and mark the modifiers you want, the ones to avoid, and any stat minimums "
+                      "(for example Item Rarity or More Currency). The roller keeps rerolling until a map passes.")
+            self.target = self._lbl("", MUTED)
+            ttk.Button(self.body, text="Open the Regex builder", command=a.open_builder).pack(anchor="w")
+            self.live = self._live_target
+        elif self.step == 2:
+            self._lbl("Check the odds before you spend", ACCENT, ("Segoe UI Semibold", 14))
+            self.odds_big = tk.Label(self.body, text="", bg=BG, fg=MUTED, font=("Segoe UI Semibold", 24))
+            self.odds_big.pack(anchor="w")
+            self.odds_sub = self._lbl("", MUTED)
+            self.verdict = self._lbl("", TEXT)
+            self.tip = self._lbl("", BLUE)
+            self.live = self._live_odds
+            a._map_odds_soon()
+        else:
+            self._lbl("Ready to roll", ACCENT, ("Segoe UI Semibold", 14))
+            self._lbl(f"Press Start ({HK_DISPLAY['start']}), then click into the game; you get a few seconds. "
+                      f"{HK_DISPLAY['pause']} pauses and {HK_DISPLAY['stop']} stops. Moving the mouse into a screen corner aborts. "
+                      "Tick 'Pause when I move the mouse' on the Map tab if you want to use the mouse while it runs.")
+            self._lbl("Automating the game goes against Grinding Gear Games' rules and can get an account banned. "
+                      "Use this at your own risk.", MUTED, ("Segoe UI", 9))
+            row = tk.Frame(self.body, bg=BG)
+            row.pack(anchor="w", pady=6)
+            ttk.Button(row, text="Compact view", command=a.open_compact).pack(side="left", padx=(0, 8))
+            tk.Label(row, text="a small window to watch the run while you play", bg=BG, fg=MUTED,
+                     font=("Segoe UI", 9)).pack(side="left")
+        if self.live:
+            self.live()
+
+    def _live_positions(self):
+        for mark, keys, defaults in self.pos_rows:
+            try:
+                now = (int(self.app.vars[keys[0]].get()), int(self.app.vars[keys[1]].get()))
+            except Exception:
+                now = defaults
+            ok = now != defaults
+            mark.config(text="\u2713" if ok else "\u00b7", fg=GREEN if ok else MUTED)
+
+    def _live_target(self):
+        a = self.app
+        st = a.builder_state if isinstance(a.builder_state, dict) else {}
+        want, avoid, nums = st.get("want", []), st.get("avoid", []), {
+            k: v for k, v in (st.get("nums") or {}).items() if str(v).strip().isdigit() and int(v) > 0}
+        if not (want or avoid or nums):
+            self.target.config(text="Nothing set yet.", fg=MUTED)
+            return
+        bits = []
+        if want:
+            bits.append(f"{len(want)} wanted modifier{'s' if len(want) != 1 else ''}")
+        if avoid:
+            bits.append(f"{len(avoid)} to avoid")
+        for k, v in nums.items():
+            bits.append(f"{k} {v}+")
+        self.target.config(text="Target: " + ", ".join(bits), fg=GREEN)
+
+    def _live_odds(self):
+        a = self.app
+        big, sub = getattr(a, "_odds_big", ""), getattr(a, "_odds_sub", "")
+        self.odds_big.config(text=big or "...", fg=getattr(a, "_odds_col", MUTED))
+        self.odds_sub.config(text=sub)
+        one = getattr(a, "_odds_one", None)
+        if not one:
+            self.verdict.config(text="Set a target on the previous step to see how likely it is.")
+            self.tip.config(text="")
+            return
+        per_hour = 0
+        try:
+            per_hour = float(a.stat_rate.cget("text")) * 60
+        except Exception:
+            pass
+        cost = f"About {one:,.0f} chaos orbs on average for one map that passes"
+        if one < 40:
+            word = "Easy target."
+        elif one < 200:
+            word = "Realistic."
+        elif one < 800:
+            word = "Slow. Expect a long run."
+        else:
+            word = "Very rare. Most runs will find nothing."
+        self.verdict.config(text=f"{word} {cost}; some runs need two or three times that.")
+        tip = ""
+        if one >= 200:
+            try:
+                c = a.map_conditions()
+                if c["nums"]:
+                    k = max(c["nums"], key=lambda x: c["nums"][x])
+                    tip = f"Tip: lowering {k} a notch makes this much cheaper. The Dashboard tab shows by how much."
+            except Exception:
+                pass
+        self.tip.config(text=tip)
+
+    def _tick(self):
+        try:
+            if self.live:
+                self.live()
+        except Exception:
+            pass
+        try:
+            self._job = self.after(700, self._tick)
+        except tk.TclError:
+            pass
+
+
 class CompactView(tk.Toplevel):
     """Small always-on-top window that mirrors the Map tab's run: odds, progress, inventory and the run buttons."""
 
@@ -7419,6 +7619,7 @@ class App(tk.Tk):
 
         self._auto_paused = False
         self.compact = None
+        self.setup_guide = None
         self._mp_on = False
         self._mp_sync()
         threading.Thread(target=self._mouse_watch, daemon=True).start()
@@ -7795,6 +7996,8 @@ class App(tk.Tk):
             side="left", fill="x", expand=True)
         diag3 = tk.Frame(left, bg=BG)
         diag3.pack(fill="x", pady=(6, 0))
+        tipped(diag3, ttk.Button, 'Walks you through positions, target and odds before your first run.', text="Setup guide", command=self.open_guide).pack(
+            side="left", fill="x", expand=True, padx=(0, 6))
         tipped(diag3, ttk.Button, 'Opens a small always-on-top window with the odds, progress, inventory and Start / Pause / Stop, so you can keep an eye on a run while you play.', text="Compact view", command=self.open_compact).pack(
             side="left", fill="x", expand=True)
 
@@ -8176,7 +8379,24 @@ class App(tk.Tk):
             self.grid_canvas.itemconfig(item, fill=CELL_COLORS.get(state, CELL_COLORS["pending"]))
 
     # ---------- first run and error handling ----------
+    def open_guide(self):
+        g = getattr(self, "setup_guide", None)
+        try:
+            if g is not None and g.winfo_exists():
+                g.lift()
+                return
+        except tk.TclError:
+            pass
+        try:
+            self.setup_guide = SetupGuide(self)
+        except Exception as exc:
+            self.setup_guide = None
+            messagebox.showerror("Setup guide", f"Could not open the guide: {exc}", parent=self)
+
     def _show_welcome(self):
+        if getattr(self, "_use_guide", True):
+            self.open_guide()
+            return
         messagebox.showinfo(
             "Welcome to the PoE Roller",
             "Quick start\n\n"
