@@ -81,7 +81,7 @@ if _real_moveTo is not None:
     pyautogui.moveTo = _tracked_moveTo
 pyautogui.click = _tracked_click
 
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
 WHATS_NEW_ID = "2026-12-07b"
 WHATS_NEW = [

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.7
 
 - Menu on the left: the sections are listed down the left side instead of tabs along the top. Settings has a switch to go back to tabs (applies after a restart).
 - New first-launch Setup guide (also on the Map tab): Positions, Target, Check the odds (with a plain verdict and cost) and Roll. Every step can be skipped.
