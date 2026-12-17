@@ -12756,6 +12756,49 @@ def sample_matches(rec, want, avoid, and_mode, min_wp, min_ws, either, open_pre,
     return True
 
 
+def cheaper_targets(rows, cond, budget, max_out=5, min_hits=5):
+    """Search stat-minimum combinations on remembered maps. Want / Avoid and the counts stay fixed.
+    Returns (options, n): options are dicts {mins, hits, per} that fit the chaos-per-map budget, strictest first
+    (no listed option has every minimum lower than another listed one), or the cheapest few when none fit."""
+    import itertools
+    n = len(rows)
+    stats = list(cond["nums"])[:3]
+    if not n or not stats:
+        return [], n
+    keep = [tuple(r["st"].get(k, 0) for k in stats) for r in rows if sample_matches(
+        r, cond["want"], cond["avoid"], cond["and_mode"], cond["mwp"], cond["mws"], cond["either"],
+        cond["opre"], cond["osuf"], {}, False)]
+    cands = []
+    for i, k in enumerate(stats):
+        cur = cond["nums"][k]
+        vals = sorted({v[i] // 10 * 10 for v in keep if 0 < v[i] < cur}, reverse=True)[:8]
+        opts = [cur] + vals
+        if not cond["nums_or"]:
+            opts.append(0)
+        cands.append(opts)
+    res = []
+    for combo in itertools.product(*cands):
+        if not any(combo):
+            continue
+        live = [(i, m) for i, m in enumerate(combo) if m]
+        if cond["nums_or"]:
+            h = sum(1 for v in keep if any(v[i] >= m for i, m in live))
+        else:
+            h = sum(1 for v in keep if all(v[i] >= m for i, m in live))
+        if h:
+            res.append({"mins": dict(zip(stats, combo)), "hits": h, "per": n / h})
+    fit = [r for r in res if r["per"] <= budget and r["hits"] >= min_hits]
+
+    def under(a, b):
+        return all(a["mins"][k] <= b["mins"][k] for k in stats) and a["mins"] != b["mins"]
+    if fit:
+        front = [a for a in fit if not any(under(a, b) for b in fit)]
+        front.sort(key=lambda r: -r["per"])
+        return front[:max_out], n
+    res.sort(key=lambda r: r["per"])
+    return [dict(r, over=True) for r in res[:3]], n
+
+
 def baseline_rows():
     """Real Originator maps that ship with the program, so odds can be counted before the user has rolled any."""
     if SAMPLES.get("base") is None:
@@ -16777,8 +16820,25 @@ class DashboardTab(ttk.Frame):
         self.wi_note = ttk.Label(wi, text="", style="Muted.TLabel", wraplength=400, justify="left")
         self.wi_note.pack(anchor="w", pady=(6, 0))
         ttk.Button(wi, text="Refresh", command=self.refresh_whatif).pack(anchor="w", pady=(6, 0))
+        fo, fi = self._box(root, "FIND A CHEAPER TARGET")
+        fo.grid(row=4, column=0, sticky="ew", pady=(0, 12))
+        top = tk.Frame(fi, bg=CARD)
+        top.pack(fill="x")
+        tk.Label(top, text="Most chaos I want to spend per map that passes:", bg=CARD, fg=TEXT,
+                 font=("Segoe UI", 10)).pack(side="left")
+        self.ct_budget = tk.StringVar(value="100")
+        ttk.Spinbox(top, textvariable=self.ct_budget, from_=5, to=100000, increment=25, width=8).pack(
+            side="left", padx=8)
+        ttk.Button(top, text="Find", command=self.find_cheaper).pack(side="left")
+        self.ct_box = tk.Frame(fi, bg=CARD)
+        self.ct_box.pack(fill="x", pady=(8, 0))
+        self.ct_note = ttk.Label(fi, style="Muted.TLabel", wraplength=760, justify="left",
+                                 text="Keeps your Want / Avoid and counts, and looks for the highest stat minimums that "
+                                      "still fit the budget, counted on your saved maps. Change the minimums in the "
+                                      "Regex builder to use one.")
+        self.ct_note.pack(anchor="w", pady=(6, 0))
         ro, ri = self._box(root, "MATCHES THIS RUN")
-        ro.grid(row=4, column=0, sticky="ew")
+        ro.grid(row=5, column=0, sticky="ew")
         self.recent = ttk.Label(ri, text="No matches yet.", style="Muted.TLabel", justify="left")
         self.recent.pack(anchor="w")
         app.tabs.bind("<<NotebookTabChanged>>", self._tab_changed, add="+")
@@ -16847,6 +16907,55 @@ class DashboardTab(ttk.Frame):
             cv.create_line(*pts, fill=GREEN, width=2)
         self.chart_note.config(text=(f"Found {matches}; expected about {exp_end:.1f} at 1 in {one:,.0f} chaos."
                                      if one else f"Found {matches}. Set odds on the Map chaos tab to see the expected line."))
+
+    def find_cheaper(self):
+        try:
+            budget = float(self.ct_budget.get())
+            cond = self.app.map_conditions()
+        except Exception:
+            self.ct_note.config(text="Type a number of chaos orbs.")
+            return
+        for wdg in self.ct_box.winfo_children():
+            wdg.destroy()
+        self.ct_note.config(text="Searching your saved maps...")
+
+        def work():
+            try:
+                rows = tier_rows(cond["tier"])
+                if len(rows) < 60:
+                    out, n, note = [], len(rows), f"Needs at least 60 saved {cond['tier']} maps; {len(rows)} so far."
+                elif not cond["nums"]:
+                    out, n, note = [], len(rows), "Set at least one stat minimum in the Regex builder first."
+                else:
+                    out, n = cheaper_targets(rows, cond, budget)
+                    if not out:
+                        note = "None of your saved maps pass these Want / Avoid settings at any minimum."
+                    elif out[0].get("over"):
+                        note = (f"Nothing fits {budget:,.0f} chaos while keeping your Want / Avoid. The cheapest "
+                                f"options are shown; loosen Want / Avoid or raise the budget.")
+                    else:
+                        note = (f"Counted on {n:,} of your {cond['tier']} maps. Strictest options first; options "
+                                f"with fewer than 5 matches are left out.")
+            except Exception as exc:
+                out, n, note = [], 0, f"Could not search: {exc}"
+            self.after(0, lambda: self._show_cheaper(out, note, cond))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_cheaper(self, out, note, cond):
+        for wdg in self.ct_box.winfo_children():
+            wdg.destroy()
+        join = "  or  " if cond.get("nums_or") else "  and  "
+        for o in out:
+            row = tk.Frame(self.ct_box, bg=CARD)
+            row.pack(fill="x", pady=2)
+            parts = [f"{k} {v}+" for k, v in o["mins"].items() if v]
+            off = [k for k, v in o["mins"].items() if not v]
+            text = join.join(parts) + (f"   (no {', '.join(off)} minimum)" if off else "")
+            tk.Label(row, text=text, bg=CARD, fg=RED if o.get("over") else TEXT, font=("Segoe UI", 10)).pack(
+                side="left")
+            tk.Label(row, text=f"1 in {o['per']:,.0f}   ({o['hits']} matches)", bg=CARD, fg=MUTED,
+                     font=("Segoe UI", 9)).pack(side="right")
+        self.ct_note.config(text=note)
 
     def refresh_whatif(self):
         self._wi_gen += 1
