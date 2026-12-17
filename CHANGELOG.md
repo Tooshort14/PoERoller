@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.8
 
 - Dashboard: "Find a cheaper target". Type the most chaos you want to spend per map that passes, and it lists the highest stat minimums that still fit, counted on your saved maps. Your Want / Avoid and counts stay the same.
 - Phone alerts (Settings): paste a Discord webhook or an ntfy.sh address to get a message for every map match and when a run ends. A short sound now also plays for each match in whole-inventory mode.
