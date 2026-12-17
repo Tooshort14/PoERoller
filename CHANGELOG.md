@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Phone alerts (Settings): paste a Discord webhook or an ntfy.sh address to get a message for every map match and when a run ends. A short sound now also plays for each match in whole-inventory mode.
+
 ## 1.3.7
 
 - Menu on the left: the sections are listed down the left side instead of tabs along the top. Settings has a switch to go back to tabs (applies after a restart).

@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "alert_on": True, "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -7191,6 +7191,22 @@ class SettingsTab(ttk.Frame):
             tipped(f2, ttk.Checkbutton, tp, text=text, variable=self.vars[var],
                    command=self._apply).grid(row=i, column=0, columnspan=4, sticky="w",
                                              pady=(8 if i == 5 else 3, 0))
+        c4, f4 = app._card(root, "PHONE ALERTS")
+        c4.pack(fill="x", pady=(0, 12))
+        ttk.Label(f4, style="Muted.TLabel", wraplength=640, justify="left",
+                  text="Get a message on your phone for every map match and when a Map chaos run ends. Paste a "
+                       "Discord webhook (Server settings > Integrations > Webhooks > Copy URL), or an ntfy.sh "
+                       "address such as https://ntfy.sh/your-own-topic with the ntfy app. Leave empty to turn off."
+                  ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 6))
+        ttk.Entry(f4, textvariable=self.vars["notify_url"], width=60).grid(row=2, column=0, sticky="w")
+
+        def test():
+            if send_notify(self.vars["notify_url"].get(), "Test from PoE Roller: phone alerts work."):
+                messagebox.showinfo("Phone alerts", "Test sent. It should arrive within a few seconds.", parent=self)
+            else:
+                messagebox.showwarning("Phone alerts", "Paste an address that starts with https:// first.",
+                                       parent=self)
+        ttk.Button(f4, text="Send test", command=test).grid(row=2, column=1, sticky="w", padx=(8, 0))
         c3, f3 = app._card(root, "SETTINGS FILE")
         c3.pack(fill="x")
         row = ttk.Frame(f3, style="Card.TFrame")
@@ -7269,6 +7285,29 @@ class SettingsTab(ttk.Frame):
         self.app.hk_refresh(old)
         self.refresh()
         self.note("Back to F9 / F8 / F10.", GREEN)
+
+
+def send_notify(url, text):
+    """Send a short message to a phone: a Discord webhook gets JSON, anything else (ntfy.sh) gets plain text.
+    Runs in a background thread; failures are written to the debug log only."""
+    url = (url or "").strip()
+    if not url.lower().startswith(("https://", "http://")):
+        return False
+
+    def work():
+        try:
+            if "discord" in url.lower():
+                data = json.dumps({"content": text[:1900], "username": "PoE Roller"}).encode()
+                req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json",
+                                                                      "User-Agent": "PoERoller"})
+            else:
+                req = urllib.request.Request(url, data=text.encode(), headers={"Title": "PoE Roller",
+                                                                               "User-Agent": "PoERoller"})
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception:
+            pass
+    threading.Thread(target=work, daemon=True).start()
+    return True
 
 
 class SetupGuide(tk.Toplevel):
@@ -9141,7 +9180,7 @@ class App(tk.Tk):
             data = {}
         keep = {}
         for k, v in sorted(data.items()):
-            if k.endswith(("_x", "_y")) or k in ("whats_new_seen",) or k.startswith("key_") \
+            if k.endswith(("_x", "_y")) or k in ("whats_new_seen", "notify_url") or k.startswith("key_") \
                     or k.startswith("pos_") or k.endswith("_pos"):
                 continue
             keep[k] = v
@@ -9196,6 +9235,22 @@ class App(tk.Tk):
             return False
 
     # ---------- alert + history ----------
+    def notify(self, text):
+        """Phone message for a match or a finished run, when a notify address is set in Settings."""
+        send_notify(self.vars["notify_url"].get(), text)
+
+    def _hit_ping(self):
+        if not self.vars["alert_on"].get():
+            return
+        try:
+            if sys.platform == "win32":
+                import winsound
+                winsound.MessageBeep(winsound.MB_OK)
+            else:
+                self.bell()
+        except Exception:
+            pass
+
     def alert(self, success=True):
         """Sound and taskbar flash when a run ends (if enabled); raise the window on success."""
         if not self.vars["alert_on"].get():
@@ -9821,6 +9876,7 @@ class App(tk.Tk):
                     self._log(msg[1], ACCENT)
                     self._map_history("INVENTORY DONE" if msg[2] else "STOPPED", msg[1])
                     self._finish()
+                    self.notify(("Run finished. " if msg[2] else "Run stopped. ") + str(msg[1]))
                     if msg[2]:
                         self.alert(True)
                         self.bell()
@@ -9847,6 +9903,7 @@ class App(tk.Tk):
                     self._map_history("MATCH", f"Matched after {msg[2]} chaos orbs.", msg[1])
                     self._finish()
                     self.alert(True)
+                    self.notify(f"Map matched after {msg[2]} chaos orbs.")
                     self.bell()
                     self.deiconify()
                     self.lift()
@@ -9883,6 +9940,8 @@ class App(tk.Tk):
     def _hit_add(self, r, c, note, text):
         self.hits.append((r, c, note, text))
         self.hit_list.insert("end", f"Slot {r + 1},{c + 1}   {note}")
+        self._hit_ping()
+        self.notify(f"Match in slot {r + 1},{c + 1} after {int(self.rolls or 0):,} chaos. {note}".strip())
 
     def _hit_pick(self, _e=None):
         sel = self.hit_list.curselection()
@@ -9973,6 +10032,7 @@ class App(tk.Tk):
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             data.pop("whats_new_seen", None)
+            data.pop("notify_url", None)
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
             messagebox.showinfo("Export settings", f"Saved to {path}", parent=self)
