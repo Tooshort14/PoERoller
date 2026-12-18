@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -469,10 +469,10 @@ NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan"
                 ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
              "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
-             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Settings": "\u2699"}
+             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Search regex": "\u2315", "Settings": "\u2699"}
 NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Map tracker": "roll", "Alteration crafting": "craft",
              "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
-             "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Settings": "bottom"}
+             "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Search regex": "tools", "Settings": "bottom"}
 
 
 def sec_color(sec):
@@ -7160,6 +7160,59 @@ class EssenceOddsWindow(HortiOddsWindow):
 
 class SettingsTab(ttk.Frame):
     """Keyboard shortcuts and the options every tab shares."""
+
+    @staticmethod
+    def _profiles():
+        try:
+            return sorted(f[:-5] for f in os.listdir(PROFILE_DIR) if f.endswith(".json"))
+        except OSError:
+            return []
+
+    def _prof_save(self):
+        name = simpledialog.askstring("Save profile", "Name for these settings (for example the character):",
+                                      parent=self)
+        name = re.sub(r"[^\w .-]", "", str(name or "")).strip()
+        if not name:
+            return
+        self.app._save_config(quiet=True)
+        try:
+            os.makedirs(PROFILE_DIR, exist_ok=True)
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            data.pop("notify_url", None)
+            with open(os.path.join(PROFILE_DIR, name + ".json"), "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=1)
+        except Exception as e:
+            messagebox.showerror("Profiles", f"Could not save: {e}", parent=self)
+            return
+        self.prof_cb.config(values=self._profiles())
+        self.prof_var.set(name)
+
+    def _prof_load(self):
+        name = self.prof_var.get()
+        if not name:
+            return
+        if self.app.any_busy() or self.app.run_active:
+            messagebox.showinfo("Profiles", "Stop the current run first.", parent=self)
+            return
+        try:
+            with open(os.path.join(PROFILE_DIR, name + ".json"), "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as e:
+            messagebox.showerror("Profiles", f"Could not read it: {e}", parent=self)
+            return
+        n = self.app.apply_imported_settings(data, True)
+        self.note(f"Loaded profile '{name}' ({n} settings).", GREEN)
+
+    def _prof_delete(self):
+        name = self.prof_var.get()
+        if name and messagebox.askyesno("Profiles", f"Delete the profile '{name}'?", parent=self):
+            try:
+                os.remove(os.path.join(PROFILE_DIR, name + ".json"))
+            except OSError:
+                pass
+            self.prof_cb.config(values=self._profiles())
+            self.prof_var.set("")
     ACTIONS = (("start", "Start", "Starts the run on the tab you are looking at."),
                ("stop", "Stop", "Stops any run, from any window."),
                ("pause", "Pause / Resume", "Pauses and resumes the run on the tab you are looking at."))
@@ -7336,6 +7389,21 @@ class SettingsTab(ttk.Frame):
                 messagebox.showwarning("Phone alerts", "Paste an address that starts with https:// first.",
                                        parent=self)
         ttk.Button(f4, text="Send test", command=test).grid(row=2, column=1, sticky="w", padx=(8, 0))
+        ttk.Checkbutton(f4, text="Take orders from the phone (ntfy only): reply stop, pause, resume or status",
+                        variable=self.vars["phone_control"]).grid(row=3, column=0, columnspan=3, sticky="w",
+                                                                  pady=(8, 0))
+        cP, fP = app._card(root, "PROFILES")
+        cP.pack(fill="x", pady=(0, 12))
+        ttk.Label(fP, style="Muted.TLabel", wraplength=640, justify="left",
+                  text="Keep a set of settings per character or league (positions, regexes, targets) and switch "
+                       "between them.").grid(row=1, column=0, columnspan=5, sticky="w", pady=(0, 8))
+        self.prof_var = tk.StringVar()
+        self.prof_cb = ttk.Combobox(fP, textvariable=self.prof_var, values=self._profiles(), width=24,
+                                    state="readonly")
+        self.prof_cb.grid(row=2, column=0, sticky="w")
+        for i, (text, cmd) in enumerate((("Load", self._prof_load), ("Save as...", self._prof_save),
+                                         ("Delete", self._prof_delete)), 1):
+            ttk.Button(fP, text=text, command=cmd).grid(row=2, column=i, padx=(8, 0))
         c3, f3 = app._card(root, "SETTINGS FILE")
         c3.pack(fill="x")
         row = ttk.Frame(f3, style="Card.TFrame")
@@ -7792,6 +7860,7 @@ class App(tk.Tk):
         self.overlay = Overlay(self)
         self._log_gen = 0
         self.log_restart()
+        threading.Thread(target=self._phone_watch, daemon=True).start()
         self.attributes("-topmost", self.vars["on_top"].get())
 
         # global F8 stop
@@ -8422,6 +8491,8 @@ class App(tk.Tk):
         self._sec = "tools"
         self.hotkeys_tab = HotkeysTab(self.tabs, self)
         self.tabs.add(self.hotkeys_tab, text="  Hotkeys  ")
+        self.library = LibraryTab(self.tabs, self)
+        self.tabs.add(self.library, text="  Search regex  ")
         self._sec = "bottom"
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
@@ -9588,6 +9659,11 @@ class App(tk.Tk):
             if game_in_focus():
                 self.price_check()
             return
+        if name == "regex":
+            rx = getattr(self, "lib_regex", "")
+            if rx and game_in_focus() and not self.run_active:
+                threading.Thread(target=paste_search, args=(rx,), daemon=True).start()
+            return
         if name.startswith("chat"):
             cmd = str(self.vars[name + "_cmd"].get() or "").strip()
             if cmd and game_in_focus() and not self.run_active:
@@ -9730,6 +9806,45 @@ class App(tk.Tk):
             if self.vars["pause_on_whisper"].get() and self.pause_all():
                 self.overlay.popup(f"Paused: whisper from {ev.get('who', '')}", [(ev.get("msg", "")[:160], TEXT)],
                                    ACCENT, secs=10)
+
+    def _phone_watch(self):
+        """Reply 'stop', 'pause', 'resume' or 'status' in the ntfy app to control a run from the phone."""
+        since = int(time.time())
+        while True:
+            time.sleep(10)
+            try:
+                topic = ntfy_topic(self.vars["notify_url"].get())
+                if not topic or not self.vars["phone_control"].get():
+                    continue
+                req = urllib.request.Request(f"{topic[0]}/{topic[1]}/json?poll=1&since={since}",
+                                             headers={"User-Agent": "PoERoller"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    lines = r.read().decode("utf-8", errors="replace").splitlines()
+                for ts, word in ntfy_commands(lines, since):
+                    since = max(since, ts)
+                    self.q.put(("phone", word))
+            except Exception:
+                pass
+
+    def phone_command(self, word):
+        busy = self.run_active or self.any_busy()
+        if word == "stop":
+            self.stop_event.set()
+            self.notify("Stopped from your phone." if busy else "Nothing was running.")
+        elif word == "pause":
+            self.notify("Paused from your phone." if self.pause_all() else "Nothing to pause.")
+        elif word == "resume":
+            if self.pause_event.is_set():
+                self._active_runner().toggle_pause() if not self.run_active else self.toggle_pause()
+                self.notify("Resumed from your phone.")
+            else:
+                self.notify("Nothing was paused.")
+        elif word == "status":
+            if busy:
+                self.notify(f"Running: {int(self.rolls or 0):,} chaos used, {len(self.hits)} matches."
+                            + (" Paused." if self.pause_event.is_set() else ""))
+            else:
+                self.notify("Nothing is running.")
 
     def pause_all(self):
         """Pause every run that is going. True if something was paused."""
@@ -10388,6 +10503,8 @@ class App(tk.Tk):
                     self._price_result(msg[1])
                 elif kind == "log_ev":
                     self._log_event(msg[1])
+                elif kind == "phone":
+                    self.phone_command(msg[1])
                 elif kind == "update_found":
                     self._show_update(msg[1])
                 elif kind == "update_progress":
@@ -18140,6 +18257,146 @@ class TrackerTab(ttk.Frame):
         self.after(1000, self._tick)
 
 
+PROFILE_DIR = os.path.join(DATA_DIR, "profiles")
+REGEX_LIBRARY = (
+    ("Sockets", "Any 3 linked sockets", "\\w-\\w-\\w"),
+    ("Sockets", "Any 4 linked sockets", "\\w-\\w-\\w-\\w"),
+    ("Sockets", "Red, green and blue linked (chromatic recipe)", "r-g-b|r-b-g|g-r-b|g-b-r|b-r-g|b-g-r"),
+    ("Sockets", "Two blue linked", "b-b"),
+    ("Sockets", "Two red linked", "r-r"),
+    ("Sockets", "Two green linked", "g-g"),
+    ("Items", "Movement speed", "movement speed"),
+    ("Items", "Unidentified", "unidentified"),
+    ("Items", "Corrupted", "corrupted"),
+    ("Items", "Fractured", "fractured"),
+    ("Items", "Synthesised", "synthesised"),
+    ("Items", "Influenced (any)", "shaper|elder|crusader|redeemer|hunter|warlord"),
+    ("Items", "Item level 86 or more", "item level: (8[6-9]|9\\d|100)"),
+    ("Items", "Item level 84 or more", "item level: (8[4-9]|9\\d|100)"),
+    ("Items", "Quality 20%", "quality: \\+20%"),
+    ("Maps", "Tier 16 maps", "tier: 16"),
+    ("Maps", "Rare maps", "rarity: rare"),
+    ("Maps", "Corrupted maps", "corrupted"),
+    ("Gems", "Awakened gems", "awakened"),
+    ("Gems", "Level 20 or more gems", "level: (2\\d)"),
+)
+
+
+class LibraryTab(ttk.Frame):
+    """Ready-made stash searches plus your own saved regexes: copy one, or paste it into the game with one key."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, sticky="w", pady=(0, 14))
+        sec_label(hd, "tools").pack(anchor="w")
+        ttk.Label(hd, text="Search regex", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+                  text="Searches for the stash and vendor search box. Pick one, then press the paste key in the game: "
+                       "it opens the search box and pastes it (the same as Ctrl+F, Ctrl+V).").pack(anchor="w")
+        c1, f1 = app._card(root, "LIBRARY")
+        c1.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        f1.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(f1, columns=("group", "name", "rx"), show="headings", height=14)
+        for c, t, w in (("group", "Kind", 110), ("name", "Search", 330), ("rx", "Regex", 420)):
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=w, anchor="w")
+        self.tree.grid(row=1, column=0, sticky="ew")
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._sel())
+        self.tree.bind("<Double-1>", lambda e: self._copy())
+        bar = tk.Frame(f1, bg=CARD)
+        bar.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        ttk.Button(bar, text="Copy", style="Accent.TButton", command=self._copy).pack(side="left")
+        ttk.Button(bar, text="Refresh my saved regexes", command=self.fill).pack(side="left", padx=(8, 0))
+        tk.Label(bar, text="Paste key", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left", padx=(24, 6))
+        self.key_lbl = tk.Label(bar, text="", bg=FIELD, fg=ACCENT, width=8, pady=3, font=("Segoe UI Semibold", 10))
+        self.key_lbl.pack(side="left")
+        ttk.Button(bar, text="Set key", command=lambda: app.xhk_capture("regex", self.refresh)).pack(side="left",
+                                                                                                   padx=(6, 0))
+        self.note = ttk.Label(f1, text="", style="Muted.TLabel")
+        self.note.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.items = []
+        self.fill()
+        self.refresh()
+
+    def fill(self):
+        self.tree.delete(*self.tree.get_children())
+        own = [("My map regex", n, rx) for n, rx in getattr(self.app, "presets", []) if rx and rx.strip()]
+        self.items = own + list(REGEX_LIBRARY)
+        for i, (g, n, rx) in enumerate(self.items):
+            self.tree.insert("", "end", iid=str(i), values=(g, n, rx.replace("\n", " ")))
+
+    def refresh(self, note=None):
+        self.key_lbl.config(text=hk_show(self.app.xhk.get("regex", "")) or "-")
+        if note:
+            self.note.config(text=note)
+
+    def _sel(self):
+        s = self.tree.selection()
+        if s:
+            g, n, rx = self.items[int(s[0])]
+            self.app.lib_regex = rx.replace("\n", " ")
+            k = hk_show(self.app.xhk.get("regex", ""))
+            self.note.config(text=f"Selected: {n}" + (f". Press {k} in the game to paste it." if k else
+                                                      ". Set a paste key to paste it from the game."))
+
+    def _copy(self):
+        rx = getattr(self.app, "lib_regex", "")
+        if rx:
+            self.app.clipboard_clear()
+            self.app.clipboard_append(rx)
+            self.note.config(text="Copied. In the game: Ctrl+F, then Ctrl+V.")
+
+
+def paste_search(text):
+    """Open the game's search box (Ctrl+F), replace what is there, paste. Local only: nothing goes to the server."""
+    old = None
+    try:
+        old = pyperclip.paste()
+    except Exception:
+        pass
+    pyperclip.copy(text)
+    pyautogui.hotkey("ctrl", "f")
+    time.sleep(0.05)
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.hotkey("ctrl", "v")
+    if old is not None:
+        time.sleep(0.05)
+        try:
+            pyperclip.copy(old)
+        except Exception:
+            pass
+
+
+def ntfy_topic(url):
+    """'https://ntfy.sh/my-topic' -> ('https://ntfy.sh', 'my-topic'), or None for anything that is not ntfy."""
+    m = re.match(r"^(https?://[^/]*ntfy[^/]*)/([A-Za-z0-9_-]{1,64})/?$", str(url or "").strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def ntfy_commands(lines, since_ts):
+    """New phone commands from ntfy's JSON poll output: [(time, 'stop'|'pause'|'resume'|'status')].
+    Messages the app sent itself carry the title 'PoE Roller' and are skipped."""
+    out = []
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        if ev.get("event") != "message" or ev.get("title") == "PoE Roller" or int(ev.get("time", 0)) <= since_ts:
+            continue
+        word = str(ev.get("message", "")).strip().lower()
+        if word in ("stop", "pause", "resume", "status"):
+            out.append((int(ev["time"]), word))
+    return out
+
+
 class HotkeysTab(ttk.Frame):
     """One key, one chat command: /hideout, /exit and the like. Each key sends exactly one message."""
     N = 8
@@ -18207,6 +18464,7 @@ class HomeTab(ttk.Frame):
              ("Profit finder", "Which of your crafts make money"),
              ("Flip finder", "Bulk buy low, sell high"),
              ("Hotkeys", "One key, one chat command"),
+             ("Search regex", "Stash searches, pasted with one key"),
              ("Settings", "Overlay, phone alerts and options"))
 
     def __init__(self, parent, app):
