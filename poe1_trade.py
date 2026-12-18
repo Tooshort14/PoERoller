@@ -492,3 +492,65 @@ class TradeClient:
                 except (KeyError, TypeError, ValueError):
                     continue
         return out
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# finished-craft value (Craft planner / Profit finder)
+# ---------------------------------------------------------------------------------------------------------------
+def label_lines(label):
+    """A mod label from the craft data ('+(70-79) to maximum Life', hybrids split by ' / ' or new lines) as
+    lines at their lowest roll: ['+70 to maximum Life']."""
+    out = []
+    for part in re.split(r"\n| / ", str(label)):
+        part = part.strip()
+        if part:
+            out.append(re.sub(r"\((-?[\d.]+)-(-?[\d.]+)\)", r"\1", part))
+    return out
+
+
+def finished_query(base, cls, wanted, need, index, status="securable", ilvl=0):
+    """Trade query for a finished rare: the base, and `need` of the wanted stats. wanted = [[mod label, ...] per
+    wanted stat]; each stat is searched at the lowest roll of the lowest matching tier. Returns
+    (query, stats found, stats missing)."""
+    local = cls in ARMOUR_CLASSES or is_weapon(cls or "")
+    groups, found, missing = [], [], []
+    for labels in wanted:
+        best = {}
+        plain = [l for l in labels if " / " not in l and "\n" not in l]
+        hybrid = [l for l in labels if l not in plain]
+        for group_labels, only_new in ((plain, False), (hybrid, True)):
+            seen_now = set(best)
+            for lab in group_labels:
+                for line in label_lines(lab):
+                    ids = index.find(line, "explicit", local)
+                    v = line_value(line)
+                    for i in ids:
+                        if only_new and i in seen_now:
+                            continue          # a hybrid's smaller roll must not lower a plain mod's minimum
+                        if i not in best or (v is not None and (best[i] is None or v < best[i])):
+                            best[i] = v
+        if not best:
+            missing.append(labels[0] if labels else "?")
+            continue
+        found.append(labels[0])
+        groups.append([dict({"id": i, "disabled": False},
+                            **({"value": {"min": int(v) if v >= 1 else v}} if v and v > 0 else {}))
+                       for i, v in best.items()])
+    stats = []
+    need = max(1, min(int(need or len(groups)), len(groups))) if groups else 0
+    if groups and need >= len(groups):
+        stats = [{"type": "count", "value": {"min": 1}, "filters": g} for g in groups]
+    elif groups:
+        stats = [{"type": "count", "value": {"min": need}, "filters": [f for g in groups for f in g]}]
+    q = {"query": {"status": {"option": status}, "stats": stats,
+                   "filters": {"type_filters": {"filters": {"rarity": {"option": "nonunique"}}},
+                               "misc_filters": {"filters": {"corrupted": {"option": "false"}}}}},
+         "sort": {"price": "asc"}}
+    if base:
+        q["query"]["type"] = base
+    cat = CATEGORY.get(cls or "")
+    if cat:
+        q["query"]["filters"]["type_filters"]["filters"]["category"] = {"option": cat}
+    if ilvl:
+        q["query"]["filters"]["misc_filters"]["filters"]["ilvl"] = {"min": int(ilvl)}
+    return q, found, missing

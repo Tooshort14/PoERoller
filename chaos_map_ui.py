@@ -469,10 +469,10 @@ NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan"
                 ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
              "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
-             "Recombinator": "\u21c4", "Price check": "\u25c6", "Hotkeys": "\u2328", "Settings": "\u2699"}
+             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Hotkeys": "\u2328", "Settings": "\u2699"}
 NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Alteration crafting": "craft",
              "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
-             "Price check": "market", "Hotkeys": "tools", "Settings": "bottom"}
+             "Price check": "market", "Profit finder": "market", "Hotkeys": "tools", "Settings": "bottom"}
 
 
 def sec_color(sec):
@@ -8409,6 +8409,8 @@ class App(tk.Tk):
         self._sec = "market"
         self.price = PriceTab(self.tabs, self)
         self.tabs.add(self.price, text="  Price check  ")
+        self.profit = ProfitTab(self.tabs, self)
+        self.tabs.add(self.profit, text="  Profit finder  ")
         self._sec = "tools"
         self.hotkeys_tab = HotkeysTab(self.tabs, self)
         self.tabs.add(self.hotkeys_tab, text="  Hotkeys  ")
@@ -9674,6 +9676,35 @@ class App(tk.Tk):
         else:
             self.overlay.popup(res.get("name", ""), [("No listings like it.", MUTED)], MUTED, secs=8,
                                link=res.get("link"))
+
+    def craft_value(self, spec, done):
+        """Price a finished craft (spec from PlannerTab.craft_spec) on the trade site; done(row) on the UI thread."""
+        status = STATUS_OPTIONS.get(self.vars["pc_status"].get(), "securable")
+
+        def work():
+            row = dict(spec)
+            row["t"] = time.strftime("%Y-%m-%d %H:%M")
+            try:
+                with self._trade_lock:
+                    if self._stat_index is None:
+                        self._stat_index = TR.StatIndex(TR.load_stats(TRADE_STATS_FILE, version=APP_VERSION))
+                    league = self._league()
+                    rates = self._currency_rates(league)
+                    q, found, missing = TR.finished_query(spec["base"], spec["cls"], spec["wanted"], spec["need"],
+                                                          self._stat_index, status, spec.get("ilvl") or 0)
+                    row["link"] = TR.search_page(q, league)
+                    row["missing"] = missing
+                    total, prices, _sid = self.trade.search(q, league)
+                s_ = TR.price_summary([TR.to_chaos(p, rates) for p in prices])
+                row["listed"] = total
+                row["value"] = s_["low"] if s_ else None
+                row["divine"] = rates.get("Divine Orb")
+            except TR.RateLimited as e:
+                row["error"] = f"Trade site: {e}"
+            except Exception as e:
+                row["error"] = f"Price check failed: {e}"
+            self.after(0, lambda: done(row))
+        threading.Thread(target=work, daemon=True).start()
 
     def hud_rows(self):
         """Lines for the status panel over the game (empty = hide it)."""
@@ -17524,6 +17555,159 @@ class PriceTab(ttk.Frame):
         self._fill_hist()
 
 
+PROFIT_FILE = os.path.join(DATA_DIR, "profit_list.json")
+
+
+class ProfitTab(ttk.Frame):
+    """Crafts you priced in the Craft planner: cost to make against what they sell for, best profit first."""
+    COLS = (("item", "Item", 250), ("stats", "Stats", 70), ("cost", "Costs", 90), ("value", "Sells for", 90),
+            ("profit", "Profit", 90), ("listed", "Listed", 60), ("t", "Checked", 110))
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, sticky="w", pady=(0, 14))
+        sec_label(hd, "market").pack(anchor="w")
+        ttk.Label(hd, text="Profit finder", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+                  text="Every craft you price in the Craft planner ('What does it sell for?') lands here: its average "
+                       "cost against what the same item sells for now. Recheck to refresh the prices.").pack(anchor="w")
+        c1, f1 = app._card(root, "YOUR CRAFTS")
+        c1.grid(row=1, column=0, sticky="ew")
+        f1.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(f1, columns=[c for c, _t, _w in self.COLS], show="headings", height=12)
+        for c, t, w in self.COLS:
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=w, anchor="w" if c in ("item", "t") else "e")
+        self.tree.grid(row=1, column=0, sticky="ew")
+        self.tree.tag_configure("win", foreground=GREEN)
+        self.tree.tag_configure("loss", foreground=RED)
+        bar = tk.Frame(f1, bg=CARD)
+        bar.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        self.recheck_btn = ttk.Button(bar, text="Recheck all prices", style="Accent.TButton", command=self.recheck)
+        self.recheck_btn.pack(side="left")
+        for text, cmd in (("Open search", self._open), ("Use in Craft planner", self._load), ("Remove", self._remove)):
+            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(8, 0))
+        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.note.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.detail = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.detail.grid(row=4, column=0, sticky="w", pady=(4, 0))
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_detail())
+        self.rows = []
+        try:
+            with open(PROFIT_FILE, "r", encoding="utf-8") as f:
+                self.rows = [r for r in json.load(f) if isinstance(r, dict)]
+        except Exception:
+            self.rows = []
+        self._fill()
+
+    @staticmethod
+    def key(r):
+        return (r.get("cls"), r.get("base"), r.get("regex"), r.get("need"))
+
+    def add(self, row):
+        if row.get("error"):
+            return
+        self.rows = [r for r in self.rows if self.key(r) != self.key(row)] + [row]
+        self._save()
+        self._fill()
+
+    def _save(self):
+        try:
+            with open(PROFIT_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.rows[-200:], f)
+        except Exception:
+            pass
+
+    @staticmethod
+    def profit(r):
+        if r.get("value") is None or r.get("cost") is None:
+            return None
+        return r["value"] - r["cost"]
+
+    def _fill(self):
+        self.tree.delete(*self.tree.get_children())
+        rows = sorted(enumerate(self.rows), key=lambda x: -(self.profit(x[1]) if self.profit(x[1]) is not None
+                                                            else -1e12))
+        for i, r in rows:
+            pf = self.profit(r)
+            money = lambda c: "-" if c is None else f"{c:,.0f} c"
+            self.tree.insert("", "end", iid=str(i), tags=(("win" if pf >= 0 else "loss"),) if pf is not None else (),
+                             values=(f"{r.get('base', '')}  ({r.get('cls', '')})",
+                                     f"{r.get('need', 0)} of {len(r.get('wanted', []))}", money(r.get("cost")),
+                                     money(r.get("value")), money(pf), r.get("listed", ""), r.get("t", "")))
+        best = [r for r in self.rows if (self.profit(r) or 0) > 0]
+        self.note.config(text=(f"{len(best)} of {len(self.rows)} crafts make a profit at today's prices."
+                               if self.rows else "Nothing here yet. Price a craft in the Craft planner."))
+
+    def _sel(self):
+        s = self.tree.selection()
+        return self.rows[int(s[0])] if s else None
+
+    def _show_detail(self):
+        r = self._sel()
+        if not r:
+            return
+        stats = "; ".join(w[0] for w in r.get("wanted", []) if w)
+        self.detail.config(text=f"{r.get('how', '')}\nStats: {stats}"
+                                + (f"\nNot on the trade site's list: {'; '.join(r['missing'])}" if r.get("missing") else ""))
+
+    def _open(self):
+        r = self._sel()
+        if r and r.get("link"):
+            webbrowser.open(r["link"])
+
+    def _load(self):
+        r = self._sel()
+        if not r:
+            return
+        pl = self.app.planner
+        try:
+            pl.cls_var.set(r["cls"])
+            pl._load_class() if hasattr(pl, "_load_class") else None
+            self.app.vars["pl_regex"].set(r.get("regex", ""))
+            self.app.vars["pl_ilvl"].set(r.get("ilvl") or 84)
+        except Exception:
+            pass
+        self.app.tabs.select(pl)
+
+    def _remove(self):
+        s = self.tree.selection()
+        if s:
+            del self.rows[int(s[0])]
+            self._save()
+            self._fill()
+
+    def recheck(self):
+        if not self.rows:
+            return
+        self.recheck_btn.config(state="disabled")
+        todo = list(range(len(self.rows)))
+
+        def nxt(_row=None, i=None):
+            if i is not None and _row is not None and not _row.get("error"):
+                for k in ("value", "listed", "t", "link", "missing", "divine"):
+                    if k in _row:
+                        self.rows[i][k] = _row[k]
+            elif _row is not None and _row.get("error"):
+                self.note.config(text=_row["error"])
+            if not todo:
+                self._save()
+                self._fill()
+                self.recheck_btn.config(state="normal")
+                return
+            j = todo.pop(0)
+            self.note.config(text=f"Checking {len(self.rows) - len(todo)} of {len(self.rows)}...")
+            self.app.craft_value(self.rows[j], lambda row, j=j: nxt(row, j))
+        nxt()
+
+
 class HotkeysTab(ttk.Frame):
     """One key, one chat command: /hideout, /exit and the like. Each key sends exactly one message."""
     N = 8
@@ -17587,6 +17771,7 @@ class HomeTab(ttk.Frame):
              ("Craft planner", "The cheapest way to the stats you want"),
              ("Recombinator", "Odds of combining two items"),
              ("Price check", "What an item sells for, over the game"),
+             ("Profit finder", "Which of your crafts make money"),
              ("Hotkeys", "One key, one chat command"),
              ("Settings", "Overlay, phone alerts and options"))
 
@@ -18108,8 +18293,16 @@ class PlannerTab(ttk.Frame):
         ttk.Label(f4, text="League").grid(row=2, column=2, sticky="w", pady=(8, 0))
         ttk.Entry(f4, textvariable=v["c_price_league"], width=16).grid(row=2, column=3, sticky="w", padx=(8, 0),
                                                                        pady=(8, 0))
-        self.go = ttk.Button(root, text="Find the best way", style="Accent.TButton", command=self._plan)
-        self.go.grid(row=6, column=0, sticky="w", pady=(0, 6))
+        gobar = tk.Frame(root, bg=BG)
+        gobar.grid(row=6, column=0, sticky="w", pady=(0, 6))
+        self.go = ttk.Button(gobar, text="Find the best way", style="Accent.TButton", command=self._plan)
+        self.go.pack(side="left")
+        self.worth_btn = ttk.Button(gobar, text="What does it sell for?", command=self._worth, state="disabled")
+        self.worth_btn.pack(side="left", padx=(8, 0))
+        Tooltip(self.worth_btn, "Searches the trade site for this base with your wanted stats and compares the "
+                                "price with the cost above. Adds it to the Profit finder.")
+        self.worth_lbl = tk.Label(gobar, text="", bg=BG, fg=MUTED, font=("Segoe UI Semibold", 10))
+        self.worth_lbl.pack(side="left", padx=(10, 0))
         self.status = ttk.Label(root, text="", style="Muted.TLabel", wraplength=760, justify="left")
         self.status.grid(row=7, column=0, sticky="w")
         c5, f5 = app._card(root, "RESULT")
@@ -18465,6 +18658,8 @@ class PlannerTab(ttk.Frame):
             return
         pool, label, cn, vi = self._state()
         sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
+        self._details = details
+        self._best_exp = None
         if not self.vars["pl_regex"].get().strip():
             self.big.config(text="Type the stats you want")
             have_txt = "; ".join(label(pool.by_group[g]) for g in self.have if g in pool.by_group)
@@ -18615,6 +18810,44 @@ class PlannerTab(ttk.Frame):
             out.append((f"   Without it: {base}, {fx['base_p'] * 100:.3g}% per attempt. The fix-up uses {orbs}.", "m"))
         return out
 
+    def craft_spec(self):
+        """What the Profit finder needs to price this craft again later."""
+        base = str(self.base_var.get()).split("  (")[0].strip()
+        wanted = [labs for term, labs in (getattr(self, "_details", None) or []) if labs and not term.startswith("!")]
+        try:
+            ilvl = int(self.vars["pl_ilvl"].get())
+        except Exception:
+            ilvl = 0
+        return {"cls": self.cls_var.get(), "base": base, "ilvl": ilvl, "wanted": wanted,
+                "need": getattr(self, "_need", None) or len(wanted), "cost": getattr(self, "_best_exp", None),
+                "how": getattr(self, "_best_title", ""), "regex": self.vars["pl_regex"].get()}
+
+    def _worth(self):
+        spec = self.craft_spec()
+        if not spec["wanted"]:
+            self.worth_lbl.config(text="Find the best way first.", fg=MUTED)
+            return
+        self.worth_lbl.config(text="Checking the trade site...", fg=MUTED)
+        self.worth_btn.config(state="disabled")
+
+        def done(row):
+            self.worth_btn.config(state="normal")
+            if row.get("error"):
+                self.worth_lbl.config(text=row["error"], fg=RED)
+                return
+            val, cost = row.get("value"), row.get("cost")
+            if val is None:
+                self.worth_lbl.config(text="None listed like it.", fg=MUTED)
+            elif cost is None:
+                self.worth_lbl.config(text=f"Sells for about {val:,.0f} chaos.", fg=GREEN)
+            else:
+                pf = val - cost
+                self.worth_lbl.config(text=f"Sells for ~{val:,.0f}c, costs ~{cost:,.0f}c: "
+                                           f"{'profit' if pf >= 0 else 'loss'} ~{abs(pf):,.0f}c",
+                                      fg=GREEN if pf >= 0 else RED)
+            self.app.profit.add(row)
+        self.app.craft_value(spec, done)
+
     def _render(self, opts, job):
         pr = self._prices
         lines = []
@@ -18632,6 +18865,14 @@ class PlannerTab(ttk.Frame):
         verb = {"Fossil": "Use fossils. ", "Chaos Orbs": "Just use Chaos Orbs. ", "Horticrafting": "Use Horticrafting: ",
                 "Essence": "Use the essence: ", "Fracture route": "", "Influence Exalt": "Use the influence orb: "}[best["cat"]]
         self.big.config(text=f"Your best bet: {verb}{best['title']}")
+        self._best_exp = best["exp"]
+        self._best_title = f"{best['cat']}: {best['title']}"
+        self._need = job.get("need")
+        try:
+            self.worth_btn.config(state="normal")
+            self.worth_lbl.config(text="")
+        except Exception:
+            pass
         if job.get("frac"):
             lines.append((f"Starting from your item with \"{job['labels'].get(job['frac'], 'a mod')}\" fractured "
                           f"(it stays through rerolls).", "g"))

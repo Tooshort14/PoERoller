@@ -150,4 +150,15 @@ total, prices, sid = tc.search({"query": {}}, "Keepers")
 check(total == 33 and len(prices) == 2 and sid == "Q1", "client search")
 check(calls[0].endswith("/search/Keepers") and "fetch/a,b?query=Q1" in calls[1], f"urls {calls}")
 check(tc.wait_until >= 110, "rate limit honoured")
+# finished craft query
+q, found, missing = T.finished_query("Amethyst Ring", "Rings", [["+(70-79) to maximum Life", "+(80-89) to maximum Life"],
+                                                               ["+(42-45)% to Fire Resistance"], ["Nonsense stat (1-2)"]], 2, idx)
+check(missing == ["Nonsense stat (1-2)"] and len(found) == 2, f"finished found {found} {missing}")
+grp = q["query"]["stats"]
+check(len(grp) == 2 and grp[0]["filters"][0]["value"]["min"] == 70, f"finished groups {grp}")
+check(q["query"]["type"] == "Amethyst Ring" and q["query"]["filters"]["type_filters"]["filters"]["category"]["option"] == "accessory.ring", "finished base")
+q2, _f, _m = T.finished_query("Amethyst Ring", "Rings", [["+(70-79) to maximum Life"], ["+(42-45)% to Fire Resistance"]], 1, idx)
+check(q2["query"]["stats"][0]["value"]["min"] == 1 and len(q2["query"]["stats"][0]["filters"]) == 2, "need 1 of 2")
+q3, _f, _m = T.finished_query("X", "Rings", [["+(80-89) to maximum Life", "+(10-19) to maximum Life / +(5-9)% to Fire Resistance"]], 1, idx)
+check(q3["query"]["stats"][0]["filters"][0]["value"]["min"] == 80, f"hybrid must not lower {q3['query']['stats']}")
 print("ALL PASSED")

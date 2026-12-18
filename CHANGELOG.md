@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Craft planner: "What does it sell for?" searches the trade site for your base with the wanted stats and compares it with the cost of the best method.
+- New Profit finder page: every craft you priced, cost against sell price, best profit first; Recheck all refreshes the prices.
 - Price check (new Market page): hover an item in the game and press F7. It searches the official trade site for the same item (total resistances and life added up, like buyers search) and shows the price over the game, plus a price for your Merchant's Tab. Public data only, no login.
 - Over the game: pop-ups next to the mouse and a status panel in a corner while something runs. They never take the keyboard from the game; the panel lets clicks through. Settings > Over the game.
 - Hotkeys page: up to 8 keys that each send one chat command (/hideout, /exit, @last ty...).
