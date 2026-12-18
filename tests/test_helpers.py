@@ -53,4 +53,13 @@ for g, n, rx in m.REGEX_LIBRARY:
         check(r.search(samples[n]), f"{n} should match {samples[n]}")
 check(not re.search(m.REGEX_LIBRARY[1][2], "Sockets: R-G-B B", re.I), "4-link must not match a 3-link")
 check(not re.search(dict((n, rx) for _g, n, rx in m.REGEX_LIBRARY)["Item level 86 or more"], "Item Level: 85", re.I), "ilvl 85")
+import tempfile
+m.CRAFT_RESULTS_FILE = os.path.join(tempfile.mkdtemp(), "r.jsonl")
+m.results_add("alt", '"life"', 400, 1)
+m.results_add("alt", '"life"', 600, 1)
+m.results_add("alt", '"other"', 50, 0)
+m.results_add("horti", '"life"', 0, 0)
+check(m.results_get("alt", '"life"') == (1000, 2), f"results {m.results_get('alt', chr(34) + 'life' + chr(34))}")
+check("1 in 500" in m.results_text(1000, 2, "Alterations"), m.results_text(1000, 2, "Alterations"))
+check("none in 50" in m.results_text(50, 0, "crafts"), "none")
 print("ALL PASSED")

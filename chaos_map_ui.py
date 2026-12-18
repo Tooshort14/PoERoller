@@ -2049,6 +2049,49 @@ class HistoryWindow(tk.Toplevel):
             self.reload()
 
 
+CRAFT_RESULTS_FILE = os.path.join(DATA_DIR, "craft_results.jsonl")
+
+
+def results_add(tab, key, tries, hits):
+    """Remember one finished crafting run: how many tries it took and how many items matched."""
+    if tries <= 0:
+        return
+    try:
+        with open(CRAFT_RESULTS_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"tab": tab, "key": key, "tries": int(tries), "hits": int(hits),
+                                "t": time.strftime("%Y-%m-%d %H:%M")}) + "\n")
+    except OSError:
+        pass
+
+
+def results_get(tab, key):
+    """(tries, hits) over every run you did with this exact target."""
+    tries = hits = 0
+    try:
+        with open(CRAFT_RESULTS_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("tab") == tab and r.get("key") == key:
+                    tries += int(r.get("tries", 0))
+                    hits += int(r.get("hits", 0))
+    except OSError:
+        pass
+    return tries, hits
+
+
+def results_text(tries, hits, unit):
+    if tries <= 0:
+        return ""
+    if hits:
+        lo, hi = wilson(hits, tries)
+        return (f"Your own results for this target: {hits} in {tries:,} {unit} (1 in {tries / hits:,.0f}; "
+                f"likely 1 in {1 / hi:,.0f} to 1 in {1 / lo:,.0f}).")
+    return f"Your own results for this target: none in {tries:,} {unit} so far."
+
+
 class CraftTab(ttk.Frame):
     """Crafting tab. Spams Alteration orbs on a magic item until the target regex matches, then
     stops or applies a follow-up (Augmentation, Regal, Annulment, Scouring...). Can work on one
@@ -3113,6 +3156,7 @@ class CraftTab(ttk.Frame):
                 self.vars["c_have_" + ("aug" if msg[1] == "augment" else msg[1])].set(str(msg[2]))
         elif kind == "hit":
             self._hit_add(msg[1], msg[2], msg[3], msg[4])
+            self._run_hits = getattr(self, "_run_hits", 0) + 1
         elif kind == "counts":
             self.counts = msg[1]
             self._show_counts(msg[1])
@@ -3148,6 +3192,16 @@ class CraftTab(ttk.Frame):
             hint = CRAFT_WHY.get(msg[2], "")
             self._set_status(msg[2], msg[3], msg[1] + (("\n" + hint) if hint else ""))
             self._log(msg[1], msg[3])
+            try:
+                key = str(self.vars["c_regex"].get()).strip()
+                hits = getattr(self, "_run_hits", 0) or (1 if msg[2] == "MATCH" else 0)
+                results_add("alt", key, int((self.counts or {}).get("alt", 0)), hits)
+                self._run_hits = 0
+                mine = results_text(*results_get("alt", key), "Alterations")
+                if mine:
+                    self._log(mine, BLUE)
+            except Exception:
+                pass
             if hint:
                 self._log("Next step: " + hint, MUTED)
             self._spend_stash()
@@ -5279,6 +5333,18 @@ class HortiTab(ttk.Frame):
         elif kind == "done":
             self._set_status(msg[2], msg[3], msg[1])
             self._log(msg[1], msg[3])
+            try:
+                ess = self.q_kind == "essence"
+                key = str(self.vars["e_regex" if ess else "h_regex"].get()).strip() + \
+                    ("" if ess else f"|craft {self.vars['h_craft'].get()}")
+                tries = getattr(self, "_ess_n", 0) if ess else int(getattr(self, "crafts", 0) or 0)
+                results_add(self.q_kind, key, tries, 1 if msg[2] == "MATCH" else 0)
+                mine = results_text(*results_get(self.q_kind, key),
+                                    ("Chaos Orbs" if self.vars["e_chaos"].get() else "essences") if ess else "crafts")
+                if mine:
+                    self._log(mine, BLUE)
+            except Exception:
+                pass
             self.start_btn.config(state="normal")
             self.stop_btn.config(state="disabled")
             self.pause_btn.config(state="disabled", text=hk_text("pause"))
@@ -5549,6 +5615,7 @@ class EssenceTab(HortiTab):
 
     def handle(self, msg):
         if msg[0] == "counts":
+            self._ess_n = int(msg[1] or 0)
             self.count_lbl.config(text=(f"Chaos Orbs: {msg[1]}" if self.vars["e_chaos"].get()
                                         else f"Essences: {msg[1]}   Scours: {msg[2]}"))
             return
@@ -9719,6 +9786,7 @@ class App(tk.Tk):
                     res = {"name": "No item", "error": "No item text came back. Hover an item in the game and try "
                                                        "again (it uses Ctrl+Alt+C)."}
                     raise StopIteration
+                res["vs"] = self.price.compare(item)
                 name = item["name"] if item["rarity"] in ("Rare", "Unique") else item["base"]
                 res["name"] = name if item["rarity"] != "Rare" else f"{item['name']} ({item['base']})"
                 with self._trade_lock:
@@ -9763,7 +9831,8 @@ class App(tk.Tk):
             self.overlay.popup(res.get("name", ""), [
                 (f"{TR.fmt_chaos(s['low'], div)}   ({res.get('total', 0):,} listed, cheapest "
                  f"{TR.fmt_chaos(s['min'], div)})", GREEN),
-                (f"Merchant's Tab: {TR.fmt_chaos(mp, div)}", ACCENT)], GREEN, link=res.get("link"))
+                (f"Merchant's Tab: {TR.fmt_chaos(mp, div)}", ACCENT)]
+                + ([(res["vs"], BLUE)] if res.get("vs") else []), GREEN, link=res.get("link"))
         else:
             self.overlay.popup(res.get("name", ""), [("No listings like it.", MUTED)], MUTED, secs=8,
                                link=res.get("link"))
@@ -17441,6 +17510,9 @@ class BaseCombo(SearchCombo):
 # Overlay over the game, price check, hotkeys (1.4)
 # ---------------------------------------------------------------------------------------------------------------
 import poe1_trade as TR
+import poe1_build as PB
+
+BUILD_FILE = os.path.join(DATA_DIR, "build_code.txt")
 
 TRADE_STATS_FILE = os.path.join(DATA_DIR, "trade_stats.json")
 PRICE_HISTORY_FILE = os.path.join(DATA_DIR, "price_checks.json")
@@ -17715,6 +17787,24 @@ class PriceTab(ttk.Frame):
                                  command=lambda: webbrowser.open(self._link) if self._link else None)
         self.r_open.grid(row=6, column=0, sticky="w", pady=(10, 0))
         self._link = None
+        cB, fB = app._card(left, "YOUR BUILD")
+        cB.pack(fill="x", pady=(12, 0))
+        fB.columnconfigure(0, weight=1)
+        self.build_code = tk.StringVar()
+        ttk.Entry(fB, textvariable=self.build_code, width=34).grid(row=1, column=0, sticky="ew")
+        ttk.Button(fB, text="Load", command=self._load_build).grid(row=1, column=1, padx=(6, 0))
+        self.build_lbl = ttk.Label(fB, text="Paste a Path of Building code or a pobb.in link. Price checks then "
+                                            "compare items with what you wear.", style="Muted.TLabel",
+                                   wraplength=330, justify="left")
+        self.build_lbl.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.build = None
+        try:
+            with open(BUILD_FILE, "r", encoding="utf-8") as f:
+                code = f.read().strip()
+            if code:
+                self._use_build(code)
+        except OSError:
+            pass
         c4, f4 = app._card(right, "RECENT CHECKS")
         c4.pack(fill="x")
         self.hist = tk.Listbox(f4, height=10, bg=FIELD, fg=TEXT, relief="flat", highlightthickness=0,
@@ -17729,6 +17819,48 @@ class PriceTab(ttk.Frame):
             self.history = []
         self._fill_hist()
         self.refresh()
+
+    def _use_build(self, code):
+        try:
+            self.build = PB.load(code)
+        except Exception as e:
+            self.build = None
+            self.build_lbl.config(text=f"Could not read that build: {e}", foreground=RED)
+            return False
+        b = self.build
+        self.build_lbl.config(text=f"{b['ascendancy'] or b['class']}, level {b['level']}: "
+                                   f"{', '.join(sorted(b['items'])) or 'no gear found'}.", foreground=GREEN)
+        return True
+
+    def _load_build(self):
+        raw = self.build_code.get().strip()
+        if not raw:
+            return
+        self.build_lbl.config(text="Reading the build...", foreground=MUTED)
+
+        def work():
+            try:
+                code = PB.fetch_code(raw)
+            except Exception as e:
+                msg = f"Could not download it: {e}"
+                self.after(0, lambda m=msg: self.build_lbl.config(text=m, foreground=RED))
+                return
+
+            def done():
+                if self._use_build(code):
+                    try:
+                        with open(BUILD_FILE, "w", encoding="utf-8") as f:
+                            f.write(code)
+                    except OSError:
+                        pass
+                    self.build_code.set("")
+            self.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def compare(self, item):
+        if not self.build or not item:
+            return ""
+        return PB.compare_text(PB.compare(item, self.build))
 
     def refresh(self):
         k = hk_show(self.app.xhk.get("price", "")) or "not set"
@@ -17775,7 +17907,7 @@ class PriceTab(ttk.Frame):
                                       "and remove a mod.")
             self.r_merchant.config(text="")
         used, skipped = res.get("used", []), res.get("skipped", [])
-        txt = ""
+        txt = (res["vs"] + "\n") if res.get("vs") else ""
         if used:
             txt += "Searched: " + "; ".join(used[:8]) + ("..." if len(used) > 8 else "")
         if skipped:

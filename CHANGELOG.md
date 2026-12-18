@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Your own odds for every craft: Alteration, Horticrafting and Essence / Chaos runs remember how many tries each target took, and the log shows your real hit rate for that target.
+- Price check > Your build: paste a Path of Building code or pobb.in link, and price checks show how the item compares with what you wear in that slot (life and resistances).
 - New Search regex page: ready-made stash searches (links, sockets, item level, influence and more) plus your saved map regexes. Pick one and press the paste key in the game to drop it into the search box.
 - Phone control: with an ntfy address in Phone alerts, reply stop, pause, resume or status from the ntfy app.
 - Settings > Profiles: save and load a set of settings per character or league.
