@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -469,8 +469,8 @@ NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan"
                 ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
              "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
-             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Hotkeys": "\u2328", "Settings": "\u2699"}
-NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Alteration crafting": "craft",
+             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Settings": "\u2699"}
+NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Map tracker": "roll", "Alteration crafting": "craft",
              "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
              "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Settings": "bottom"}
 
@@ -7790,6 +7790,8 @@ class App(tk.Tk):
         self._rates = (0, "", {})
         self._build_ui()
         self.overlay = Overlay(self)
+        self._log_gen = 0
+        self.log_restart()
         self.attributes("-topmost", self.vars["on_top"].get())
 
         # global F8 stop
@@ -8406,6 +8408,10 @@ class App(tk.Tk):
         self._sec = "roll"
         self.dashboard = DashboardTab(self.tabs, self)
         self.tabs.add(self.dashboard, text="  Dashboard  ")
+        self.tracker = CL.MapTracker(folder=DATA_DIR, strategy=lambda: self.tracker_tab.current_strategy())
+        self.log_status = "Looking for the log file..."
+        self.tracker_tab = TrackerTab(self.tabs, self)
+        self.tabs.add(self.tracker_tab, text="  Map tracker  ")
         self._sec = "market"
         self.price = PriceTab(self.tabs, self)
         self.tabs.add(self.price, text="  Price check  ")
@@ -9686,6 +9692,70 @@ class App(tk.Tk):
             self.overlay.popup(res.get("name", ""), [("No listings like it.", MUTED)], MUTED, secs=8,
                                link=res.get("link"))
 
+    # ---------- the game's log file ----------
+    def log_restart(self):
+        """(Re)start following Client.txt (the path in the Map tracker, or the usual install folders)."""
+        self._log_gen += 1
+        gen = self._log_gen
+
+        def follow():
+            path = CL.find_log(str(self.vars["log_path"].get() or "").strip())
+            if not path:
+                self.log_status = ("Log file not found. Press Browse and pick Client.txt in the game's 'logs' "
+                                   "folder.")
+                return
+            tail = CL.LogTail(path)
+            self.log_status = f"Reading {path}"
+            while gen == self._log_gen:
+                try:
+                    for line in tail.poll():
+                        ev = CL.parse_line(line)
+                        if ev:
+                            self.q.put(("log_ev", ev))
+                except Exception:
+                    pass
+                time.sleep(0.5)
+        threading.Thread(target=follow, daemon=True).start()
+
+    def _log_event(self, ev):
+        t = ev.get("type")
+        if self.vars["tracker_on"].get() and t in ("area", "slain"):
+            out = self.tracker.feed(ev)
+            if out and out[0] == "start" and self.tracker.done:
+                try:
+                    self.tracker_tab.refresh_history()
+                except Exception:
+                    pass
+        if t == "whisper_in":
+            if self.vars["pause_on_whisper"].get() and self.pause_all():
+                self.overlay.popup(f"Paused: whisper from {ev.get('who', '')}", [(ev.get("msg", "")[:160], TEXT)],
+                                   ACCENT, secs=10)
+
+    def pause_all(self):
+        """Pause every run that is going. True if something was paused."""
+        if self.pause_event.is_set():                 # one pause switch is shared by every tab
+            return False
+        if self.run_active:
+            self.toggle_pause()
+            return True
+        for tab in (getattr(self, "craft", None), getattr(self, "horti", None), getattr(self, "essence", None)):
+            try:
+                if tab is not None and tab.busy():
+                    tab.toggle_pause()
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _hud_map(self):
+        t = getattr(self, "tracker", None)
+        if not t or not t.cur or not t.inside or not self.vars["tracker_on"].get():
+            return []
+        secs = t.current_secs()
+        st = t.stats()
+        return [(f"{t.cur['name']}  {int(secs // 60)}:{int(secs % 60):02d}   {t.cur['deaths']} deaths", ACCENT),
+                (f"{st['maps']} maps   {st['per_hour']:.1f} / hour", MUTED)]
+
     def _value_ok(self):
         """Before a map run: warn when a passing map is worth less than it costs on average."""
         val = _num(self.vars["hit_value"])
@@ -9764,6 +9834,7 @@ class App(tk.Tk):
                     rows.append((f"{name}  \u00b7  {tab.status_lbl.cget('text')}", tab.status_lbl.cget("fg")))
             except Exception:
                 pass
+        rows += self._hud_map()
         extra = getattr(self, "hud_extra", None)
         if callable(extra):
             try:
@@ -10315,6 +10386,8 @@ class App(tk.Tk):
                     self.xhk_fire(msg[1])
                 elif kind == "price_result":
                     self._price_result(msg[1])
+                elif kind == "log_ev":
+                    self._log_event(msg[1])
                 elif kind == "update_found":
                     self._show_update(msg[1])
                 elif kind == "update_progress":
@@ -17890,6 +17963,183 @@ class FlipTab(ttk.Frame):
                                                 q=urllib.parse.quote(json.dumps(q, separators=(",", ":")))))
 
 
+import poe1_clientlog as CL
+
+STRATEGY_FILE = os.path.join(DATA_DIR, "strategies.json")
+
+
+class TrackerTab(ttk.Frame):
+    """Map runs read from the game's log file: time per map, deaths, maps per hour, and profit per strategy."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        v = app.vars
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1, uniform="t")
+        root.columnconfigure(1, weight=1, uniform="t")
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
+        sec_label(hd, "roll").pack(anchor="w")
+        ttk.Label(hd, text="Map tracker", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+                  text="Reads the game's log file (Client.txt) while you play: every map's time and deaths, maps per "
+                       "hour, and what each strategy earns. Read-only; it never touches the game.").pack(anchor="w")
+        # now
+        c1, f1 = app._card(root, "NOW")
+        c1.grid(row=1, column=0, sticky="nsew", padx=(0, 6), pady=(0, 12))
+        self.now_big = tk.Label(f1, text="Not in a map", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 18),
+                                anchor="w")
+        self.now_big.grid(row=1, column=0, columnspan=3, sticky="w")
+        self.now_sub = ttk.Label(f1, text="", style="Muted.TLabel")
+        self.now_sub.grid(row=2, column=0, columnspan=3, sticky="w")
+        self.stats = {}
+        for i, (k, lab) in enumerate((("maps", "Maps this session"), ("per_hour", "Maps per hour"),
+                                      ("avg", "Average map"), ("deaths", "Deaths"))):
+            fr = ttk.Frame(f1, style="Card.TFrame")
+            fr.grid(row=3 + i // 2, column=i % 2, sticky="w", pady=(10, 0), padx=(0, 30))
+            val = tk.Label(fr, text="0", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 15))
+            val.pack(anchor="w")
+            ttk.Label(fr, text=lab, style="Muted.TLabel").pack(anchor="w")
+            self.stats[k] = val
+        # log file
+        c2, f2 = app._card(root, "LOG FILE")
+        c2.grid(row=1, column=1, sticky="nsew", padx=(6, 0), pady=(0, 12))
+        f2.columnconfigure(0, weight=1)
+        ttk.Entry(f2, textvariable=v["log_path"]).grid(row=1, column=0, sticky="ew")
+        ttk.Button(f2, text="Browse...", command=self._browse).grid(row=1, column=1, padx=(6, 0))
+        ttk.Checkbutton(f2, text="Track maps", variable=v["tracker_on"]).grid(row=2, column=0, sticky="w",
+                                                                              pady=(8, 0))
+        ttk.Checkbutton(f2, text="Pause a run when someone whispers you", variable=v["pause_on_whisper"]).grid(
+            row=3, column=0, sticky="w")
+        self.log_note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=420, justify="left")
+        self.log_note.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        # strategy
+        c3, f3 = app._card(root, "STRATEGY")
+        c3.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        self.strats = self._load_strats()
+        ttk.Label(f3, text="Running").grid(row=1, column=0, sticky="w")
+        self.strat_cb = ttk.Combobox(f3, textvariable=v["strategy"], values=sorted(self.strats), width=24)
+        self.strat_cb.grid(row=1, column=1, sticky="w", padx=(8, 18))
+        self.strat_cb.bind("<<ComboboxSelected>>", lambda e: self._pick())
+        ttk.Label(f3, text="Costs per map").grid(row=1, column=2, sticky="w")
+        self.cost = tk.StringVar()
+        ttk.Entry(f3, textvariable=self.cost, width=8).grid(row=1, column=3, sticky="w", padx=(8, 4))
+        ttk.Label(f3, text="chaos").grid(row=1, column=4, sticky="w")
+        ttk.Button(f3, text="Save", command=self._save_strat).grid(row=1, column=5, padx=(14, 0))
+        ttk.Label(f3, text="Earned so far").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.income = tk.StringVar()
+        ttk.Entry(f3, textvariable=self.income, width=10).grid(row=2, column=1, sticky="w", padx=(8, 18), pady=(8, 0))
+        ttk.Button(f3, text="Update", command=self._save_strat).grid(row=2, column=2, sticky="w", pady=(8, 0))
+        ttk.Label(f3, style="Muted.TLabel", wraplength=900, justify="left",
+                  text="Name what you run (for example 'Harbinger scarabs') and what it costs per map: scarabs, "
+                       "the map, anything you put in the device. For income, type the chaos you made with it "
+                       "(the value of your stash now minus before). Maps are counted from the log.").grid(
+            row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
+        self.report = ttk.Treeview(f3, columns=("s", "maps", "cost", "income", "pm", "ph", "deaths"),
+                                   show="headings", height=5)
+        for c, t, w in (("s", "Strategy", 200), ("maps", "Maps", 60), ("cost", "Cost", 80), ("income", "Earned", 80),
+                        ("pm", "Profit / map", 100), ("ph", "Profit / hour", 100), ("deaths", "Deaths", 60)):
+            self.report.heading(c, text=t)
+            self.report.column(c, width=w, anchor="w" if c == "s" else "e")
+        self.report.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(10, 0))
+        # history
+        c4, f4 = app._card(root, "LAST MAPS")
+        c4.grid(row=3, column=0, columnspan=2, sticky="ew")
+        f4.columnconfigure(0, weight=1)
+        self.hist = ttk.Treeview(f4, columns=("start", "map", "lvl", "min", "deaths", "strategy"), show="headings",
+                                 height=10)
+        for c, t, w in (("start", "Started", 140), ("map", "Map", 180), ("lvl", "Level", 60), ("min", "Minutes", 80),
+                        ("deaths", "Deaths", 60), ("strategy", "Strategy", 200)):
+            self.hist.heading(c, text=t)
+            self.hist.column(c, width=w, anchor="w" if c in ("start", "map", "strategy") else "e")
+        self.hist.grid(row=1, column=0, sticky="ew")
+        self._pick()
+        self.refresh_history()
+        self.after(1000, self._tick)
+
+    def _browse(self):
+        p = filedialog.askopenfilename(title="Path of Exile log file (logs/Client.txt)",
+                                       filetypes=[("Client.txt", "Client.txt"), ("Text", "*.txt")], parent=self)
+        if p:
+            self.app.vars["log_path"].set(p)
+            self.app.log_restart()
+
+    def _load_strats(self):
+        try:
+            with open(STRATEGY_FILE, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def _pick(self):
+        s = self.strats.get(self.app.vars["strategy"].get(), {})
+        self.cost.set(str(s.get("cost", "")))
+        self.income.set(str(s.get("income", "")))
+        self._report()
+
+    def _save_strat(self):
+        name = str(self.app.vars["strategy"].get()).strip()
+        if not name:
+            return
+        self.strats[name] = {"cost": _num(self.cost) or 0.0, "income": _num(self.income) or 0.0}
+        try:
+            with open(STRATEGY_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.strats, f)
+        except Exception:
+            pass
+        self.strat_cb.config(values=sorted(self.strats))
+        self._report()
+
+    def current_strategy(self):
+        name = str(self.app.vars["strategy"].get()).strip()
+        return name, float((self.strats.get(name) or {}).get("cost") or 0)
+
+    def _report(self):
+        rows = CL.history(DATA_DIR, 5000)
+        rep = CL.strategy_report(rows, {k: v.get("income", 0) for k, v in self.strats.items()})
+        self.report.delete(*self.report.get_children())
+        for name, d in sorted(rep.items(), key=lambda x: -x[1]["per_hour"]):
+            self.report.insert("", "end", values=(name, d["maps"], f"{d['cost']:,.0f}", f"{d['income']:,.0f}",
+                                                  f"{d['per_map']:,.1f}", f"{d['per_hour']:,.0f}", d["deaths"]))
+
+    def refresh_history(self):
+        self.hist.delete(*self.hist.get_children())
+        for r in reversed(CL.history(DATA_DIR, 60)):
+            self.hist.insert("", "end", values=(r.get("start", ""), CL.nice_area(r.get("area", "")), r.get("level", ""),
+                                                r.get("minutes", ""), r.get("deaths", ""), r.get("strategy", "")))
+        self._report()
+
+    def _tick(self):
+        a = self.app
+        try:
+            t = a.tracker
+            st = t.stats()
+            self.stats["maps"].config(text=str(st["maps"]))
+            self.stats["per_hour"].config(text=f"{st['per_hour']:.1f}")
+            self.stats["avg"].config(text=f"{int(st['avg_min'])}:{int(st['avg_min'] * 60 % 60):02d}")
+            self.stats["deaths"].config(text=str(st["deaths"]))
+            if t.cur and t.inside:
+                secs = t.current_secs()
+                self.now_big.config(text=f"{t.cur['name']}  {int(secs // 60)}:{int(secs % 60):02d}", fg=ACCENT)
+                self.now_sub.config(text=f"Level {t.cur['level']}, {t.cur['deaths']} deaths, entered "
+                                         f"{t.cur['entries']} time(s)")
+            elif t.cur:
+                self.now_big.config(text=f"{t.cur['name']} (out)", fg=MUTED)
+                self.now_sub.config(text="In town or hideout; the map's clock is stopped.")
+            else:
+                self.now_big.config(text="Not in a map", fg=MUTED)
+                self.now_sub.config(text="")
+            self.log_note.config(text=a.log_status)
+        except Exception:
+            pass
+        self.after(1000, self._tick)
+
+
 class HotkeysTab(ttk.Frame):
     """One key, one chat command: /hideout, /exit and the like. Each key sends exactly one message."""
     N = 8
@@ -17947,6 +18197,7 @@ class HomeTab(ttk.Frame):
     """Start page in the PoE2 Roller layout: a banner, one tile per page, and a strip of live numbers."""
     TILES = (("Map chaos", "Chaos-roll maps until one matches your regex"),
              ("Dashboard", "Live numbers, and cheaper targets from your own maps"),
+             ("Map tracker", "Map times, deaths, maps per hour, profit per strategy"),
              ("Alteration crafting", "Alteration spam on magic items, then finish them"),
              ("Horticrafting", "Repeat a Horticrafting Station craft"),
              ("Essence / Chaos", "Essences or Chaos Orbs until the item matches"),

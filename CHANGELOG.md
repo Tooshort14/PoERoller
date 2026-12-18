@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New Map tracker page: reads the game's log file (Client.txt, read-only) for each map's time and deaths, maps per hour, and profit per strategy (cost per map and what you earned). The current map's clock shows in the status panel over the game.
+- A run pauses when someone whispers you (Map tracker, on by default), with a pop-up showing the message.
 - Dashboard > Value: type (or price on the trade site) what a passing map is worth, and see the run's profit and whether each hit pays. Start warns you when the target costs more on average than it is worth, and you can stop after a number of chaos orbs without a match.
 - New Flip finder page: scans the bulk exchange for the most valuable currency, fragments, scarabs, essences and more, and shows what each costs, what buyers pay, and the margin.
 - Craft planner: "What does it sell for?" searches the trade site for your base with the wanted stats and compares it with the cost of the best method.
