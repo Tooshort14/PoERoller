@@ -459,6 +459,39 @@ GREEN = "#5fbf7a"
 RED = "#e0605e"
 BLUE = "#6aa5e8"
 PURPLE = "#b47cff"
+NAV_BG = "#101216"     # sidebar
+NAV_HOVER = "#181b21"
+ORANGE = "#e8975c"
+PLAN_C = "#c792ea"
+
+# The sidebar: sections in their colour, and which section each page sits in (same layout as PoE2 Roller).
+NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan", "PLAN", PLAN_C))
+NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
+             "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
+             "Recombinator": "\u21c4", "Settings": "\u2699"}
+NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Alteration crafting": "craft",
+             "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
+             "Settings": "bottom"}
+
+
+def sec_color(sec):
+    return next((c for k, _t, c in NAV_SECTIONS if k == sec), ACCENT if sec == "top" else MUTED)
+
+
+def sec_label(parent, sec, bg=BG):
+    """The small coloured section name above a page title (CRAFT, PLAN...)."""
+    name = next((t for k, t, _c in NAV_SECTIONS if k == sec), "SETTINGS" if sec == "bottom" else "")
+    return tk.Label(parent, text=name, bg=bg, fg=sec_color(sec), font=("Segoe UI Semibold", 8))
+
+
+def round_rect(x1, y1, x2, y2, r):
+    """Points of a rounded rectangle (true quarter circles) for canvas polygons."""
+    pts = []
+    for cx, cy, a0 in ((x2 - r, y1 + r, -90), (x2 - r, y2 - r, 0), (x1 + r, y2 - r, 90), (x1 + r, y1 + r, 180)):
+        for k in range(0, 91, 10):
+            t = math.radians(a0 + k)
+            pts += [cx + r * math.cos(t), cy + r * math.sin(t)]
+    return pts
 
 CELL_COLORS = {
     "pending": "#3d5a80", "paused": "#b48ef0", "rolling": ACCENT, "match": GREEN, "off": "#0e1013",
@@ -1361,6 +1394,70 @@ def _autosize_all():
                 pass
 
 
+class RoundCard(tk.Canvas):
+    """A card with rounded corners: a canvas that draws the rounded panel and holds an inner frame, growing with
+    its content. Packs and grids like a frame."""
+    R, P = 12, 5          # corner radius, inset of the inner frame
+
+    def __init__(self, parent, fill=CARD, edge=BORDER, bg=BG, padding=14):
+        super().__init__(parent, bg=bg, highlightthickness=0, bd=0, height=40, width=40)
+        self.fill, self.edge = fill, edge
+        self.inner = ttk.Frame(self, style="Card.TFrame", padding=padding)
+        self.win = self.create_window(self.P, self.P, window=self.inner, anchor="nw")
+        # a tag of its own, so code that binds <Configure> on the card's frame can't replace this one
+        tag = f"RoundCard{id(self)}"
+        self.inner.bindtags((tag,) + self.inner.bindtags())
+        self.bind_class(tag, "<Configure>", self._fit)
+        self.bind("<Configure>", self._draw, add="+")
+        self._scroll_job = None
+
+    def _fit(self, e=None):
+        p = self.P
+        w, h = self.inner.winfo_reqwidth() + 2 * p, self.inner.winfo_reqheight() + 2 * p
+        if int(self.cget("width")) != w or int(self.cget("height")) != h:
+            self.configure(height=h, width=w)
+            if self._scroll_job is None:
+                self._scroll_job = self.after(60, self._refit_page)
+
+    def _refit_page(self):
+        """The page around a card sizes itself once; tell it when a card grew later."""
+        self._scroll_job = None
+        try:
+            self.update_idletasks()
+        except tk.TclError:
+            return
+        node = self.master
+        while node is not None:
+            if isinstance(node, ScrollFrame):
+                node._fit()
+            node = getattr(node, "master", None)
+
+    def _draw(self, e=None):
+        w, h, p, r = self.winfo_width(), self.winfo_height(), self.P, self.R
+        if w < 4 or h < 4:
+            return
+        self.itemconfigure(self.win, width=w - 2 * p)
+        self.delete("panel")
+        self.create_polygon(round_rect(0, 0, w - 1, h - 1, r), fill=self.fill, outline=self.edge, tags="panel")
+        self.tag_lower("panel")
+
+
+def _parent_bg(parent):
+    try:
+        b = parent.cget("bg")
+        if isinstance(b, str) and b.startswith("#"):
+            return b
+    except Exception:
+        pass
+    try:
+        st = parent.cget("style")
+        if st == "Card.TFrame":
+            return CARD
+    except Exception:
+        pass
+    return BG
+
+
 class ScrollFrame(tk.Frame):
     """A frame whose content scrolls vertically when the window is too short for it, instead
     of being cut off. Put widgets in .inner."""
@@ -1986,6 +2083,7 @@ class CraftTab(ttk.Frame):
 
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
+        sec_label(head, "craft").pack(anchor="w")
         ttk.Label(head, text="Alteration Crafting", style="Head.TLabel").pack(anchor="w")
         ttk.Label(head, text="Spams Alteration orbs on magic items until they match your regex, then "
                              "finishes them your way.  " + hk_help(),
@@ -4614,6 +4712,7 @@ class HortiTab(ttk.Frame):
         root.rowconfigure(1, weight=1)
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
+        sec_label(head, "craft").pack(anchor="w")
         ttk.Label(head, text="Horticrafting", style="Head.TLabel").pack(anchor="w")
         ttk.Label(head, text="Repeats a Horticrafting Station craft until the item matches your regex.  "
                              + hk_help(),
@@ -4834,7 +4933,7 @@ class HortiTab(ttk.Frame):
             side="left", fill="x", expand=True)
         tipped(tr, ttk.Button, "Erases the target regex.", text="Clear", width=6,
                command=lambda: self.vars[var].set("")).pack(side="left", padx=(6, 0))
-        ttk.Label(f4, style="Muted.TLabel", wraplength=440, justify="left",
+        ttk.Label(f4, style="Muted.TLabel", wraplength=310, justify="left",
                   text='Quoted terms must all match, | means or, a leading ! avoids a stat. Example: '
                        '"increased Physical Damage" "Critical Strike Chance"').grid(
             row=3, column=0, sticky="w")
@@ -5361,6 +5460,7 @@ class EssenceTab(HortiTab):
         root.rowconfigure(1, weight=1)
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
+        sec_label(head, "craft").pack(anchor="w")
         ttk.Label(head, text="Essence Crafting", style="Head.TLabel").pack(anchor="w")
         ttk.Label(head, text="Uses an essence, checks your regex and repeats (Scouring between tries for lower tiers).  "
                              + hk_help(), style="Sub.TLabel").pack(anchor="w")
@@ -7072,6 +7172,7 @@ class SettingsTab(ttk.Frame):
         scroll.pack(fill="both", expand=True)
         root = tk.Frame(scroll.inner, bg=BG)
         root.pack(fill="both", expand=True, padx=18, pady=16)
+        sec_label(root, "bottom").pack(anchor="w")
         ttk.Label(root, text="Settings", style="Head.TLabel").pack(anchor="w")
         ttk.Label(root, text="Keyboard shortcuts and options shared by every tab.",
                   style="Sub.TLabel").pack(anchor="w", pady=(0, 14))
@@ -7623,7 +7724,7 @@ class App(tk.Tk):
         super().__init__()
         self.title(f"PoE Roller {APP_VERSION}")
         self.configure(bg=BG)
-        fit_window(self, 1020, 940, 900, 560)
+        fit_window(self, 1300, 940, 1240, 760) if self._wants_sidebar() else fit_window(self, 1020, 940, 900, 560)
 
         self.q = queue.Queue()
         self.stop_event = threading.Event()
@@ -7690,12 +7791,16 @@ class App(tk.Tk):
         s.configure("TNotebook.Tab", background=CARD, foreground=MUTED, padding=(14, 7),
                     font=("Segoe UI Semibold", 10), borderwidth=0)
         s.map("TNotebook.Tab", background=[("selected", FIELD)], foreground=[("selected", ACCENT)])
-        s.configure("Hidden.TNotebook", background=BG, borderwidth=0, tabmargins=0)
+        s.configure("Hidden.TNotebook", background=BG, borderwidth=0, tabmargins=0, padding=0,
+                    bordercolor=BG, lightcolor=BG, darkcolor=BG)
+        s.layout("Hidden.TNotebook", [("Notebook.client", {"sticky": "nswe"})])
         s.layout("Hidden.TNotebook.Tab", [])
         s.configure("TLabel", background=CARD, foreground=TEXT)
         s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=("Segoe UI", 9))
         s.configure("Title.TLabel", background=CARD, foreground=ACCENT,
                     font=("Segoe UI Semibold", 10))
+        for key, _t, color in NAV_SECTIONS + (("top", "", ACCENT), ("bottom", "", ACCENT)):
+            s.configure(f"Title.{key}.TLabel", background=CARD, foreground=color, font=("Segoe UI Semibold", 10))
         s.configure("Head.TLabel", background=BG, foreground=TEXT,
                     font=("Segoe UI Semibold", 16))
         s.configure("Sub.TLabel", background=BG, foreground=MUTED)
@@ -7841,9 +7946,8 @@ class App(tk.Tk):
 
     # ---------- UI ----------
     def _card(self, parent, title):
-        outer = tk.Frame(parent, bg=BORDER)
-        inner = ttk.Frame(outer, style="Card.TFrame", padding=14)
-        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        outer = RoundCard(parent, bg=_parent_bg(parent), padding=10)
+        inner = outer.inner
         self._collapsible(inner, title, 6, 10)
         return outer, inner
 
@@ -7852,7 +7956,8 @@ class App(tk.Tk):
 
     def _collapsible(self, inner, title, span, pad):
         """Card title that folds the card's contents away when clicked; the choice is remembered per title."""
-        lbl = ttk.Label(inner, text="\u25be  " + title, style="Title.TLabel", cursor="hand2")
+        lbl = ttk.Label(inner, text="\u25be  " + title, style=f"Title.{getattr(self, '_sec', 'roll')}.TLabel",
+                        cursor="hand2")
         lbl.grid(row=0, column=0, columnspan=span, sticky="w", pady=(0, pad))
         state = {"hidden": []}
 
@@ -7932,9 +8037,11 @@ class App(tk.Tk):
         walk(top)
 
     def _build_ui(self):
+        self._sec = "roll"
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True)
         map_scroll = ScrollFrame(self.tabs)
+        self.map_page = map_scroll
         map_tab = map_scroll.inner
         self.tabs.add(map_scroll, text="  Map chaos  ")
         root = tk.Frame(map_tab, bg=BG)
@@ -7946,7 +8053,8 @@ class App(tk.Tk):
         # header
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
-        ttk.Label(head, text="PoE Roller", style="Head.TLabel").pack(anchor="w")
+        sec_label(head, "roll").pack(anchor="w")
+        ttk.Label(head, text="Map chaos", style="Head.TLabel").pack(anchor="w")
         tk.Label(head, text=f"v{APP_VERSION}", bg=BG, fg=MUTED, font=("Segoe UI", 9)
                  ).place(relx=1.0, y=2, anchor="ne")
         ttk.Label(head, text="Rolls a rare map with chaos orbs until it matches your regex.  "
@@ -8244,20 +8352,28 @@ class App(tk.Tk):
         self.hits, self._hit_cell = [], None
 
         # crafting tab (built last: it uses the inventory grid size set up above)
+        self._sec = "craft"
         self.craft = CraftTab(self.tabs, self)
         self.tabs.add(self.craft, text="  Alteration crafting  ")
         self.horti = HortiTab(self.tabs, self)
         self.tabs.add(self.horti, text="  Horticrafting  ")
         self.essence = EssenceTab(self.tabs, self)
         self.tabs.add(self.essence, text="  Essence / Chaos  ")
+        self._sec = "plan"
         self.planner = PlannerTab(self.tabs, self)
         self.tabs.add(self.planner, text="  Craft planner  ")
         self.recomb = RecombTab(self.tabs, self)
         self.tabs.add(self.recomb, text="  Recombinator  ")
+        self._sec = "roll"
         self.dashboard = DashboardTab(self.tabs, self)
         self.tabs.add(self.dashboard, text="  Dashboard  ")
+        self._sec = "bottom"
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
+        self._sec = "top"
+        self.home = HomeTab(self.tabs, self)
+        self.tabs.insert(0, self.home, text="  Home  ")
+        self.tabs.select(self.home)
         if self.vars["sidebar_nav"].get():
             self._build_sidebar()
         self._link_setup()
@@ -8423,47 +8539,96 @@ class App(tk.Tk):
             self.grid_canvas.itemconfig(item, fill=CELL_COLORS.get(state, CELL_COLORS["pending"]))
 
     # ---------- first run and error handling ----------
-    SIDEBAR_GROUPS = (("ROLL", ("Map chaos", "Dashboard")),
-                      ("CRAFT", ("Alteration crafting", "Horticrafting", "Essence / Chaos")),
-                      ("PLAN", ("Craft planner", "Recombinator")),
-                      ("APP", ("Settings",)))
+    def _wants_sidebar(self):
+        """Read before the settings load (the window size depends on it)."""
+        try:
+            with open(CONFIG_FILE, encoding="utf-8") as f:
+                return bool(json.load(f).get("sidebar_nav", True))
+        except Exception:
+            return True
 
     def _build_sidebar(self):
-        """Left-hand menu that drives the (now tab-less) notebook, so every other part of the app keeps working."""
+        """Left-hand menu in the PoE2 Roller layout: the app name, pages grouped in coloured sections with icons,
+        Settings at the bottom. It drives the (now tab-less) notebook, so every other part of the app keeps
+        working."""
         self.tabs.configure(style="Hidden.TNotebook")
-        bar = tk.Frame(self, bg=CARD, width=188, highlightbackground=BORDER, highlightthickness=1)
-        bar.pack(side="left", fill="y", before=self.tabs)
-        bar.pack_propagate(False)
-        tk.Label(bar, text="PoE Roller", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 13)).pack(
-            anchor="w", padx=16, pady=(16, 10))
-        by_text = {}
-        for i, tid in enumerate(self.tabs.tabs()):
-            by_text[self.tabs.tab(tid, "text").strip()] = tid
-        self._side_btns = {}
-        for group, names in self.SIDEBAR_GROUPS:
-            tk.Label(bar, text=group, bg=CARD, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w", padx=16, pady=(10, 2))
-            for name in names:
-                tid = by_text.get(name)
-                if tid is None:
-                    continue
-                b = tk.Label(bar, text=name, bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w", padx=16, pady=6,
-                             cursor="hand2")
-                b.pack(fill="x")
-                b.bind("<Button-1>", lambda _e, t=tid: self.tabs.select(t))
-                b.bind("<Enter>", lambda _e, w=b: w.config(bg=FIELD) if w.cget("fg") != ACCENT else None)
-                b.bind("<Leave>", lambda _e, w=b: w.config(bg=FIELD if w.cget("fg") == ACCENT else CARD))
-                self._side_btns[str(tid)] = b
+        side = tk.Frame(self, bg=NAV_BG, width=200)
+        side.pack(side="left", fill="y", before=self.tabs)
+        side.pack_propagate(False)
+        line = tk.Frame(self, bg=BORDER, width=1)
+        line.pack(side="left", fill="y", before=self.tabs)
+        brand = tk.Frame(side, bg=NAV_BG)
+        brand.pack(fill="x", padx=20, pady=(16, 4))
+        tk.Label(brand, text="PoE Roller", bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 14)).pack(anchor="w")
+        tk.Label(brand, text=f"v{APP_VERSION}", bg=NAV_BG, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w")
+        groups = {"top": (tk.Frame(side, bg=NAV_BG), ACCENT)}
+        groups["top"][0].pack(fill="x", pady=(6, 0))
+        for key, title, color in NAV_SECTIONS:
+            g = tk.Frame(side, bg=NAV_BG)
+            g.pack(fill="x")
+            tk.Label(g, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 8)).pack(
+                anchor="w", padx=20, pady=(10, 2))
+            groups[key] = (g, color)
+        bottom = tk.Frame(side, bg=NAV_BG)
+        bottom.pack(side="bottom", fill="x", pady=(0, 14))
+        tk.Frame(bottom, bg=BORDER, height=1).pack(fill="x", padx=16, pady=(0, 8))
+        groups["bottom"] = (bottom, MUTED)
+        self._side_pages = []
+        for tid in self.tabs.tabs():
+            text = self.tabs.tab(tid, "text").strip()
+            frame, color = groups.get(NAV_PAGES.get(text, "roll"), groups["roll"])
+            row = tk.Frame(frame, bg=NAV_BG, cursor="hand2")
+            row.pack(fill="x", padx=10, pady=1)
+            bar = tk.Frame(row, bg=NAV_BG, width=3)
+            bar.pack(side="left", fill="y")
+            icon = tk.Label(row, text=NAV_ICONS.get(text, "\u2022"), bg=NAV_BG, fg=color,
+                            font=("Segoe UI Symbol", 10), width=2, padx=6)
+            icon.pack(side="left")
+            lbl = tk.Label(row, text=text, bg=NAV_BG, fg=MUTED, font=("Segoe UI", 10), anchor="w", padx=2, pady=4)
+            lbl.pack(side="left", fill="x", expand=True)
+            badge = tk.Label(row, text="", bg=NAV_BG, fg=GREEN, font=("Segoe UI", 9), padx=8)
+            badge.pack(side="right")
+            pg = {"tid": str(tid), "text": text, "row": row, "bar": bar, "icon": icon, "label": lbl, "badge": badge,
+                  "color": color}
+            self._side_pages.append(pg)
+            for w in (row, bar, icon, lbl, badge):
+                w.bind("<Button-1>", lambda _e, t=tid: self.tabs.select(t))
+                w.bind("<Enter>", lambda _e, q=pg: self._side_paint(q, True))
+                w.bind("<Leave>", lambda _e, q=pg: self._side_paint(q))
         self.tabs.bind("<<NotebookTabChanged>>", self._side_sync, add="+")
         self._side_sync()
+        self._side_badges()
+
+    def _side_paint(self, p, hover=False):
+        try:
+            on = p["tid"] == str(self.tabs.select())
+        except Exception:
+            on = False
+        bg = CARD if on else (NAV_HOVER if hover else NAV_BG)
+        for w in (p["row"], p["icon"], p["label"], p["badge"]):
+            w.configure(bg=bg)
+        p["bar"].configure(bg=p["color"] if on else bg)
+        p["label"].configure(fg=TEXT if (on or hover) else MUTED,
+                             font=("Segoe UI Semibold", 10) if on else ("Segoe UI", 10))
 
     def _side_sync(self, _e=None):
-        try:
-            cur = str(self.tabs.select())
-        except Exception:
-            return
-        for tid, b in getattr(self, "_side_btns", {}).items():
-            on = tid == cur
-            b.config(bg=FIELD if on else CARD, fg=ACCENT if on else TEXT)
+        for p in getattr(self, "_side_pages", []):
+            self._side_paint(p)
+
+    def _side_badges(self):
+        """A green dot next to a page while a run is going there."""
+        busy = {"Map chaos": bool(self.run_active)}
+        for name, tab in (("Alteration crafting", self.craft), ("Horticrafting", self.horti),
+                          ("Essence / Chaos", self.essence)):
+            try:
+                busy[name] = bool(tab.busy())
+            except Exception:
+                busy[name] = False
+        for p in getattr(self, "_side_pages", []):
+            mark = "\u25cf" if busy.get(p["text"]) else ""
+            if p["badge"].cget("text") != mark:
+                p["badge"].configure(text=mark)
+        self.after(1000, self._side_badges)
 
     def open_guide(self):
         g = getattr(self, "setup_guide", None)
@@ -9223,14 +9388,14 @@ class App(tk.Tk):
 
     def _active_runner(self):
         try:
-            i = self.tabs.index(self.tabs.select())
+            cur = self.tabs.nametowidget(self.tabs.select())
         except Exception:
-            i = 0
-        return (self, self.craft, self.horti, self.essence)[i] if 0 <= i < 4 else self
+            return self
+        return cur if cur in (self.craft, self.horti, self.essence) else self
 
     def _on_craft_tab(self):
         try:
-            return self.tabs.index(self.tabs.select()) == 1
+            return self.tabs.nametowidget(self.tabs.select()) is self.craft
         except Exception:
             return False
 
@@ -11143,9 +11308,8 @@ def generate_regex(pieces, avoid, want, want_and, nums, opt10, nums_or=False):
 
 
 def builder_card(parent, title):
-    outer = tk.Frame(parent, bg=BORDER)
-    inner = ttk.Frame(outer, style="Card.TFrame", padding=12)
-    inner.pack(fill="both", expand=True, padx=1, pady=1)
+    outer = RoundCard(parent, bg=_parent_bg(parent), padding=10)
+    inner = outer.inner
     app = getattr(parent.winfo_toplevel(), "_collapsible", None)
     if app:
         app(inner, title, 8, 8)
@@ -16055,7 +16219,10 @@ class RecombTab(ttk.Frame):
         root = tk.Frame(scroll.inner, bg=BG)
         root.pack(fill="both", expand=True, padx=18, pady=16)
         root.columnconfigure(0, weight=1)
-        ttk.Label(root, text="Recombinator", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        _hd = tk.Frame(root, bg=BG)
+        _hd.grid(row=0, column=0, sticky="w")
+        sec_label(_hd, "plan").pack(anchor="w")
+        ttk.Label(_hd, text="Recombinator", style="Head.TLabel").pack(anchor="w")
         ttk.Label(root, style="Sub.TLabel", wraplength=800, justify="left",
                   text="Combine two items in the Recombinator (Unpredictable mode). Paste both items (hover each in "
                        "game and press Ctrl+Alt+C, then the Paste button), tick the modifiers you want to keep, and "
@@ -16771,6 +16938,151 @@ class BaseCombo(SearchCombo):
         ttk.Combobox.configure(self, values=self._all)
 
 
+class HomeTab(ttk.Frame):
+    """Start page in the PoE2 Roller layout: a banner, one tile per page, and a strip of live numbers."""
+    TILES = (("Map chaos", "Chaos-roll maps until one matches your regex"),
+             ("Dashboard", "Live numbers, and cheaper targets from your own maps"),
+             ("Alteration crafting", "Alteration spam on magic items, then finish them"),
+             ("Horticrafting", "Repeat a Horticrafting Station craft"),
+             ("Essence / Chaos", "Essences or Chaos Orbs until the item matches"),
+             ("Craft planner", "The cheapest way to the stats you want"),
+             ("Recombinator", "Odds of combining two items"),
+             ("Settings", "Hotkeys, phone alerts and options"))
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=24, pady=20)
+        root.columnconfigure(0, weight=1)
+        self.hero = tk.Canvas(root, height=168, bg=BG, highlightthickness=0)
+        self.hero.grid(row=0, column=0, sticky="ew", pady=(0, 18))
+        self.hero.bind("<Configure>", lambda e: self._draw_hero())
+        tiles = tk.Frame(root, bg=BG)
+        tiles.grid(row=1, column=0, sticky="ew")
+        for i in range(4):
+            tiles.columnconfigure(i, weight=1, uniform="tile")
+        for i, (name, desc) in enumerate(self.TILES):
+            self._tile(tiles, i // 4, i % 4, name, desc)
+        strip = tk.Frame(root, bg=BG)
+        strip.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        for i in range(4):
+            strip.columnconfigure(i, weight=1, uniform="stat")
+        self.stats = {}
+        for i, (key, label, color) in enumerate((("maps", "Maps saved", ACCENT), ("odds", "Map odds now", ACCENT),
+                                                 ("used", "Chaos used this run", GREEN),
+                                                 ("hits", "Matches this run", GREEN))):
+            card = RoundCard(strip, padding=14)
+            card.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 7, 0 if i == 3 else 7))
+            v = tk.Label(card.inner, text="\u2014", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 18), anchor="w")
+            v.pack(anchor="w")
+            tk.Label(card.inner, text=label, bg=CARD, fg=color, font=("Segoe UI", 9), anchor="w").pack(anchor="w")
+            self.stats[key] = v
+        tk.Label(root, text="Automating the game goes against Grinding Gear Games' rules and can get an account "
+                            "banned. Use this at your own risk.", bg=BG, fg=MUTED, font=("Segoe UI", 9),
+                 anchor="w").grid(row=3, column=0, sticky="w", pady=(18, 0))
+        self.after(1200, self._tick)
+
+    def _maps(self):
+        rows = SAMPLES.get("rows")
+        return len(rows) if rows is not None else None
+
+    def _draw_hero(self):
+        c = self.hero
+        c.delete("all")
+        w, h = max(c.winfo_width(), 400), int(c.cget("height"))
+        top, bot = (58, 44, 20), (20, 22, 26)          # warm gold glow fading into the page
+        for x in range(0, w, 4):
+            t = min(1.0, x / (w * 0.85))
+            col = "#%02x%02x%02x" % tuple(int(a + (b - a) * t) for a, b in zip(top, bot))
+            c.create_rectangle(x, 0, x + 4, h, fill=col, outline=col)
+        r = 16                                          # rounded corners like the cards
+        for x0, y0, sx, sy in ((0, 0, 1, 1), (w, 0, -1, 1), (0, h, 1, -1), (w, h, -1, -1)):
+            pts = [x0, y0]
+            for k in range(180, 271, 10):
+                t = math.radians(k)
+                pts += [x0 + sx * (r + r * math.cos(t)), y0 + sy * (r + r * math.sin(t))]
+            c.create_polygon(pts, fill=BG, outline=BG)
+        cx, cy = 70, h // 2                             # logo: a gold hexagon (a map) with an inner facet
+        hexa = lambda rr: [v for k in range(6) for v in (cx + rr * math.cos(math.radians(60 * k - 90)),
+                                                          cy + rr * math.sin(math.radians(60 * k - 90)))]
+        c.create_polygon(hexa(34), fill=ACCENT, outline="")
+        c.create_polygon(hexa(20), fill="#7a5f2c", outline="")
+        c.create_polygon(cx, cy - 34, cx + 29.4, cy - 17, cx, cy, fill="#e2c27c", outline="")
+        c.create_text(124, cy - 22, text="PoE Roller", anchor="w", fill=TEXT, font=("Segoe UI Semibold", 26))
+        c.create_text(126, cy + 16, text="Roll maps and craft items, with odds from your own rolls.", anchor="w",
+                      fill="#d9c9a3", font=("Segoe UI", 12))
+        c.create_text(126, cy + 40, text=f"v{APP_VERSION}", anchor="w", fill=MUTED, font=("Segoe UI", 9))
+        chips = []
+        big = getattr(self.app, "_odds_big", "")
+        if big and big not in ("no odds yet", "..."):
+            chips.append(("Map odds", big))
+        n = self._maps()
+        if n:
+            chips.append(("Maps saved", f"{n:,}"))
+        x = w - 24
+        for title, val in chips:
+            tw = max(len(val), len(title)) * 8 + 34
+            c.create_rectangle(x - tw, cy - 30, x, cy + 30, fill="#1d1b17", outline="#4a3d22")
+            c.create_text(x - tw + 16, cy - 10, text=title, anchor="w", fill=MUTED, font=("Segoe UI", 9))
+            c.create_text(x - tw + 16, cy + 10, text=val, anchor="w", fill=ACCENT, font=("Segoe UI Semibold", 13))
+            x -= tw + 12
+
+    def _tile(self, parent, r, col, name, desc):
+        color = sec_color(NAV_PAGES.get(name, "roll"))
+        if NAV_PAGES.get(name) == "bottom":
+            color = MUTED
+        card = RoundCard(parent, padding=16)
+        card.grid(row=r, column=col, sticky="nsew", padx=(0 if col == 0 else 7, 0 if col == 3 else 7), pady=(0, 14))
+        inner = card.inner
+        top = tk.Frame(inner, bg=CARD)
+        top.pack(fill="x")
+        ic = tk.Label(top, text=NAV_ICONS.get(name, "\u2022"), bg=CARD, fg=color, font=("Segoe UI Symbol", 20))
+        ic.pack(side="left")
+        arrow = tk.Label(top, text="\u2192", bg=CARD, fg=BORDER, font=("Segoe UI", 13))
+        arrow.pack(side="right")
+        t = tk.Label(inner, text=name, bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 12), anchor="w")
+        t.pack(anchor="w", pady=(10, 2))
+        d = tk.Label(inner, text=desc, bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left",
+                     wraplength=220)
+        card.bind("<Configure>", lambda e: d.config(wraplength=max(140, e.width - 2 * card.P - 40)), add="+")
+        d.pack(anchor="w")
+
+        def go(_e=None):
+            for tid in self.app.tabs.tabs():
+                if self.app.tabs.tab(tid, "text").strip() == name:
+                    self.app.tabs.select(tid)
+
+        def hover(on):
+            card.edge = color if on else BORDER
+            card._draw()
+            arrow.config(fg=color if on else BORDER)
+        for w in (card, inner, top, ic, arrow, t, d):
+            w.bind("<Button-1>", go)
+            w.bind("<Enter>", lambda _e: hover(True))
+            w.bind("<Leave>", lambda _e: hover(False))
+            try:
+                w.configure(cursor="hand2")
+            except Exception:
+                pass
+
+    def _tick(self):
+        a = self.app
+        try:
+            n = self._maps()
+            self.stats["maps"].config(text=f"{n:,}" if n is not None else "\u2014")
+            big = getattr(a, "_odds_big", "")
+            self.stats["odds"].config(text=big if big and big != "..." else "\u2014")
+            self.stats["used"].config(text=f"{int(a.rolls or 0):,}")
+            self.stats["hits"].config(text=str(len(a.hits)))
+            self._draw_hero()
+        except Exception:
+            pass
+        self.after(3000, self._tick)
+
+
 class DashboardTab(ttk.Frame):
     """Live numbers for the Map chaos run, plus what the saved maps say about loosening a stat minimum."""
 
@@ -16785,7 +17097,10 @@ class DashboardTab(ttk.Frame):
         root = tk.Frame(scroll.inner, bg=BG)
         root.pack(fill="both", expand=True, padx=18, pady=16)
         root.columnconfigure(0, weight=1)
-        ttk.Label(root, text="Dashboard", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        _hd = tk.Frame(root, bg=BG)
+        _hd.grid(row=0, column=0, sticky="w")
+        sec_label(_hd, "roll").pack(anchor="w")
+        ttk.Label(_hd, text="Dashboard", style="Head.TLabel").pack(anchor="w")
         ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
                   text="Live numbers for the Map chaos run, and what your saved maps say about loosening a stat "
                        "minimum.").grid(row=1, column=0, sticky="w", pady=(0, 12))
@@ -16795,10 +17110,9 @@ class DashboardTab(ttk.Frame):
         for i, (key, title) in enumerate((("used", "Chaos used"), ("rate", "Rolls / min"), ("matches", "Matches"),
                                           ("per", "Chaos per match (this run)"))):
             kp.columnconfigure(i, weight=1, uniform="k")
-            outer = tk.Frame(kp, bg=BORDER)
+            outer = RoundCard(kp, padding=4)
             outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
-            inner = tk.Frame(outer, bg=CARD)
-            inner.pack(fill="both", expand=True, padx=1, pady=1)
+            inner = outer.inner
             tk.Label(inner, text=title, bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(8, 0))
             lbl = tk.Label(inner, text="0", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 20))
             lbl.pack(anchor="w", padx=12, pady=(0, 8))
@@ -16845,10 +17159,9 @@ class DashboardTab(ttk.Frame):
         self._tick()
 
     def _box(self, parent, title):
-        outer = tk.Frame(parent, bg=BORDER)
-        inner = ttk.Frame(outer, style="Card.TFrame", padding=14)
-        inner.pack(fill="both", expand=True, padx=1, pady=1)
-        ttk.Label(inner, text=title, style="Title.TLabel").pack(anchor="w", pady=(0, 8))
+        outer = RoundCard(parent, bg=_parent_bg(parent), padding=12)
+        inner = outer.inner
+        ttk.Label(inner, text=title, style="Title.roll.TLabel").pack(anchor="w", pady=(0, 8))
         return outer, inner
 
     def _tab_changed(self, _e=None):
@@ -17039,7 +17352,10 @@ class PlannerTab(ttk.Frame):
         root = tk.Frame(scroll.inner, bg=BG)
         root.pack(fill="both", expand=True, padx=18, pady=16)
         root.columnconfigure(0, weight=1)
-        ttk.Label(root, text="Craft planner", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        _hd = tk.Frame(root, bg=BG)
+        _hd.grid(row=0, column=0, sticky="w")
+        sec_label(_hd, "plan").pack(anchor="w")
+        ttk.Label(_hd, text="Craft planner", style="Head.TLabel").pack(anchor="w")
         ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
                   text="Give it the stats you want and it works out the cheapest way to get them: fossils, "
                        "Horticrafting, essences, or fracturing one stat first. Prices come from poe.ninja.").grid(

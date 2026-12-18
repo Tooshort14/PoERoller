@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New look, matching PoE2 Roller: a darker menu on the left with icons and colour-coded sections (Roll maps, Craft, Plan), Settings at the bottom, and a green dot next to a page while it is running. Cards have rounded corners and titles in their section's colour; every page has a header with its section name.
+- New Home page: a banner with your saved-map count and current map odds, a tile for every page, and live numbers.
+- The window opens at 1300 x 940 with the left menu (it still never opens larger than the screen).
+
 ## 1.3.8
 
 - Dashboard: "Find a cheaper target". Type the most chaos you want to spend per map that passes, and it lists the highest stat minimums that still fit, counted on your saved maps. Your Want / Avoid and counts stay the same.
