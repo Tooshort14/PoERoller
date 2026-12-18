@@ -469,10 +469,10 @@ NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan"
                 ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
              "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
-             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Hotkeys": "\u2328", "Settings": "\u2699"}
+             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Hotkeys": "\u2328", "Settings": "\u2699"}
 NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Alteration crafting": "craft",
              "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
-             "Price check": "market", "Profit finder": "market", "Hotkeys": "tools", "Settings": "bottom"}
+             "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Settings": "bottom"}
 
 
 def sec_color(sec):
@@ -8411,6 +8411,8 @@ class App(tk.Tk):
         self.tabs.add(self.price, text="  Price check  ")
         self.profit = ProfitTab(self.tabs, self)
         self.tabs.add(self.profit, text="  Profit finder  ")
+        self.flip = FlipTab(self.tabs, self)
+        self.tabs.add(self.flip, text="  Flip finder  ")
         self._sec = "tools"
         self.hotkeys_tab = HotkeysTab(self.tabs, self)
         self.tabs.add(self.hotkeys_tab, text="  Hotkeys  ")
@@ -17708,6 +17710,141 @@ class ProfitTab(ttk.Frame):
         nxt()
 
 
+TRADE_STATIC_FILE = os.path.join(DATA_DIR, "trade_static.json")
+FLIP_KINDS = ("Currency", "Fragment", "Scarab", "Essence", "Fossil", "Resonator", "Oil", "DeliriumOrb")
+
+
+class FlipTab(ttk.Frame):
+    """Buy low, sell high in bulk: live bulk-exchange prices for the most valuable items of a kind."""
+    COLS = (("item", "Item", 230), ("ninja", "poe.ninja", 80), ("buy", "Buy at", 80), ("sell", "Sell at", 80),
+            ("margin", "Margin", 70), ("stock", "Stock", 70))
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, sticky="w", pady=(0, 14))
+        sec_label(hd, "market").pack(anchor="w")
+        ttk.Label(hd, text="Flip finder", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+                  text="Checks the bulk exchange on the trade site: what the item costs in Chaos Orbs, what sellers "
+                       "give for it, and the gap between them. You make the trades yourself.").pack(anchor="w")
+        c1, f1 = app._card(root, "SCAN")
+        c1.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        self.kind = tk.StringVar(value="Currency")
+        self.n = tk.StringVar(value="12")
+        self.min_val = tk.StringVar(value="2")
+        ttk.Label(f1, text="Kind").grid(row=1, column=0, sticky="w")
+        ttk.Combobox(f1, textvariable=self.kind, values=FLIP_KINDS, state="readonly", width=14).grid(
+            row=1, column=1, sticky="w", padx=(8, 18))
+        ttk.Label(f1, text="Check the top").grid(row=1, column=2, sticky="w")
+        ttk.Spinbox(f1, textvariable=self.n, from_=3, to=40, increment=1, width=5).grid(row=1, column=3, padx=(8, 4))
+        ttk.Label(f1, text="items worth at least").grid(row=1, column=4, sticky="w")
+        ttk.Entry(f1, textvariable=self.min_val, width=6).grid(row=1, column=5, padx=(8, 4))
+        ttk.Label(f1, text="chaos").grid(row=1, column=6, sticky="w")
+        self.go = ttk.Button(f1, text="Scan", style="Accent.TButton", command=self.scan)
+        self.go.grid(row=1, column=7, padx=(18, 0))
+        self.note = ttk.Label(f1, text="Each item takes two trade-site look-ups, about 3 seconds.",
+                              style="Muted.TLabel", wraplength=900, justify="left")
+        self.note.grid(row=2, column=0, columnspan=8, sticky="w", pady=(8, 0))
+        c2, f2 = app._card(root, "FLIPS")
+        c2.grid(row=2, column=0, sticky="ew")
+        f2.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(f2, columns=[c for c, _t, _w in self.COLS], show="headings", height=14)
+        for c, t, w in self.COLS:
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=w, anchor="w" if c == "item" else "e")
+        self.tree.grid(row=1, column=0, sticky="ew")
+        self.tree.tag_configure("good", foreground=GREEN)
+        self.tree.tag_configure("bad", foreground=MUTED)
+        bar = tk.Frame(f2, bg=CARD)
+        bar.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        ttk.Button(bar, text="Open buy listings", command=lambda: self._open(True)).pack(side="left")
+        ttk.Button(bar, text="Open sell listings", command=lambda: self._open(False)).pack(side="left", padx=(8, 0))
+        ttk.Label(f2, style="Muted.TLabel", wraplength=900, justify="left",
+                  text="Margins move quickly and the in-game Currency Exchange (Faustus) can differ. Check the "
+                       "listings before you trade; the second-best offer on each side is used so one odd listing "
+                       "does not fake a flip.").grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.rows = []
+        self._busy = False
+
+    def scan(self):
+        if self._busy:
+            return
+        self._busy = True
+        self.go.config(state="disabled")
+        self.tree.delete(*self.tree.get_children())
+        self.rows = []
+        kind = self.kind.get()
+        try:
+            n = max(1, min(40, int(self.n.get())))
+            mv = float(self.min_val.get() or 0)
+        except ValueError:
+            n, mv = 12, 2
+        app = self.app
+
+        def work():
+            try:
+                with app._trade_lock:
+                    league = app._league()
+                    values = _ninja_exchange(league, kind)
+                    static = TR.load_static(TRADE_STATIC_FILE, version=APP_VERSION).get("ids", {})
+                    cands = sorted(((nm, v) for nm, v in values.items() if v >= mv and nm in static
+                                    and nm != "Chaos Orb"), key=lambda x: -x[1])[:n]
+                    if not cands:
+                        self.after(0, lambda: self.note.config(text=f"Nothing in {kind} worth {mv} chaos or more "
+                                                                    f"was found on both poe.ninja and the trade site."))
+                    for k, (nm, v) in enumerate(cands, 1):
+                        self.after(0, lambda k=k, nm=nm: self.note.config(
+                            text=f"Checking {k} of {len(cands)}: {nm}..."))
+                        iid = static[nm]
+                        buy = app.trade.exchange("chaos", iid, league)
+                        sell = app.trade.exchange(iid, "chaos", league)
+                        fq = TR.flip_quote(buy, sell)
+                        row = {"name": nm, "id": iid, "ninja": v, "league": league, "q": fq}
+                        self.after(0, lambda row=row: self._add(row))
+                self.after(0, lambda: self.note.config(text=f"Done: {len(cands)} checked in {league}."))
+            except TR.RateLimited as e:
+                msg = f"The trade site says slow down: {e}."
+                self.after(0, lambda m=msg: self.note.config(text=m))
+            except Exception as e:
+                msg = f"Scan failed: {e}"
+                self.after(0, lambda m=msg: self.note.config(text=m))
+            self.after(0, self._done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _done(self):
+        self._busy = False
+        self.go.config(state="normal")
+
+    def _add(self, row):
+        self.rows.append(row)
+        self.tree.delete(*self.tree.get_children())
+        key = lambda r: -(r["q"]["margin"] if r["q"] else -9)
+        for i, r in sorted(enumerate(self.rows), key=lambda x: key(x[1])):
+            q = r["q"]
+            fmt = lambda c: f"{c:,.2f}" if c < 10 else (f"{c:,.1f}" if c < 100 else f"{c:,.0f}")
+            vals = (r["name"], fmt(r["ninja"]), fmt(q["buy"]) if q else "-", fmt(q["sell"]) if q else "-",
+                    f"{q['margin'] * 100:+.0f}%" if q else "-", q["stock"] if q else "-")
+            self.tree.insert("", "end", iid=str(i), values=vals,
+                             tags=("good" if q and q["margin"] >= 0.05 else "bad",))
+
+    def _open(self, buy):
+        s = self.tree.selection()
+        if not s:
+            return
+        r = self.rows[int(s[0])]
+        have, want = ("chaos", r["id"]) if buy else (r["id"], "chaos")
+        q = {"exchange": {"status": {"option": "online"}, "have": [have], "want": [want]}}
+        webbrowser.open(TR.EXCHANGE_PAGE.format(league=urllib.parse.quote(r["league"], safe=""),
+                                                q=urllib.parse.quote(json.dumps(q, separators=(",", ":")))))
+
+
 class HotkeysTab(ttk.Frame):
     """One key, one chat command: /hideout, /exit and the like. Each key sends exactly one message."""
     N = 8
@@ -17772,6 +17909,7 @@ class HomeTab(ttk.Frame):
              ("Recombinator", "Odds of combining two items"),
              ("Price check", "What an item sells for, over the game"),
              ("Profit finder", "Which of your crafts make money"),
+             ("Flip finder", "Bulk buy low, sell high"),
              ("Hotkeys", "One key, one chat command"),
              ("Settings", "Overlay, phone alerts and options"))
 

@@ -554,3 +554,58 @@ def finished_query(base, cls, wanted, need, index, status="securable", ilvl=0):
     if ilvl:
         q["query"]["filters"]["misc_filters"]["filters"]["ilvl"] = {"min": int(ilvl)}
     return q, found, missing
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# flips (bulk exchange)
+# ---------------------------------------------------------------------------------------------------------------
+STATIC_URL = TRADE_API + "/data/static"
+
+
+def load_static(cache_path, opener=None, now=None, version="dev"):
+    """{item name: exchange id} from the trade site's static list (currency, fragments, scarabs...). Cached a week."""
+    now = now or time.time()
+    cached = None
+    try:
+        with open(cache_path, "r", encoding="utf-8") as f:
+            cached = json.load(f)
+        if now - cached.get("fetched", 0) < CACHE_DAYS * 86400:
+            return cached
+    except Exception:
+        pass
+    try:
+        req = urllib.request.Request(STATIC_URL, headers={"User-Agent": UA.format(ver=version)})
+        with (opener or urllib.request.urlopen)(req, timeout=20) as r:
+            raw = json.loads(r.read().decode("utf-8"))
+        data = {"ids": parse_static(raw), "fetched": now}
+        with open(cache_path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return data
+    except Exception:
+        if cached:
+            return cached
+        raise
+
+
+def parse_static(raw):
+    out = {}
+    for group in raw.get("result", []):
+        for e in group.get("entries", []):
+            if e.get("id") and e.get("text"):
+                out.setdefault(e["text"], e["id"])
+    return out
+
+
+def flip_quote(buy_offers, sell_offers, min_stock=1):
+    """From bulk offers, the flip for one item against Chaos Orbs.
+    buy_offers: (chaos paid, items got, stock) from 'have chaos, want item'; sell_offers: (items paid, chaos got,
+    stock) from 'have item, want chaos'. Returns {buy, sell, margin, stock} per item in chaos, or None.
+    The 2nd cheapest offer on each side is used, so one odd listing does not make a fake flip."""
+    buys = sorted(c / n for c, n, st in buy_offers if n > 0 and c > 0 and st >= min_stock)
+    sells = sorted((c / n for n, c, st in sell_offers if n > 0 and c > 0 and st >= min_stock), reverse=True)
+    if not buys or not sells:
+        return None
+    buy = buys[1] if len(buys) > 1 else buys[0]
+    sell = sells[1] if len(sells) > 1 else sells[0]
+    stock = min(sum(st for *_x, st in buy_offers), sum(st for *_x, st in sell_offers))
+    return {"buy": buy, "sell": sell, "margin": (sell - buy) / buy if buy else 0, "stock": stock}
