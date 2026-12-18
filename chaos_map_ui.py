@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -465,13 +465,14 @@ ORANGE = "#e8975c"
 PLAN_C = "#c792ea"
 
 # The sidebar: sections in their colour, and which section each page sits in (same layout as PoE2 Roller).
-NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan", "PLAN", PLAN_C))
+NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan", "PLAN", PLAN_C),
+                ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
              "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
-             "Recombinator": "\u21c4", "Settings": "\u2699"}
+             "Recombinator": "\u21c4", "Price check": "\u25c6", "Hotkeys": "\u2328", "Settings": "\u2699"}
 NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Alteration crafting": "craft",
              "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
-             "Settings": "bottom"}
+             "Price check": "market", "Hotkeys": "tools", "Settings": "bottom"}
 
 
 def sec_color(sec):
@@ -7292,6 +7293,33 @@ class SettingsTab(ttk.Frame):
             tipped(f2, ttk.Checkbutton, tp, text=text, variable=self.vars[var],
                    command=self._apply).grid(row=i, column=0, columnspan=4, sticky="w",
                                              pady=(8 if i == 5 else 3, 0))
+        cO, fO = app._card(root, "OVER THE GAME")
+        cO.pack(fill="x", pady=(0, 12))
+        for i, (key, text, tip) in enumerate((
+                ("overlay_on", "Show pop-ups over the game (price checks, alerts)",
+                 "Small windows next to the mouse. They never take the keyboard from the game."),
+                ("overlay_hud", "Show a status panel over the game while something runs",
+                 "Run status, chaos used, matches and odds in a corner of the game. Clicks go through it.")), 1):
+            ttk.Checkbutton(fO, text=text, variable=self.vars[key]).grid(row=i, column=0, columnspan=2, sticky="w",
+                                                                        pady=2)
+            InfoIcon(fO, tip).grid(row=i, column=2, padx=(6, 0))
+        ttk.Label(fO, text="Panel corner").grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ttk.Combobox(fO, textvariable=self.vars["overlay_corner"], state="readonly", width=14,
+                     values=("Top right", "Top left", "Bottom right", "Bottom left")).grid(row=3, column=1,
+                                                                                          sticky="w", pady=(6, 0))
+        ttk.Label(fO, text="See-through").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ttk.Spinbox(fO, textvariable=self.vars["overlay_alpha"], from_=0.5, to=1.0, increment=0.05, width=8
+                    ).grid(row=4, column=1, sticky="w", pady=(6, 0))
+        cU, fU = app._card(root, "UNSAFE FEATURES")
+        cU.pack(fill="x", pady=(0, 12))
+        tk.Label(fU, text="Off by default. These run long chains of clicks on their own (crafting a whole tab, "
+                          "loading the map device, sorting and selling). That is clearly against Grinding Gear "
+                          "Games' rules and the most likely thing to get an account banned. Only turn this on "
+                          "if you accept that risk.", bg=CARD, fg=ORANGE, wraplength=640, justify="left",
+                 font=("Segoe UI", 9)).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        ttk.Checkbutton(fU, text="I understand the risk: show the unsafe features",
+                        variable=self.vars["unsafe_on"], command=lambda: app.unsafe_changed()).grid(
+            row=2, column=0, sticky="w")
         c4, f4 = app._card(root, "PHONE ALERTS")
         c4.pack(fill="x", pady=(0, 12))
         ttk.Label(f4, style="Muted.TLabel", wraplength=640, justify="left",
@@ -7750,7 +7778,18 @@ class App(tk.Tk):
             self.vars["key_" + k].set(self.hk[k])
             HK_DISPLAY[k] = hk_show(self.hk[k])
         self.hk_capture = None
+        self.xhk = {}
+        for k in DEFAULTS:
+            if k.startswith("xkey_"):
+                val = str(self.vars[k].get() or "").strip().lower()
+                if val and val not in self.hk.values() and val not in self.xhk.values():
+                    self.xhk[k[5:]] = val
+        self.trade = TR.TradeClient(APP_VERSION)
+        self._trade_lock = threading.Lock()
+        self._stat_index = None
+        self._rates = (0, "", {})
         self._build_ui()
+        self.overlay = Overlay(self)
         self.attributes("-topmost", self.vars["on_top"].get())
 
         # global F8 stop
@@ -8367,6 +8406,12 @@ class App(tk.Tk):
         self._sec = "roll"
         self.dashboard = DashboardTab(self.tabs, self)
         self.tabs.add(self.dashboard, text="  Dashboard  ")
+        self._sec = "market"
+        self.price = PriceTab(self.tabs, self)
+        self.tabs.add(self.price, text="  Price check  ")
+        self._sec = "tools"
+        self.hotkeys_tab = HotkeysTab(self.tabs, self)
+        self.tabs.add(self.hotkeys_tab, text="  Hotkeys  ")
         self._sec = "bottom"
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
@@ -9226,6 +9271,10 @@ class App(tk.Tk):
     def _on_key(self, key):
         name = hk_of_key(key)
         cap = getattr(self, "hk_capture", None)
+        if cap and isinstance(cap, tuple):
+            self.hk_capture = None
+            self.q.put(("xhk_set", cap[0], None if name == "esc" else name, cap[1]))
+            return
         if cap:
             self.hk_capture = None
             if name == "esc":
@@ -9242,6 +9291,11 @@ class App(tk.Tk):
             self.q.put(("hotkey_start",))
         elif name == hk["pause"]:
             self.q.put(("hotkey_pause",))   # handled on the UI thread in _poll
+        else:
+            for act, key in list(self.xhk.items()):
+                if key == name:
+                    self.q.put(("xhk", act))
+                    break
 
     def hk_refresh(self, old):
         """Apply the key names in self.hk to the text of every button and label."""
@@ -9473,6 +9527,177 @@ class App(tk.Tk):
                     and_mode=bool(st.get("and", False)), nums=nums, nums_or=bool(st.get("nums_or", False)),
                     mwp=num("m_wp"), mws=num("m_ws"), opre=num("m_pre"), osuf=num("m_suf"),
                     either=self.vars["m_wmode"].get() != "Both")
+
+    def unsafe_changed(self):
+        """Tell every page that shows unsafe features to show or hide them."""
+        for cb in getattr(self, "_unsafe_watchers", []):
+            try:
+                cb(bool(self.vars["unsafe_on"].get()))
+            except Exception:
+                pass
+
+    def watch_unsafe(self, cb):
+        self.__dict__.setdefault("_unsafe_watchers", []).append(cb)
+        cb(bool(self.vars["unsafe_on"].get()))
+
+    # ---------- extra hotkeys: price check, chat keys ----------
+    def xhk_capture(self, name, done=None):
+        """Next key pressed becomes the key for `name` (Esc cancels)."""
+        self.hk_capture = (name, done)
+        for tab in (getattr(self, "price", None), getattr(self, "hotkeys_tab", None)):
+            try:
+                if name == "price" and tab is self.price:
+                    tab.key_lbl.config(text="press a key")
+                elif tab is self.hotkeys_tab and name in tab.lbls:
+                    tab.lbls[name].config(text="press a key")
+            except Exception:
+                pass
+
+    def xhk_set(self, name, key, done):
+        note = None
+        if key is None:
+            note = "Cancelled."
+        elif key in HK_MODS:
+            note = "Pick a normal key, not Shift, Ctrl or Alt on its own."
+        elif key in self.hk.values():
+            note = f"{hk_show(key)} is already a Start / Stop / Pause key."
+        elif key in [v for k, v in self.xhk.items() if k != name]:
+            note = f"{hk_show(key)} is already used on another hotkey."
+        else:
+            self.xhk[name] = key
+            self.vars["xkey_" + name].set(key)
+            note = f"Key set to {hk_show(key)}."
+        if done:
+            try:
+                done(note)
+            except TypeError:
+                done()
+
+    def xhk_fire(self, name):
+        if name == "price":
+            if game_in_focus():
+                self.price_check()
+            return
+        if name.startswith("chat"):
+            cmd = str(self.vars[name + "_cmd"].get() or "").strip()
+            if cmd and game_in_focus() and not self.run_active:
+                threading.Thread(target=send_chat, args=(cmd,), daemon=True).start()
+
+    # ---------- price check ----------
+    def _league(self):
+        lg = str(self.vars["trade_league"].get() or "").strip()
+        if lg:
+            return lg
+        t, cached, _r = self._rates
+        if cached and time.time() - t < 900:
+            return cached
+        return _ninja_league("")
+
+    def _currency_rates(self, league):
+        t, lg, rates = self._rates
+        if rates and lg == league and time.time() - t < 900:
+            return rates
+        rates = _ninja_exchange(league, "Currency")
+        self._rates = (time.time(), league, rates)
+        return rates
+
+    def price_check(self, text=None):
+        """Copy the item under the mouse (or use `text`), search the trade site, show the result."""
+        if self.run_active:
+            return
+        pct = int(self.vars["pc_pct"].get() or 90)
+        status = STATUS_OPTIONS.get(self.vars["pc_status"].get(), "securable")
+        pseudo = bool(self.vars["pc_pseudo"].get())
+
+        def work():
+            res = {}
+            try:
+                txt = text
+                if txt is None:
+                    try:
+                        pyperclip.copy("")
+                    except Exception:
+                        pass
+                    pyautogui.hotkey("ctrl", "alt", "c")
+                    for _ in range(12):
+                        time.sleep(0.05)
+                        try:
+                            txt = pyperclip.paste()
+                        except Exception:
+                            txt = ""
+                        if txt:
+                            break
+                    self._clip_last = txt
+                item = TR.parse_item(txt or "")
+                if not item:
+                    res = {"name": "No item", "error": "No item text came back. Hover an item in the game and try "
+                                                       "again (it uses Ctrl+Alt+C)."}
+                    raise StopIteration
+                name = item["name"] if item["rarity"] in ("Rare", "Unique") else item["base"]
+                res["name"] = name if item["rarity"] != "Rare" else f"{item['name']} ({item['base']})"
+                with self._trade_lock:
+                    if self._stat_index is None:
+                        self._stat_index = TR.StatIndex(TR.load_stats(TRADE_STATS_FILE, version=APP_VERSION))
+                    league = self._league()
+                    rates = self._currency_rates(league)
+                    q, used, skipped = TR.build_query(item, self._stat_index, pct=pct, use_pseudo=pseudo,
+                                                      status=status)
+                    res.update(used=used, skipped=skipped, link=TR.search_page(q, league), league=league,
+                               divine=rates.get("Divine Orb"))
+                    total, prices, _sid = self.trade.search(q, league)
+                res["total"] = total
+                res["summary"] = TR.price_summary([TR.to_chaos(p, rates) for p in prices])
+            except StopIteration:
+                pass
+            except TR.RateLimited as e:
+                res["error"] = f"The trade site says slow down: {e}."
+            except Exception as e:
+                res["error"] = f"Price check failed: {e}"
+            self.q.put(("price_result", res))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _price_result(self, res):
+        try:
+            self.price.show(res)
+        except Exception:
+            pass
+        s = res.get("summary")
+        div = res.get("divine")
+        if res.get("error"):
+            self.overlay.popup(res.get("name", "Price check"), [(res["error"], RED)], RED, secs=8)
+        elif s:
+            mp = TR.merchant_price(s)
+            self.overlay.popup(res.get("name", ""), [
+                (f"{TR.fmt_chaos(s['low'], div)}   ({res.get('total', 0):,} listed, cheapest "
+                 f"{TR.fmt_chaos(s['min'], div)})", GREEN),
+                (f"Merchant's Tab: {TR.fmt_chaos(mp, div)}", ACCENT)], GREEN, link=res.get("link"))
+        else:
+            self.overlay.popup(res.get("name", ""), [("No listings like it.", MUTED)], MUTED, secs=8,
+                               link=res.get("link"))
+
+    def hud_rows(self):
+        """Lines for the status panel over the game (empty = hide it)."""
+        rows = []
+        if self.run_active:
+            st = self.status_lbl.cget("text")
+            rows.append((f"Map chaos  \u00b7  {st}", self.status_lbl.cget("fg")))
+            odds = getattr(self, "_odds_big", "")
+            rows.append((f"{int(self.rolls or 0):,} chaos   {len(self.hits)} matches"
+                         + (f"   odds {odds}" if odds and odds != "..." else ""), TEXT))
+        for name, tab in (("Alteration", getattr(self, "craft", None)), ("Horticrafting", getattr(self, "horti", None)),
+                          ("Essence", getattr(self, "essence", None))):
+            try:
+                if tab is not None and tab.busy():
+                    rows.append((f"{name}  \u00b7  {tab.status_lbl.cget('text')}", tab.status_lbl.cget("fg")))
+            except Exception:
+                pass
+        extra = getattr(self, "hud_extra", None)
+        if callable(extra):
+            try:
+                rows += extra()
+            except Exception:
+                pass
+        return rows[:4]
 
     def open_compact(self):
         c = getattr(self, "compact", None)
@@ -10008,6 +10233,12 @@ class App(tk.Tk):
                     self.essence.handle(msg[1:])
                 elif kind == "hk_set":
                     self.hk_set(msg[1], msg[2])
+                elif kind == "xhk_set":
+                    self.xhk_set(msg[1], msg[2], msg[3])
+                elif kind == "xhk":
+                    self.xhk_fire(msg[1])
+                elif kind == "price_result":
+                    self._price_result(msg[1])
                 elif kind == "update_found":
                     self._show_update(msg[1])
                 elif kind == "update_progress":
@@ -16938,6 +17169,414 @@ class BaseCombo(SearchCombo):
         ttk.Combobox.configure(self, values=self._all)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Overlay over the game, price check, hotkeys (1.4)
+# ---------------------------------------------------------------------------------------------------------------
+import poe1_trade as TR
+
+TRADE_STATS_FILE = os.path.join(DATA_DIR, "trade_stats.json")
+PRICE_HISTORY_FILE = os.path.join(DATA_DIR, "price_checks.json")
+STATUS_OPTIONS = {"Instant buyout (Merchant's Tabs)": "securable", "Online sellers": "online", "Everyone": "any"}
+CHAT_PRESETS = ("/hideout", "/kingsmarch", "/menagerie", "/delve", "/exit", "/invite @last", "/kick @self",
+                "/remaining", "/passives", "/deaths")
+
+
+def win_noactivate(win, clickthrough=False):
+    """Windows: the window never takes the keyboard from the game (and lets clicks through when asked)."""
+    if sys.platform != "win32":
+        return
+    try:
+        u = ctypes.windll.user32
+        hwnd = u.GetParent(win.winfo_id()) or win.winfo_id()
+        GWL_EXSTYLE = -20
+        style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        style |= 0x08000000 | 0x00000080 | 0x00000008      # NOACTIVATE | TOOLWINDOW | TOPMOST
+        if clickthrough:
+            style |= 0x00080000 | 0x00000020               # LAYERED | TRANSPARENT
+        u.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+    except Exception:
+        pass
+
+
+def keep_foreground(fn):
+    """Run fn (which shows a window) and give the keyboard back to whatever had it, usually the game."""
+    prev = None
+    if sys.platform == "win32":
+        try:
+            prev = ctypes.windll.user32.GetForegroundWindow()
+        except Exception:
+            prev = None
+    try:
+        return fn()
+    finally:
+        if prev:
+            try:
+                ctypes.windll.user32.SetForegroundWindow(prev)
+            except Exception:
+                pass
+
+
+def send_chat(text):
+    """Type one chat command in the game: Enter, paste, Enter. One message to the server."""
+    old = None
+    try:
+        old = pyperclip.paste()
+    except Exception:
+        pass
+    pyperclip.copy(text)
+    pyautogui.press("enter")
+    time.sleep(0.05)
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.hotkey("ctrl", "v")
+    time.sleep(0.03)
+    pyautogui.press("enter")
+    if old is not None:
+        try:
+            time.sleep(0.05)
+            pyperclip.copy(old)
+        except Exception:
+            pass
+
+
+class Overlay:
+    """Things drawn over the game: a small status panel (click-through) and pop-ups near the mouse."""
+
+    def __init__(self, app):
+        self.app = app
+        self.hud = None
+        self.pops = []
+        self.app.after(800, self._tick)
+
+    # ----- pop-up near the mouse -----
+    def popup(self, title, rows, color=ACCENT, secs=14, link=None):
+        """rows: [(text, colour)]. Click it to open `link` (if any); it closes by itself after `secs`."""
+        if not self.app.vars["overlay_on"].get():
+            return
+        for p in self.pops:
+            try:
+                p.destroy()
+            except Exception:
+                pass
+        self.pops = []
+
+        def make():
+            w = tk.Toplevel(self.app)
+            w.withdraw()
+            w.overrideredirect(True)
+            w.configure(bg=BORDER)
+            try:
+                w.attributes("-topmost", True)
+                w.attributes("-alpha", float(self.app.vars["overlay_alpha"].get() or 0.94))
+            except Exception:
+                pass
+            box = tk.Frame(w, bg=NAV_BG, padx=14, pady=10)
+            box.pack(padx=1, pady=1)
+            tk.Frame(box, bg=color, height=2).pack(fill="x", pady=(0, 8))
+            tk.Label(box, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 11), anchor="w",
+                     justify="left", wraplength=360).pack(anchor="w")
+            for text, col in rows:
+                tk.Label(box, text=text, bg=NAV_BG, fg=col, font=("Segoe UI", 10), anchor="w", justify="left",
+                         wraplength=360).pack(anchor="w", pady=(2, 0))
+            if link:
+                tk.Label(box, text="Click to open the search on the trade site", bg=NAV_BG, fg=MUTED,
+                         font=("Segoe UI", 8)).pack(anchor="w", pady=(6, 0))
+            w.update_idletasks()
+            try:
+                mx, my = pyautogui.position()
+            except Exception:
+                mx, my = 200, 200
+            sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+            x = min(max(mx + 24, 0), max(sw - w.winfo_reqwidth() - 8, 0)) if mx < sw else mx + 24
+            y = min(max(my - 20, 0), max(sh - w.winfo_reqheight() - 8, 0)) if my < sh else my - 20
+            w.geometry(f"+{x}+{y}")
+            win_noactivate(w)
+            w.deiconify()
+
+            def close(_e=None):
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+
+            def click(_e=None):
+                if link:
+                    webbrowser.open(link)
+                close()
+            for wd in [w, box] + list(box.winfo_children()):
+                wd.bind("<Button-1>", click)
+            w.after(int(secs * 1000), close)
+            self.pops.append(w)
+        keep_foreground(make)
+
+    # ----- status panel -----
+    def _place_hud(self):
+        corner = self.app.vars["overlay_corner"].get()
+        gx, gy, gw, gh = _game_rect()
+        self.hud.update_idletasks()
+        w, h = self.hud.winfo_reqwidth(), self.hud.winfo_reqheight()
+        x = gx + 16 if "left" in corner else gx + gw - w - 16
+        y = gy + 60 if "Top" in corner else gy + gh - h - 120
+        self.hud.geometry(f"+{int(x)}+{int(y)}")
+
+    def _make_hud(self):
+        w = tk.Toplevel(self.app)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.configure(bg=NAV_BG)
+        try:
+            w.attributes("-topmost", True)
+            w.attributes("-alpha", float(self.app.vars["overlay_alpha"].get() or 0.9))
+        except Exception:
+            pass
+        box = tk.Frame(w, bg=NAV_BG, padx=12, pady=8)
+        box.pack()
+        self.hud_rows = [tk.Label(box, text="", bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 10), anchor="w")
+                         for _ in range(4)]
+        for r in self.hud_rows:
+            r.pack(anchor="w")
+        self.hud = w
+        self._hud_shown = False
+        win_noactivate(w, clickthrough=True)
+
+    def _tick(self):
+        try:
+            rows = self.app.hud_rows() if self.app.vars["overlay_on"].get() and \
+                self.app.vars["overlay_hud"].get() else []
+            if rows:
+                if self.hud is None:
+                    keep_foreground(self._make_hud)
+                for lbl, (text, col) in zip(self.hud_rows, rows + [("", TEXT)] * 4):
+                    lbl.config(text=text, fg=col)
+                    if text:
+                        lbl.pack(anchor="w")
+                    else:
+                        lbl.pack_forget()
+                self._place_hud()
+                if not self._hud_shown:
+                    keep_foreground(self.hud.deiconify)
+                    self._hud_shown = True
+            elif self.hud is not None and self._hud_shown:
+                self.hud.withdraw()
+                self._hud_shown = False
+        except Exception:
+            pass
+        self.app.after(500, self._tick)
+
+
+class PriceTab(ttk.Frame):
+    """Price check: hover an item in the game, press the key, see what it sells for."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        v = app.vars
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=0)
+        root.columnconfigure(1, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
+        sec_label(hd, "market").pack(anchor="w")
+        ttk.Label(hd, text="Price check", style="Head.TLabel").pack(anchor="w")
+        self.sub = ttk.Label(hd, style="Sub.TLabel", text="")
+        self.sub.pack(anchor="w")
+        left = tk.Frame(root, bg=BG)
+        left.grid(row=1, column=0, sticky="nw", padx=(0, 14))
+        right = tk.Frame(root, bg=BG)
+        right.grid(row=1, column=1, sticky="nsew")
+        c1, f1 = app._card(left, "HOW TO CHECK")
+        c1.pack(fill="x", pady=(0, 12))
+        ttk.Label(f1, text="Price check key").grid(row=1, column=0, sticky="w", pady=4)
+        self.key_lbl = tk.Label(f1, text="", bg=FIELD, fg=ACCENT, width=10, pady=4, font=("Segoe UI Semibold", 10))
+        self.key_lbl.grid(row=1, column=1, sticky="w", padx=(10, 6))
+        ttk.Button(f1, text="Change", command=lambda: app.xhk_capture("price", self.refresh)).grid(row=1, column=2)
+        rows = (("League", "trade_league", None, "The trade league. Leave empty for the current challenge league "
+                                                  "(as poe.ninja lists it)."),
+                ("Listings", "pc_status", list(STATUS_OPTIONS), "Instant buyout = items in Merchant's Tabs you can "
+                                                                 "buy at once. Online = sellers who are online."),
+                ("Match mods at", "pc_pct", None, "Each of your item's mods is searched at this share of its "
+                                                  "value (90 = within 10%). Lower finds more listings."))
+        for i, (label, key, opts, tip) in enumerate(rows, start=2):
+            ttk.Label(f1, text=label).grid(row=i, column=0, sticky="w", pady=4)
+            if opts:
+                w = ttk.Combobox(f1, textvariable=v[key], values=opts, state="readonly", width=26)
+            elif key == "pc_pct":
+                w = ttk.Spinbox(f1, textvariable=v[key], from_=50, to=100, increment=5, width=8)
+            else:
+                w = ttk.Entry(f1, textvariable=v[key], width=28)
+            w.grid(row=i, column=1, columnspan=2, sticky="w", padx=(10, 0))
+            InfoIcon(f1, tip).grid(row=i, column=3, padx=(6, 0))
+        for i, (key, text, tip) in enumerate((
+                ("pc_pseudo", "Use total resistances and life", "Adds up all resistance and life lines, like "
+                 "buyers search. Finds more of the items that really compete with yours."),
+                ("overlay_on", "Show results over the game", "A small pop-up next to the mouse. Click it to "
+                 "open the search on the trade site.")), start=6):
+            ttk.Checkbutton(f1, text=text, variable=v[key]).grid(row=i, column=0, columnspan=3, sticky="w", pady=2)
+            InfoIcon(f1, tip).grid(row=i, column=3, padx=(6, 0))
+        ttk.Label(f1, style="Muted.TLabel", wraplength=330, justify="left",
+                  text="Uses only public data: the official trade site's listings (no login) and poe.ninja for "
+                       "currency rates. Nothing is bought or listed.").grid(row=8, column=0, columnspan=4,
+                                                                            sticky="w", pady=(8, 0))
+        c2, f2 = app._card(left, "OR PASTE AN ITEM")
+        c2.pack(fill="x")
+        self.box = tk.Text(f2, height=9, width=42, bg=FIELD, fg=TEXT, relief="flat", insertbackground=TEXT,
+                           font=("Consolas", 9), highlightthickness=1, highlightbackground=BORDER,
+                           highlightcolor=ACCENT)
+        self.box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        ttk.Button(f2, text="Paste and check", style="Accent.TButton",
+                   command=self._paste_check).grid(row=2, column=0, sticky="w")
+        ttk.Button(f2, text="Check this text", command=lambda: app.price_check(self.box.get("1.0", "end"))
+                   ).grid(row=2, column=1, sticky="w", padx=(6, 0))
+        c3, f3 = app._card(right, "RESULT")
+        c3.pack(fill="x", pady=(0, 12))
+        f3.columnconfigure(0, weight=1)
+        self.r_name = tk.Label(f3, text="Nothing checked yet.", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 13),
+                               anchor="w", justify="left")
+        self.r_name.grid(row=1, column=0, sticky="w")
+        self.r_big = tk.Label(f3, text="", bg=CARD, fg=GREEN, font=("Segoe UI Semibold", 22), anchor="w")
+        self.r_big.grid(row=2, column=0, sticky="w")
+        self.r_detail = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.r_detail.grid(row=3, column=0, sticky="w")
+        self.r_merchant = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 11), anchor="w")
+        self.r_merchant.grid(row=4, column=0, sticky="w", pady=(8, 0))
+        self.r_mods = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.r_mods.grid(row=5, column=0, sticky="w", pady=(8, 0))
+        self.r_open = ttk.Button(f3, text="Open on the trade site", state="disabled",
+                                 command=lambda: webbrowser.open(self._link) if self._link else None)
+        self.r_open.grid(row=6, column=0, sticky="w", pady=(10, 0))
+        self._link = None
+        c4, f4 = app._card(right, "RECENT CHECKS")
+        c4.pack(fill="x")
+        self.hist = tk.Listbox(f4, height=10, bg=FIELD, fg=TEXT, relief="flat", highlightthickness=0,
+                               selectbackground="#3d5a80", font=("Consolas", 9), activestyle="none")
+        self.hist.grid(row=1, column=0, sticky="ew")
+        f4.columnconfigure(0, weight=1)
+        self.history = []
+        try:
+            with open(PRICE_HISTORY_FILE, "r", encoding="utf-8") as f:
+                self.history = json.load(f)[-60:]
+        except Exception:
+            self.history = []
+        self._fill_hist()
+        self.refresh()
+
+    def refresh(self):
+        k = hk_show(self.app.xhk.get("price", "")) or "not set"
+        self.key_lbl.config(text=k)
+        self.sub.config(text=f"Hover an item in the game and press {k}. Shows what the same item sells for now, "
+                             f"and a price for your Merchant's Tab.")
+
+    def _paste_check(self):
+        try:
+            text = self.app.clipboard_get()
+        except Exception:
+            text = ""
+        self.box.delete("1.0", "end")
+        self.box.insert("1.0", text)
+        self.app.price_check(text)
+
+    def _fill_hist(self):
+        self.hist.delete(0, "end")
+        for h in reversed(self.history[-60:]):
+            self.hist.insert("end", f"{h.get('t', '')[11:16]}  {h.get('price', '?'):>10}  {h.get('name', '')}")
+
+    def show(self, res):
+        self._link = res.get("link")
+        self.r_open.config(state="normal" if self._link else "disabled")
+        self.r_name.config(text=res.get("name") or "Item")
+        if res.get("error"):
+            self.r_big.config(text="", fg=RED)
+            self.r_detail.config(text=res["error"])
+            self.r_merchant.config(text="")
+            self.r_mods.config(text="")
+            return
+        s = res.get("summary")
+        div = res.get("divine")
+        if s:
+            self.r_big.config(text=f"{TR.fmt_chaos(s['low'], div)}", fg=GREEN)
+            self.r_detail.config(text=f"{res.get('total', 0):,} listed. Cheapest {TR.fmt_chaos(s['min'], div)}, "
+                                      f"5 cheapest average {TR.fmt_chaos(s['low'], div)}, "
+                                      f"middle {TR.fmt_chaos(s['median'], div)}.")
+            mp = TR.merchant_price(s)
+            self.r_merchant.config(text=f"Merchant's Tab price that should sell: {TR.fmt_chaos(mp, div)}")
+        else:
+            self.r_big.config(text="No listings", fg=MUTED)
+            self.r_detail.config(text="Nothing like it is listed. Try a lower 'Match mods at', or open the search "
+                                      "and remove a mod.")
+            self.r_merchant.config(text="")
+        used, skipped = res.get("used", []), res.get("skipped", [])
+        txt = ""
+        if used:
+            txt += "Searched: " + "; ".join(used[:8]) + ("..." if len(used) > 8 else "")
+        if skipped:
+            txt += ("\n" if txt else "") + "Not on the trade site's list: " + "; ".join(skipped[:5])
+        self.r_mods.config(text=txt)
+        self.history.append({"t": time.strftime("%Y-%m-%d %H:%M"), "name": res.get("name", ""),
+                             "price": TR.fmt_chaos(s["low"], div) if s else "none"})
+        self.history = self.history[-200:]
+        try:
+            with open(PRICE_HISTORY_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.history, f)
+        except Exception:
+            pass
+        self._fill_hist()
+
+
+class HotkeysTab(ttk.Frame):
+    """One key, one chat command: /hideout, /exit and the like. Each key sends exactly one message."""
+    N = 8
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        hd = tk.Frame(root, bg=BG)
+        hd.pack(anchor="w", pady=(0, 14))
+        sec_label(hd, "tools").pack(anchor="w")
+        ttk.Label(hd, text="Hotkeys", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", text="One key, one chat command, while you play. Each key sends a single "
+                                               "message, the same as typing it.").pack(anchor="w")
+        c1, f1 = app._card(root, "CHAT KEYS")
+        c1.pack(fill="x", pady=(0, 12))
+        ttk.Label(f1, text="Key", style="Muted.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Label(f1, text="Command", style="Muted.TLabel").grid(row=1, column=2, sticky="w", padx=(10, 0))
+        self.lbls = {}
+        for i in range(1, self.N + 1):
+            name = f"chat{i}"
+            lbl = tk.Label(f1, text="", bg=FIELD, fg=ACCENT, width=10, pady=4, font=("Segoe UI Semibold", 10))
+            lbl.grid(row=i + 1, column=0, sticky="w", pady=3)
+            ttk.Button(f1, text="Set key", command=lambda n=name: app.xhk_capture(n, self.refresh)).grid(
+                row=i + 1, column=1, padx=(6, 0))
+            ttk.Combobox(f1, textvariable=app.vars[f"chat{i}_cmd"], values=CHAT_PRESETS, width=34).grid(
+                row=i + 1, column=2, sticky="w", padx=(10, 0))
+            ttk.Button(f1, text="Clear", command=lambda n=name: self._clear(n)).grid(row=i + 1, column=3,
+                                                                                     padx=(6, 0))
+            self.lbls[name] = lbl
+        ttk.Label(f1, style="Muted.TLabel", wraplength=640, justify="left",
+                  text="Pick a command or type your own (any chat line works, e.g. '@last ty' to thank the last "
+                       "person who whispered you). Keys only work while Path of Exile is the active window. Avoid "
+                       "keys the game uses.").grid(row=self.N + 3, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self.msg = ttk.Label(f1, text="", style="Muted.TLabel")
+        self.msg.grid(row=self.N + 4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.refresh()
+
+    def _clear(self, name):
+        self.app.xhk.pop(name, None)
+        self.app.vars["xkey_" + name].set("")
+        self.refresh()
+
+    def refresh(self, note=None):
+        for name, lbl in self.lbls.items():
+            lbl.config(text=hk_show(self.app.xhk.get(name, "")) or "-")
+        if note:
+            self.msg.config(text=note)
+
+
 class HomeTab(ttk.Frame):
     """Start page in the PoE2 Roller layout: a banner, one tile per page, and a strip of live numbers."""
     TILES = (("Map chaos", "Chaos-roll maps until one matches your regex"),
@@ -16947,7 +17586,9 @@ class HomeTab(ttk.Frame):
              ("Essence / Chaos", "Essences or Chaos Orbs until the item matches"),
              ("Craft planner", "The cheapest way to the stats you want"),
              ("Recombinator", "Odds of combining two items"),
-             ("Settings", "Hotkeys, phone alerts and options"))
+             ("Price check", "What an item sells for, over the game"),
+             ("Hotkeys", "One key, one chat command"),
+             ("Settings", "Overlay, phone alerts and options"))
 
     def __init__(self, parent, app):
         super().__init__(parent, style="TFrame")

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Price check (new Market page): hover an item in the game and press F7. It searches the official trade site for the same item (total resistances and life added up, like buyers search) and shows the price over the game, plus a price for your Merchant's Tab. Public data only, no login.
+- Over the game: pop-ups next to the mouse and a status panel in a corner while something runs. They never take the keyboard from the game; the panel lets clicks through. Settings > Over the game.
+- Hotkeys page: up to 8 keys that each send one chat command (/hideout, /exit, @last ty...).
+- Settings > Unsafe features: one switch, off by default, for the features that run long click chains on their own.
 - New look, matching PoE2 Roller: a darker menu on the left with icons and colour-coded sections (Roll maps, Craft, Plan), Settings at the bottom, and a green dot next to a page while it is running. Cards have rounded corners and titles in their section's colour; every page has a header with its section name.
 - New Home page: a banner with your saved-map count and current map odds, a tile for every page, and live numbers.
 - The window opens at 1300 x 940 with the left menu (it still never opens larger than the screen).
