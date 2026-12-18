@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -9661,6 +9661,13 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def _price_result(self, res):
+        cb, self._pc_cb = getattr(self, "_pc_cb", None), None
+        if cb:
+            s_ = res.get("summary")
+            try:
+                cb(s_["low"] if s_ else None, res)
+            except Exception:
+                pass
         try:
             self.price.show(res)
         except Exception:
@@ -9678,6 +9685,39 @@ class App(tk.Tk):
         else:
             self.overlay.popup(res.get("name", ""), [("No listings like it.", MUTED)], MUTED, secs=8,
                                link=res.get("link"))
+
+    def _value_ok(self):
+        """Before a map run: warn when a passing map is worth less than it costs on average."""
+        val = _num(self.vars["hit_value"])
+        one = getattr(self, "_odds_one", None)
+        if not val or not one or val >= one:
+            return True
+        loss = one - val
+        msg = (f"On average a map that passes costs about {one:,.0f} chaos, and you said one is worth "
+               f"{val:,.0f}. That loses about {loss:,.0f} chaos per map.")
+        if game_in_focus():                      # started from the game: never pop a dialog over it
+            self._log(msg + " Starting anyway.", ACCENT)
+            return True
+        return messagebox.askyesno("This run loses chaos", msg + "\n\nStart anyway?", parent=self)
+
+    def _dry_check(self):
+        """Stop a map run after too many chaos orbs in a row without a match (0 = never)."""
+        try:
+            lim = int(self.vars["dry_stop"].get() or 0)
+        except (ValueError, tk.TclError):
+            lim = 0
+        if lim > 0 and self.run_active and not self.stop_event.is_set() and \
+                int(self.rolls or 0) - getattr(self, "_last_hit_roll", 0) >= lim:
+            self.stop_event.set()
+            self._log(f"Stopped: {lim:,} chaos orbs in a row without a match (Dashboard > Value).", ACCENT)
+
+    def price_hit(self, done):
+        """Price the last map that matched on the trade site; done(chaos or None, result)."""
+        if not self.hits:
+            done(None, {"error": "No map has matched in this run yet."})
+            return
+        self._pc_cb = done
+        self.price_check(self.hits[-1][3])
 
     def craft_value(self, spec, done):
         """Price a finished craft (spec from PlannerTab.craft_spec) on the trade site; done(row) on the UI thread."""
@@ -9878,6 +9918,9 @@ class App(tk.Tk):
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
             return
+        if not self._value_ok():
+            return
+        self._last_hit_roll = 0
         self._have_run = None
         try:
             have = float(str(self.vars["chaos_have"].get()).replace(",", "").strip() or "nan")
@@ -10323,6 +10366,7 @@ class App(tk.Tk):
                     self.rolls = msg[1]
                     self.stat_rolls.config(text=str(msg[1]))
                     self.progress["value"] = msg[1] / msg[2] * 100
+                    self._dry_check()
                 elif kind == "match":
                     self.rolls = msg[2]
                     self.stat_rolls.config(text=str(msg[2]))
@@ -10368,6 +10412,7 @@ class App(tk.Tk):
 
     def _hit_add(self, r, c, note, text):
         self.hits.append((r, c, note, text))
+        self._last_hit_roll = int(self.rolls or 0)
         self.hit_list.insert("end", f"Slot {r + 1},{c + 1}   {note}")
         self._hit_ping()
         self.notify(f"Match in slot {r + 1},{c + 1} after {int(self.rolls or 0):,} chaos. {note}".strip())
@@ -18115,12 +18160,67 @@ class DashboardTab(ttk.Frame):
                                       "still fit the budget, counted on your saved maps. Change the minimums in the "
                                       "Regex builder to use one.")
         self.ct_note.pack(anchor="w", pady=(6, 0))
+        vo, vi = self._box(root, "VALUE")
+        vo.grid(row=5, column=0, sticky="ew", pady=(0, 12))
+        vr = tk.Frame(vi, bg=CARD)
+        vr.pack(anchor="w")
+        tk.Label(vr, text="A map that passes is worth", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
+        ttk.Entry(vr, textvariable=app.vars["hit_value"], width=8).pack(side="left", padx=(8, 4))
+        tk.Label(vr, text="chaos", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
+        self.pv_btn = ttk.Button(vr, text="Price my last match", command=self._price_hit)
+        self.pv_btn.pack(side="left", padx=(12, 0))
+        vr2 = tk.Frame(vi, bg=CARD)
+        vr2.pack(anchor="w", pady=(8, 0))
+        tk.Label(vr2, text="Stop after", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
+        ttk.Spinbox(vr2, textvariable=app.vars["dry_stop"], from_=0, to=100000, increment=100, width=8).pack(
+            side="left", padx=(8, 4))
+        tk.Label(vr2, text="chaos without a match (0 = never)", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(
+            side="left")
+        self.value_line = tk.Label(vi, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w",
+                                   justify="left")
+        self.value_line.pack(anchor="w", pady=(10, 0))
+        ttk.Label(vi, style="Muted.TLabel", wraplength=880, justify="left",
+                  text="With a value set, Start warns you when a passing map costs more on average than it is worth. "
+                       "The stop above limits a bad-luck streak; it does not change the odds.").pack(anchor="w",
+                                                                                                   pady=(4, 0))
         ro, ri = self._box(root, "MATCHES THIS RUN")
-        ro.grid(row=5, column=0, sticky="ew")
+        ro.grid(row=6, column=0, sticky="ew")
         self.recent = ttk.Label(ri, text="No matches yet.", style="Muted.TLabel", justify="left")
         self.recent.pack(anchor="w")
         app.tabs.bind("<<NotebookTabChanged>>", self._tab_changed, add="+")
         self._tick()
+
+    def _price_hit(self):
+        self.pv_btn.config(state="disabled")
+        self.value_line.config(text="Checking the trade site...", fg=MUTED)
+        self._vl_hold = time.time() + 60
+
+        def done(val, res):
+            self.pv_btn.config(state="normal")
+            self._vl_hold = time.time() + 8
+            if val:
+                self.app.vars["hit_value"].set(f"{val:.0f}")
+                self.value_line.config(text=f"Similar maps sell for about {val:,.0f} chaos ({res.get('total', 0)} "
+                                            f"listed).", fg=GREEN)
+            else:
+                self.value_line.config(text=res.get("error") or "No similar maps are listed.", fg=MUTED)
+        self.app.price_hit(done)
+
+    def _value_text(self, used, matches):
+        val = _num(self.app.vars["hit_value"])
+        one = getattr(self.app, "_odds_one", None)
+        if not val:
+            return ("Type what a passing map is worth (or price one) to see profit.", MUTED)
+        parts = []
+        if used:
+            net = matches * val - used
+            parts.append(f"This run: {matches} x {val:,.0f} - {used:,} chaos = {'+' if net >= 0 else ''}{net:,.0f} chaos")
+        if one:
+            ev = val - one
+            parts.append(f"Each passing map: worth {val:,.0f}, costs ~{one:,.0f} on average "
+                         f"({'+' if ev >= 0 else ''}{ev:,.0f})")
+        return ("\n".join(parts) or "Start a run to see profit.", GREEN if (one and val >= one) else
+                (RED if one else MUTED))
 
     def _box(self, parent, title):
         outer = RoundCard(parent, bg=_parent_bg(parent), padding=12)
@@ -18151,6 +18251,9 @@ class DashboardTab(ttk.Frame):
             self.tiles["matches"].config(text=str(m), fg=GREEN if m else TEXT)
             self.tiles["per"].config(text=f"{used / m:,.0f}" if m else "-")
             self._draw_chart(used, m)
+            if time.time() > getattr(self, "_vl_hold", 0):
+                txt, col = self._value_text(used, m)
+                self.value_line.config(text=txt, fg=col)
             self.recent.config(text="\n".join(f"Slot {r + 1},{c + 1}   {note}" for r, c, note, _t in a.hits)
                                or "No matches yet.")
         except Exception:
