@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "st_grid": "Normal stash tab (12 x 12)", "st_x1": 0, "st_y1": 0, "st_x2": 0, "st_y2": 0, "st_skip_empty": True, "st_trade": False, "st_vendor_below": "2", "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -469,10 +469,10 @@ NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan"
                 ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
              "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
-             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Search regex": "\u2315", "Settings": "\u2699"}
+             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Search regex": "\u2315", "Stash tools": "\u25a6", "Settings": "\u2699"}
 NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Map tracker": "roll", "Alteration crafting": "craft",
              "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
-             "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Search regex": "tools", "Settings": "bottom"}
+             "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Search regex": "tools", "Stash tools": "tools", "Settings": "bottom"}
 
 
 def sec_color(sec):
@@ -8560,6 +8560,8 @@ class App(tk.Tk):
         self.tabs.add(self.hotkeys_tab, text="  Hotkeys  ")
         self.library = LibraryTab(self.tabs, self)
         self.tabs.add(self.library, text="  Search regex  ")
+        self.stash = StashTab(self.tabs, self)
+        self.tabs.add(self.stash, text="  Stash tools  ")
         self._sec = "bottom"
         self.settings = SettingsTab(self.tabs, self)
         self.tabs.add(self.settings, text="  Settings  ")
@@ -18529,6 +18531,445 @@ def ntfy_commands(lines, since_ts):
     return out
 
 
+import poe1_tools as ST
+
+NINJA_KINDS = ("Currency", "Fragment", "Scarab", "Essence", "Fossil", "Resonator", "Oil", "DeliriumOrb",
+               "DivinationCard")
+
+
+def quick_copy(app, wait=0.3):
+    """Ctrl+Alt+C on whatever is under the mouse; '' after `wait` seconds when nothing is there (empty cell)."""
+    try:
+        pyperclip.copy("")
+    except Exception:
+        pass
+    press_copy(True)
+    end = time.time() + wait
+    while time.time() < end and not app.stop_event.is_set():
+        time.sleep(0.025)
+        try:
+            t = pyperclip.paste()
+        except Exception:
+            t = ""
+        if t:
+            return t
+    return ""
+
+
+class Highlight:
+    """Boxes drawn over the game for a few seconds (click-through, never takes the keyboard)."""
+
+    def __init__(self, app):
+        self.app = app
+        self.win = None
+
+    def show(self, rects, color=GREEN, secs=8, label=None):
+        """rects: [(x1, y1, x2, y2)] in screen pixels."""
+        self.hide()
+        if not rects:
+            return
+        x0 = min(r[0] for r in rects) - 4
+        y0 = min(r[1] for r in rects) - 22
+        x1 = max(r[2] for r in rects) + 4
+        y1 = max(r[3] for r in rects) + 4
+        key = "#010203"
+
+        def make():
+            w = tk.Toplevel(self.app)
+            w.withdraw()
+            w.overrideredirect(True)
+            w.configure(bg=key)
+            try:
+                w.attributes("-topmost", True)
+                w.attributes("-transparentcolor", key)
+            except Exception:
+                try:
+                    w.attributes("-alpha", 0.6)
+                except Exception:
+                    pass
+            cv = tk.Canvas(w, width=x1 - x0, height=y1 - y0, bg=key, highlightthickness=0)
+            cv.pack()
+            for (a, b, c, d) in rects:
+                cv.create_rectangle(a - x0, b - y0, c - x0, d - y0, outline=color, width=3)
+            if label:
+                cv.create_text(4, 2, text=label, anchor="nw", fill=color, font=("Segoe UI Semibold", 11))
+            w.geometry(f"{x1 - x0}x{y1 - y0}+{x0}+{y0}")
+            win_noactivate(w, clickthrough=True)
+            w.deiconify()
+            self.win = w
+            w.after(int(secs * 1000), self.hide)
+        keep_foreground(make)
+
+    def hide(self):
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+            self.win = None
+
+
+class StashTab(ttk.Frame):
+    """Read a stash tab (or the inventory) from the screen: hover and copy every cell, price what is there,
+    find recipe sets, highlight matches. With the unsafe switch on it can also move items for you."""
+    COLS = (("item", "Item", 300), ("cells", "Cell", 70), ("price", "Price", 90), ("adv", "Do", 70))
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app = app
+        v = app.vars
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=0)
+        root.columnconfigure(1, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
+        sec_label(hd, "tools").pack(anchor="w")
+        ttk.Label(hd, text="Stash tools", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+                  text="Reads a stash tab or your inventory from the screen by hovering and copying each cell (no "
+                       "clicks). Then it prices everything, finds chaos and regal recipe sets, and marks items on "
+                       "screen.").pack(anchor="w")
+        left = tk.Frame(root, bg=BG)
+        left.grid(row=1, column=0, sticky="nw", padx=(0, 14))
+        right = tk.Frame(root, bg=BG)
+        right.grid(row=1, column=1, sticky="nsew")
+        # grid
+        c1, f1 = app._card(left, "WHERE THE CELLS ARE")
+        c1.pack(fill="x", pady=(0, 12))
+        ttk.Label(f1, text="Read").grid(row=1, column=0, sticky="w")
+        ttk.Combobox(f1, textvariable=v["st_grid"], values=list(ST.GRIDS), state="readonly", width=26).grid(
+            row=1, column=1, columnspan=4, sticky="w", padx=(8, 0))
+        self.pos_note = ttk.Label(f1, text="", style="Muted.TLabel")
+        for i, (label, xk, yk) in enumerate((("First cell (top-left)", "st_x1", "st_y1"),
+                                             ("Last cell (bottom-right)", "st_x2", "st_y2")), 2):
+            ttk.Label(f1, text=label).grid(row=i, column=0, sticky="w", pady=3)
+            ttk.Entry(f1, textvariable=v[xk], width=6).grid(row=i, column=1, padx=(8, 2))
+            ttk.Entry(f1, textvariable=v[yk], width=6).grid(row=i, column=2)
+            ttk.Button(f1, text="Pick", width=6, command=lambda l=label, a=xk, b=yk: self._pick(l, a, b, 3)).grid(
+                row=i, column=3, padx=(8, 0))
+        ttk.Label(f1, style="Muted.TLabel", wraplength=330, justify="left",
+                  text="For the inventory the Map tab's first and last slot are used.").grid(
+            row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.pos_note.grid(row=5, column=0, columnspan=4, sticky="w")
+        ttk.Checkbutton(f1, text="Skip cells that look empty (faster)", variable=v["st_skip_empty"]).grid(
+            row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Button(f1, text="Show the cells on screen", command=self.show_grid).grid(row=7, column=0, columnspan=4,
+                                                                                    sticky="w", pady=(8, 0))
+        # scan
+        c2, f2 = app._card(left, "READ AND PRICE")
+        c2.pack(fill="x", pady=(0, 12))
+        ttk.Checkbutton(f2, text="Also price rares and uniques on the trade site (slow)",
+                        variable=v["st_trade"]).grid(row=1, column=0, columnspan=3, sticky="w")
+        ttk.Label(f2, text="Vendor anything worth less than").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Entry(f2, textvariable=v["st_vendor_below"], width=6).grid(row=2, column=1, sticky="w", padx=(6, 4),
+                                                                       pady=(6, 0))
+        ttk.Label(f2, text="chaos").grid(row=2, column=2, sticky="w", pady=(6, 0))
+        bar = tk.Frame(f2, bg=CARD)
+        bar.grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        self.scan_btn = ttk.Button(bar, text="Read the cells", style="Accent.TButton", command=self.scan)
+        self.scan_btn.pack(side="left")
+        ttk.Button(bar, text=hk_text("stop"), style="Stop.TButton", command=app.stop_event.set).pack(side="left",
+                                                                                                  padx=(8, 0))
+        self.scan_note = ttk.Label(f2, text="Open the tab in the game first. You can't use the mouse while it reads.",
+                                   style="Muted.TLabel", wraplength=330, justify="left")
+        self.scan_note.grid(row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        # find
+        c3, f3 = app._card(left, "FIND ON SCREEN")
+        c3.pack(fill="x", pady=(0, 12))
+        self.find_rx = tk.StringVar()
+        ttk.Entry(f3, textvariable=self.find_rx, width=26).grid(row=1, column=0, sticky="w")
+        ttk.Button(f3, text="Show", command=self.find).grid(row=1, column=1, padx=(6, 0))
+        ttk.Label(f3, style="Muted.TLabel", wraplength=330, justify="left",
+                  text="Words or a regex matched against the full item text of the last read (mods, item level, "
+                       "anything). Matching items get a box on screen.").grid(row=2, column=0, columnspan=2,
+                                                                               sticky="w", pady=(6, 0))
+        # recipes
+        c4, f4 = app._card(left, "RECIPES")
+        c4.pack(fill="x")
+        self.recipe_lbl = ttk.Label(f4, text="Read a tab of rares to find chaos and regal recipe sets.",
+                                    style="Muted.TLabel", wraplength=330, justify="left")
+        self.recipe_lbl.grid(row=1, column=0, columnspan=2, sticky="w")
+        ttk.Button(f4, text="Show a chaos set", command=lambda: self.show_set("chaos")).grid(row=2, column=0,
+                                                                                          sticky="w", pady=(8, 0))
+        ttk.Button(f4, text="Show a regal set", command=lambda: self.show_set("regal")).grid(row=2, column=1,
+                                                                                          sticky="w", padx=(6, 0),
+                                                                                          pady=(8, 0))
+        # results
+        c5, f5 = app._card(right, "WHAT IS THERE")
+        c5.pack(fill="x", pady=(0, 12))
+        f5.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(f5, columns=[c for c, _t, _w in self.COLS], show="headings", height=16,
+                                 selectmode="extended")
+        for c, t, w in self.COLS:
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=w, anchor="w" if c in ("item", "adv") else "e")
+        self.tree.grid(row=1, column=0, sticky="ew")
+        for tag, col in (("sell", GREEN), ("vendor", MUTED), ("keep", ACCENT), ("?", TEXT)):
+            self.tree.tag_configure(tag, foreground=col)
+        bar2 = tk.Frame(f5, bg=CARD)
+        bar2.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        ttk.Button(bar2, text="Show selected", command=self.show_selected).pack(side="left")
+        ttk.Button(bar2, text="Show all to sell", command=lambda: self.show_adv("sell")).pack(side="left", padx=(8, 0))
+        ttk.Button(bar2, text="Show all to vendor", command=lambda: self.show_adv("vendor")).pack(side="left",
+                                                                                               padx=(8, 0))
+        self.total_lbl = tk.Label(f5, text="", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 11), anchor="w")
+        self.total_lbl.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        # unsafe
+        self.unsafe_card, fu = app._card(right, "MOVE ITEMS FOR ME  (UNSAFE)")
+        tk.Label(fu, text="Ctrl+clicks items one after another. With the stash open they go to your inventory; with "
+                          "a vendor's sell window open they go to the vendor; with the map device open they go into "
+                          "the device. Stops on " + HK_DISPLAY["stop"] + " or with the mouse in a screen corner.",
+                 bg=CARD, fg=ORANGE, wraplength=520, justify="left", font=("Segoe UI", 9)).grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        for i, (text, cmd) in enumerate((("Move selected", lambda: self.move(self._sel_items())),
+                                         ("Move all 'vendor' items", lambda: self.move(self._adv_items("vendor"))),
+                                         ("Move the next chaos set", lambda: self.move_set("chaos")),
+                                         ("Move the next regal set", lambda: self.move_set("regal")))):
+            ttk.Button(fu, text=text, command=cmd).grid(row=2 + i // 2, column=i % 2, sticky="ew", padx=(0, 6),
+                                                        pady=(0, 6))
+        self.move_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.move_note.grid(row=4, column=0, columnspan=3, sticky="w")
+        app.watch_unsafe(lambda on: self.unsafe_card.pack(fill="x") if on else self.unsafe_card.pack_forget())
+        self.items, self.sets = [], {"chaos": [], "regal": []}
+        self.hl = Highlight(app)
+
+    # ----- grid -----
+    def _pick(self, label, xk, yk, n):
+        if n > 0:
+            self.pos_note.config(text=f"Hover the {label.lower()} in the game... {n}", foreground=ACCENT)
+            self.after(1000, lambda: self._pick(label, xk, yk, n - 1))
+        else:
+            x, y = pyautogui.position()
+            self.app.vars[xk].set(x)
+            self.app.vars[yk].set(y)
+            self.pos_note.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
+
+    def cell_grid(self):
+        v = self.app.vars
+        cols, rows = ST.GRIDS.get(v["st_grid"].get(), (12, 12))
+        if rows == 5:
+            first = (int(v["inv_x1"].get()), int(v["inv_y1"].get()))
+            last = (int(v["inv_x2"].get()), int(v["inv_y2"].get()))
+        else:
+            first = (int(v["st_x1"].get()), int(v["st_y1"].get()))
+            last = (int(v["st_x2"].get()), int(v["st_y2"].get()))
+        return ST.grid_centers(first, last, cols, rows), ST.cell_size(first, last, cols, rows), (first, last)
+
+    def _rect(self, cells):
+        cen, (w, h), _fl = self.cell_grid()
+        xs = [cen[c][0] for c in cells if c in cen]
+        ys = [cen[c][1] for c in cells if c in cen]
+        if not xs:
+            return None
+        return (int(min(xs) - w / 2), int(min(ys) - h / 2), int(max(xs) + w / 2), int(max(ys) + h / 2))
+
+    def show_grid(self):
+        cen, (w, h), _fl = self.cell_grid()
+        rects = [(int(x - w / 2 + 2), int(y - h / 2 + 2), int(x + w / 2 - 2), int(y + h / 2 - 2))
+                 for x, y in cen.values()]
+        self.hl.show(rects, ACCENT, 6, "Each box should sit on one cell")
+
+    # ----- reading -----
+    def scan(self):
+        a = self.app
+        if a.run_active or a.any_busy() or getattr(self, "_busy", False):
+            return
+        try:
+            cen, size, (first, last) = self.cell_grid()
+        except (ValueError, tk.TclError):
+            self.scan_note.config(text="Set the first and last cell first.", foreground=RED)
+            return
+        self._busy = True
+        a.stop_event.clear()
+        self.scan_btn.config(state="disabled")
+        trade = bool(a.vars["st_trade"].get())
+        skip = bool(a.vars["st_skip_empty"].get())
+        below = _num(a.vars["st_vendor_below"]) or 2.0
+        self.scan_note.config(text="Reading... (F8 stops)", foreground=ACCENT)
+
+        def work():
+            texts = {}
+            try:
+                only = None
+                if skip:
+                    xs = [p[0] for p in cen.values()]
+                    ys = [p[1] for p in cen.values()]
+                    w, h = size
+                    box = (int(min(xs) - w), int(min(ys) - h), int(max(xs) - min(xs) + 2 * w),
+                           int(max(ys) - min(ys) + 2 * h))
+                    img = pyautogui.screenshot(region=box)
+                    only = ST.filled_cells(img, cen, (box[0], box[1]), size)
+                todo = [k for k in sorted(cen) if only is None or k in only]
+                for n, key in enumerate(todo, 1):
+                    if a.stop_event.is_set():
+                        break
+                    if n % 12 == 0:
+                        self.after(0, lambda n=n, t=len(todo): self.scan_note.config(text=f"Reading {n} of {t}..."))
+                    pyautogui.moveTo(*cen[key])
+                    a._sleep(0.06)
+                    texts[key] = quick_copy(a)
+                items = ST.group_items(texts)
+                for k, it in enumerate(items):
+                    it["idx"] = k
+                    it["item"] = TR.parse_item(it["text"])
+                self.after(0, lambda: self.scan_note.config(text=f"Read {len(items)} items. Pricing..."))
+                self._price(items, trade, below)
+                self.after(0, lambda: self._show(items, below))
+            except Exception as e:
+                msg = f"Reading stopped: {e}"
+                self.after(0, lambda m=msg: self.scan_note.config(text=m, foreground=RED))
+            self.after(0, self._done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _done(self):
+        self._busy = False
+        self.scan_btn.config(state="normal")
+
+    def _price(self, items, trade, below):
+        a = self.app
+        try:
+            league = a._league()
+        except Exception:
+            league = ""
+        prices = {}
+        for kind in NINJA_KINDS:
+            try:
+                prices.update(_ninja_exchange(league, kind))
+            except Exception:
+                pass
+        rates = prices
+        for it in items:
+            item = it["item"]
+            it["price"] = None
+            if not item:
+                continue
+            nm = ST.ninja_name(item)
+            if nm and nm in prices:
+                it["price"] = prices[nm] * max(1, item.get("stack") or 1)
+                continue
+            if trade and item.get("rarity") in ("Rare", "Unique") and not item.get("unidentified") and \
+                    not a.stop_event.is_set():
+                try:
+                    with a._trade_lock:
+                        if a._stat_index is None:
+                            a._stat_index = TR.StatIndex(TR.load_stats(TRADE_STATS_FILE, version=APP_VERSION))
+                        q, _u, _s = TR.build_query(item, a._stat_index, 85, True,
+                                                   STATUS_OPTIONS.get(a.vars["pc_status"].get(), "securable"))
+                        _t, pr, _sid = a.trade.search(q, league, 6)
+                    s_ = TR.price_summary([TR.to_chaos(p, rates) for p in pr])
+                    it["price"] = s_["low"] if s_ else None
+                except Exception:
+                    pass
+        for it in items:
+            it["adv"] = ST.advice(it.get("price"), below)
+
+    def _show(self, items, below):
+        self.items = items
+        self.tree.delete(*self.tree.get_children())
+        tot = 0.0
+        for it in sorted(items, key=lambda i: -(i.get("price") or -1)):
+            p = it.get("price")
+            tot += p or 0
+            r, c = it["first"]
+            self.tree.insert("", "end", iid=str(it["idx"]), tags=(it["adv"],),
+                             values=(ST.item_label(it["item"]), f"{r + 1},{c + 1}",
+                                     f"{p:,.1f} c" if p is not None else "-", it["adv"]))
+        self.total_lbl.config(text=f"{len(items)} items, worth about {tot:,.0f} chaos that could be priced.")
+        rares = [dict(it["item"], idx=it["idx"]) for it in items if it["item"]]
+        self.sets = ST.recipe_sets(rares)
+        have = ", ".join(f"{k} {n}" for k, n in self.sets["have"].items())
+        self.recipe_lbl.config(text=f"{len(self.sets['chaos'])} chaos set(s), {len(self.sets['regal'])} regal set(s)."
+                                    f"\nRares item level 60+: {have}.")
+        self.scan_note.config(text="Done. Select rows and press Show to see them on screen.", foreground=GREEN)
+
+    # ----- showing -----
+    def _by_idx(self, idxs):
+        m = {it["idx"]: it for it in self.items}
+        return [m[i] for i in idxs if i in m]
+
+    def _sel_items(self):
+        return self._by_idx([int(i) for i in self.tree.selection()])
+
+    def _adv_items(self, adv):
+        return [it for it in self.items if it.get("adv") == adv]
+
+    def _show_items(self, items, color, label):
+        rects = [r for r in (self._rect(it["cells"]) for it in items) if r]
+        self.hl.show(rects, color, 10, label)
+
+    def show_selected(self):
+        self._show_items(self._sel_items(), ACCENT, "Selected")
+
+    def show_adv(self, adv):
+        items = self._adv_items(adv)
+        self._show_items(items, GREEN if adv == "sell" else MUTED, f"{len(items)} to {adv}")
+
+    def find(self):
+        rx = self.find_rx.get().strip()
+        if not rx or not self.items:
+            return
+        try:
+            pat = re.compile(rx, re.I)
+        except re.error:
+            pat = re.compile(re.escape(rx), re.I)
+        hits = [it for it in self.items if pat.search(normalize_item_text(it["text"]))]
+        self._show_items(hits, BLUE, f"{len(hits)} found")
+
+    def show_set(self, kind):
+        sets = self.sets.get(kind) or []
+        if not sets:
+            self.recipe_lbl.config(text=f"No full {kind} set in the last read.")
+            return
+        self._show_items(self._by_idx(sets[0]), ACCENT, f"{kind} set: {len(sets[0])} items")
+
+    # ----- moving (unsafe) -----
+    def move(self, items):
+        a = self.app
+        if not a.vars["unsafe_on"].get() or not items or getattr(self, "_busy", False):
+            return
+        self._busy = True
+        a.stop_event.clear()
+        cen, _size, _fl = self.cell_grid()
+        n_items = len(items)
+        self.move_note.config(text=f"Moving {n_items} item(s) in 3 seconds: click into the game.", foreground=ACCENT)
+
+        def work():
+            moved = 0
+            time.sleep(3)
+            try:
+                for it in items:
+                    if a.stop_event.is_set() or (a.vars["focus_guard"].get() and not game_in_focus()):
+                        break
+                    x, y = cen[it["first"]]
+                    pyautogui.moveTo(x, y)
+                    a._sleep(0.05)
+                    pyautogui.keyDown("ctrl")
+                    try:
+                        _guarded_click()
+                    finally:
+                        pyautogui.keyUp("ctrl")
+                    moved += 1
+                    a._sleep(random.uniform(0.12, 0.18))
+            except Exception as e:
+                msg = f"Stopped: {e}"
+                self.after(0, lambda m=msg: self.move_note.config(text=m, foreground=RED))
+            done = f"Moved {moved} of {n_items}." + ("" if moved == n_items else " (stopped)")
+            self.after(0, lambda: self.move_note.config(text=done, foreground=GREEN))
+            self.after(0, self._done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def move_set(self, kind):
+        sets = self.sets.get(kind) or []
+        if not sets:
+            self.move_note.config(text=f"No full {kind} set in the last read.")
+            return
+        items = self._by_idx(sets.pop(0))
+        self.move(items)
+
+
 class HotkeysTab(ttk.Frame):
     """One key, one chat command: /hideout, /exit and the like. Each key sends exactly one message."""
     N = 8
@@ -18597,6 +19038,7 @@ class HomeTab(ttk.Frame):
              ("Flip finder", "Bulk buy low, sell high"),
              ("Hotkeys", "One key, one chat command"),
              ("Search regex", "Stash searches, pasted with one key"),
+             ("Stash tools", "Price a whole tab, recipe sets, find items"),
              ("Settings", "Overlay, phone alerts and options"))
 
     def __init__(self, parent, app):

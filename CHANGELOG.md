@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New Stash tools page: reads a stash tab or your inventory by hovering and copying each cell (empty-looking cells are skipped), prices everything (poe.ninja, plus the trade site for rares and uniques if you want), suggests sell / vendor, finds chaos and regal recipe sets, and draws boxes on screen around items you pick or search for.
+- Unsafe (behind the switch): move selected items, every 'vendor' item, or the next recipe set with Ctrl+click.
 - Your own odds for every craft: Alteration, Horticrafting and Essence / Chaos runs remember how many tries each target took, and the log shows your real hit rate for that target.
 - Price check > Your build: paste a Path of Building code or pobb.in link, and price checks show how the item compares with what you wear in that slot (life and resistances).
 - New Search regex page: ready-made stash searches (links, sockets, item level, influence and more) plus your saved map regexes. Pick one and press the paste key in the game to drop it into the search box.
