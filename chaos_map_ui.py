@@ -5340,7 +5340,7 @@ class HortiTab(ttk.Frame):
                 tries = getattr(self, "_ess_n", 0) if ess else int(getattr(self, "crafts", 0) or 0)
                 results_add(self.q_kind, key, tries, 1 if msg[2] == "MATCH" else 0)
                 mine = results_text(*results_get(self.q_kind, key),
-                                    ("Chaos Orbs" if self.vars["e_chaos"].get() else "essences") if ess else "crafts")
+                                    ("orbs" if self.vars["e_chaos"].get() else "essences") if ess else "crafts")
                 if mine:
                     self._log(mine, BLUE)
             except Exception:
@@ -5562,9 +5562,12 @@ class EssenceTab(HortiTab):
                 InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 0))
             ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="e", padx=(30, 0))
-        tipped(f2, ttk.Checkbutton, "Plain Chaos Orb spam: put a Chaos Orb stack at the first position and a Rare "
-               "item at the Item position. Each try rerolls the Rare, then your regex is checked. No Scouring is "
-               "used.", text="Chaos spam: use a Chaos Orb instead of an essence",
+        tipped(f2, ttk.Checkbutton, "Orb spam: put the orb stack at the first position and the item at the Item "
+               "position. Each try uses one orb on the item, then your regex is checked. No Scouring is used. "
+               "Works with any orb that rerolls the item: Chaos Orb, Eldritch Embers and Ichors (rerolling "
+               "Eldritch implicits), Eldritch Chaos / Exalted Orbs, Orbs of Alteration on magic items and so "
+               "on. Use the regex on the lines that orb changes (for implicits, the implicit text).",
+               text="Orb spam: use the orb at the first position (Chaos, Eldritch Ember / Ichor, any reroll orb)",
                variable=self.vars["e_chaos"]).grid(row=7, column=0, columnspan=6, sticky="w", pady=(8, 0))
         mf = ttk.Frame(f2, style="Card.TFrame")
         mf.grid(row=8, column=0, columnspan=6, sticky="w", pady=(8, 0))
@@ -5616,7 +5619,7 @@ class EssenceTab(HortiTab):
     def handle(self, msg):
         if msg[0] == "counts":
             self._ess_n = int(msg[1] or 0)
-            self.count_lbl.config(text=(f"Chaos Orbs: {msg[1]}" if self.vars["e_chaos"].get()
+            self.count_lbl.config(text=(f"Orbs used: {msg[1]}" if self.vars["e_chaos"].get()
                                         else f"Essences: {msg[1]}   Scours: {msg[2]}"))
             return
         super().handle(msg)
