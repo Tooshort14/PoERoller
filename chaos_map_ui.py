@@ -286,7 +286,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "st_grid": "Normal stash tab (12 x 12)", "st_x1": 0, "st_y1": 0, "st_x2": 0, "st_y2": 0, "st_skip_empty": True, "st_trade": False, "st_vendor_below": "2", "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "fa_kind": "Map chaos", "fa_src_x": 0, "fa_src_y": 0, "fa_dst_x": 0, "fa_dst_y": 0, "md_x": 0, "md_y": 0, "md_ax": 0, "md_ay": 0, "md_scarabs": 4, "md_activate": False, "xkey_device": "", "st_grid": "Normal stash tab (12 x 12)", "st_x1": 0, "st_y1": 0, "st_x2": 0, "st_y2": 0, "st_skip_empty": True, "st_trade": False, "st_vendor_below": "2", "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -9698,7 +9698,7 @@ class App(tk.Tk):
             try:
                 if name == "price" and tab is self.price:
                     tab.key_lbl.config(text="press a key")
-                elif tab is self.hotkeys_tab and name in tab.lbls:
+                if tab is self.hotkeys_tab and name in tab.lbls:
                     tab.lbls[name].config(text="press a key")
             except Exception:
                 pass
@@ -9727,6 +9727,10 @@ class App(tk.Tk):
         if name == "price":
             if game_in_focus():
                 self.price_check()
+            return
+        if name == "device":
+            if self.vars["unsafe_on"].get() and game_in_focus():
+                self.stash.load_device()
             return
         if name == "regex":
             rx = getattr(self, "lib_regex", "")
@@ -9946,7 +9950,7 @@ class App(tk.Tk):
         """Before a map run: warn when a passing map is worth less than it costs on average."""
         val = _num(self.vars["hit_value"])
         one = getattr(self, "_odds_one", None)
-        if not val or not one or val >= one:
+        if not val or not one or val >= one or getattr(self, "_factory", False):
             return True
         loss = one - val
         msg = (f"On average a map that passes costs about {one:,.0f} chaos, and you said one is worth "
@@ -18732,20 +18736,68 @@ class StashTab(ttk.Frame):
                                                         pady=(0, 6))
         self.move_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
         self.move_note.grid(row=4, column=0, columnspan=3, sticky="w")
+        # factory
+        tk.Label(fu, text="FACTORY", bg=CARD, fg=ORANGE, font=("Segoe UI Semibold", 9)).grid(row=5, column=0,
+                                                                                         sticky="w", pady=(14, 4))
+        tk.Label(fu, text="Fills the inventory from the stash tab that is open, runs a tab on the whole inventory, "
+                          "puts the results in the done tab, and repeats until this tab has nothing left. Start "
+                          "with an empty inventory and the stash open.", bg=CARD, fg=MUTED, wraplength=520,
+                 justify="left", font=("Segoe UI", 9)).grid(row=6, column=0, columnspan=3, sticky="w")
+        fr = tk.Frame(fu, bg=CARD)
+        fr.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        tk.Label(fr, text="Run", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
+        ttk.Combobox(fr, textvariable=v["fa_kind"], values=("Map chaos", "Alteration crafting"), state="readonly",
+                     width=18).pack(side="left", padx=(6, 0))
+        for i, (label, xk, yk) in enumerate((("This tab's name (the tab button)", "fa_src_x", "fa_src_y"),
+                                             ("Done tab's name", "fa_dst_x", "fa_dst_y")), 8):
+            tk.Label(fu, text=label, bg=CARD, fg=TEXT, font=("Segoe UI", 10)).grid(row=i, column=0, sticky="w",
+                                                                                  pady=2)
+            ttk.Button(fu, text="Pick", width=6,
+                       command=lambda l=label, a_=xk, b_=yk: self._pick(l, a_, b_, 3, self.fa_note)).grid(
+                row=i, column=1, sticky="w")
+        ttk.Button(fu, text="Run the factory", style="Accent.TButton", command=self.factory).grid(
+            row=10, column=0, sticky="w", pady=(8, 0))
+        self.fa_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.fa_note.grid(row=11, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        # map device
+        tk.Label(fu, text="MAP DEVICE", bg=CARD, fg=ORANGE, font=("Segoe UI Semibold", 9)).grid(row=12, column=0,
+                                                                                            sticky="w", pady=(14, 4))
+        tk.Label(fu, text="Opens the map device and Ctrl+clicks the first map and your scarabs from the inventory "
+                          "into it. Stand next to the device. A key for it is on the Hotkeys page.", bg=CARD,
+                 fg=MUTED, wraplength=520, justify="left", font=("Segoe UI", 9)).grid(row=13, column=0,
+                                                                                     columnspan=3, sticky="w")
+        for i, (label, xk, yk) in enumerate((("Map device", "md_x", "md_y"), ("Activate button", "md_ax", "md_ay")),
+                                            14):
+            tk.Label(fu, text=label, bg=CARD, fg=TEXT, font=("Segoe UI", 10)).grid(row=i, column=0, sticky="w",
+                                                                                  pady=2)
+            ttk.Button(fu, text="Pick", width=6,
+                       command=lambda l=label, a_=xk, b_=yk: self._pick(l, a_, b_, 3, self.md_note)).grid(
+                row=i, column=1, sticky="w")
+        fr2 = tk.Frame(fu, bg=CARD)
+        fr2.grid(row=16, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        tk.Label(fr2, text="Scarabs to add", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
+        ttk.Spinbox(fr2, textvariable=v["md_scarabs"], from_=0, to=5, increment=1, width=4).pack(side="left",
+                                                                                              padx=(6, 14))
+        ttk.Checkbutton(fr2, text="Press Activate", variable=v["md_activate"]).pack(side="left")
+        ttk.Button(fu, text="Load the device", style="Accent.TButton", command=self.load_device).grid(
+            row=17, column=0, sticky="w", pady=(8, 0))
+        self.md_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.md_note.grid(row=18, column=0, columnspan=3, sticky="w", pady=(4, 0))
         app.watch_unsafe(lambda on: self.unsafe_card.pack(fill="x") if on else self.unsafe_card.pack_forget())
         self.items, self.sets = [], {"chaos": [], "regal": []}
         self.hl = Highlight(app)
 
     # ----- grid -----
-    def _pick(self, label, xk, yk, n):
+    def _pick(self, label, xk, yk, n, note=None):
+        note = note or self.pos_note
         if n > 0:
-            self.pos_note.config(text=f"Hover the {label.lower()} in the game... {n}", foreground=ACCENT)
-            self.after(1000, lambda: self._pick(label, xk, yk, n - 1))
+            note.config(text=f"Hover the {label.lower()} in the game... {n}", foreground=ACCENT)
+            self.after(1000, lambda: self._pick(label, xk, yk, n - 1, note))
         else:
             x, y = pyautogui.position()
             self.app.vars[xk].set(x)
             self.app.vars[yk].set(y)
-            self.pos_note.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
+            note.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
 
     def cell_grid(self):
         v = self.app.vars
@@ -18969,6 +19021,214 @@ class StashTab(ttk.Frame):
         items = self._by_idx(sets.pop(0))
         self.move(items)
 
+    # ----- factory (unsafe): refill the inventory from this tab, run a tab, empty it into the done tab -----
+    def _ctrl_click(self, x, y):
+        pyautogui.moveTo(x, y)
+        self.app._sleep(0.05)
+        pyautogui.keyDown("ctrl")
+        try:
+            _guarded_click()
+        finally:
+            pyautogui.keyUp("ctrl")
+        self.app._sleep(random.uniform(0.12, 0.18))
+
+    def _ok(self):
+        a = self.app
+        return not a.stop_event.is_set() and (not a.vars["focus_guard"].get() or game_in_focus())
+
+    def factory(self):
+        a = self.app
+        if not a.vars["unsafe_on"].get() or getattr(self, "_busy", False) or a.run_active or a.any_busy():
+            return
+        v = a.vars
+        try:
+            src = (int(v["fa_src_x"].get()), int(v["fa_src_y"].get()))
+            dst = (int(v["fa_dst_x"].get()), int(v["fa_dst_y"].get()))
+            inv1 = (int(v["inv_x1"].get()), int(v["inv_y1"].get()))
+            inv2 = (int(v["inv_x2"].get()), int(v["inv_y2"].get()))
+        except (ValueError, tk.TclError):
+            self.fa_note.config(text="Set both tab positions first.", foreground=RED)
+            return
+        if not all(src) or not all(dst):
+            self.fa_note.config(text="Pick this tab's and the done tab's name (the tab buttons) first.",
+                                foreground=RED)
+            return
+        kind = v["fa_kind"].get()
+        inv = ST.grid_centers(inv1, inv2, 12, 5)
+        self._busy = True
+        a.stop_event.clear()
+        a._factory = True
+        self.fa_note.config(text="Factory: click into the game now; it starts in 3 seconds.", foreground=ACCENT)
+
+        def say(t, col=ACCENT):
+            self.after(0, lambda: self.fa_note.config(text=t, foreground=col))
+
+        def run_on_ui(fn):
+            box = {}
+            self.after(0, lambda: box.setdefault("r", fn()))
+            while "r" not in box and not a.stop_event.is_set():
+                time.sleep(0.05)
+            return box.get("r")
+
+        def work():
+            batches = 0
+            try:
+                time.sleep(3)
+                while self._ok():
+                    # 1. read what is left in this tab
+                    say(f"Batch {batches + 1}: reading the tab...")
+                    cen, size, _fl = self.cell_grid()
+                    img = pyautogui.screenshot(region=self._region(cen, size))
+                    filled = ST.filled_cells(img, cen, self._region(cen, size)[:2], size)
+                    want = []
+                    for key in sorted(filled):
+                        if not self._ok():
+                            break
+                        pyautogui.moveTo(*cen[key])
+                        a._sleep(0.05)
+                        t = quick_copy(a)
+                        it = TR.parse_item(t)
+                        if not it:
+                            continue
+                        if kind == "Map chaos" and it["cls"] != "Maps":
+                            continue
+                        if kind == "Alteration crafting" and it["rarity"] not in ("Magic", "Normal"):
+                            continue
+                        want.append(key)
+                        if len(want) >= 60:
+                            break
+                    if not want or not self._ok():
+                        break
+                    # 2. into the inventory
+                    say(f"Batch {batches + 1}: moving {len(want)} items to the inventory...")
+                    for key in want:
+                        if not self._ok():
+                            break
+                        self._ctrl_click(*cen[key])
+                    if not self._ok():
+                        break
+                    # 3. run the tab on the whole inventory
+                    say(f"Batch {batches + 1}: {kind} running...")
+                    if kind == "Map chaos":
+                        def go():
+                            v["mode"].set("inventory")
+                            a.selected = set(a.cells)
+                            v["use_selection"].set(True)
+                            a.start()
+                            return True
+                        run_on_ui(go)
+                        time.sleep(1.0)
+                        while (a.run_active or a.worker and a.worker.is_alive()) and not a.stop_event.is_set():
+                            time.sleep(0.5)
+                    else:
+                        def go():
+                            v["c_mode"].set("inventory")
+                            a.craft.selected = {(r, c) for r in range(5) for c in range(12)}
+                            a.craft.start()
+                            return True
+                        run_on_ui(go)
+                        time.sleep(1.0)
+                        while a.craft.busy() and not a.stop_event.is_set():
+                            time.sleep(0.5)
+                    if not self._ok():
+                        break
+                    # 4. empty the inventory into the done tab, come back
+                    say(f"Batch {batches + 1}: moving the results to the done tab...")
+                    pyautogui.moveTo(*dst)
+                    a._sleep(0.1)
+                    _guarded_click()
+                    a._sleep(0.6)
+                    for key in sorted(inv):
+                        if not self._ok():
+                            break
+                        self._ctrl_click(*inv[key])
+                    pyautogui.moveTo(*src)
+                    a._sleep(0.1)
+                    _guarded_click()
+                    a._sleep(0.6)
+                    batches += 1
+            except Exception as e:
+                say(f"Factory stopped: {e}", RED)
+            else:
+                say(f"Factory done: {batches} batch(es)." + (" (stopped)" if a.stop_event.is_set() else ""), GREEN)
+            a._factory = False
+            self.after(0, self._done)
+            a.notify(f"Factory finished: {batches} batch(es) of {kind}.")
+        threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def _region(cen, size):
+        xs = [p[0] for p in cen.values()]
+        ys = [p[1] for p in cen.values()]
+        w, h = size
+        return (int(min(xs) - w), int(min(ys) - h), int(max(xs) - min(xs) + 2 * w), int(max(ys) - min(ys) + 2 * h))
+
+    # ----- map device (unsafe) -----
+    def load_device(self):
+        """Open the map device, Ctrl+click the first map and up to N scarabs from the inventory into it, and
+        optionally press Activate."""
+        a = self.app
+        if not a.vars["unsafe_on"].get() or getattr(self, "_busy", False) or a.run_active or a.any_busy():
+            return
+        v = a.vars
+        try:
+            dev = (int(v["md_x"].get()), int(v["md_y"].get()))
+            act = (int(v["md_ax"].get()), int(v["md_ay"].get()))
+            inv = ST.grid_centers((int(v["inv_x1"].get()), int(v["inv_y1"].get())),
+                                  (int(v["inv_x2"].get()), int(v["inv_y2"].get())), 12, 5)
+            n_sc = max(0, min(5, int(v["md_scarabs"].get() or 0)))
+        except (ValueError, tk.TclError):
+            return
+        if not all(dev):
+            self.md_note.config(text="Pick the map device first.", foreground=RED)
+            return
+        self._busy = True
+        a.stop_event.clear()
+
+        def say(t, col=ACCENT):
+            self.after(0, lambda: self.md_note.config(text=t, foreground=col))
+
+        def work():
+            try:
+                size = ST.cell_size(inv[(0, 0)], inv[(4, 11)], 12, 5)
+                reg = self._region(inv, size)
+                filled = ST.filled_cells(pyautogui.screenshot(region=reg), inv, reg[:2], size)
+                mp, scar = None, []
+                for key in sorted(filled, key=lambda k: (k[1], k[0])):
+                    if not self._ok() or (mp and len(scar) >= n_sc):
+                        break
+                    pyautogui.moveTo(*inv[key])
+                    a._sleep(0.05)
+                    it = TR.parse_item(quick_copy(a))
+                    if not it:
+                        continue
+                    if it["cls"] == "Maps" and mp is None:
+                        mp = key
+                    elif "Scarab" in (it.get("base") or "") and len(scar) < n_sc:
+                        scar.append(key)
+                if mp is None:
+                    say("No map in the inventory.", RED)
+                    return
+                pyautogui.moveTo(*dev)
+                a._sleep(0.1)
+                _guarded_click()
+                a._sleep(0.7)
+                for key in [mp] + scar:
+                    if not self._ok():
+                        return
+                    self._ctrl_click(*inv[key])
+                if v["md_activate"].get() and all(act) and self._ok():
+                    pyautogui.moveTo(*act)
+                    a._sleep(0.15)
+                    _guarded_click()
+                say(f"Loaded a map and {len(scar)} scarab(s).", GREEN)
+            except Exception as e:
+                say(f"Stopped: {e}", RED)
+            finally:
+                self.after(0, self._done)
+        threading.Thread(target=work, daemon=True).start()
+
+
 
 class HotkeysTab(ttk.Frame):
     """One key, one chat command: /hideout, /exit and the like. Each key sends exactly one message."""
@@ -19009,6 +19269,22 @@ class HotkeysTab(ttk.Frame):
                        "keys the game uses.").grid(row=self.N + 3, column=0, columnspan=4, sticky="w", pady=(8, 0))
         self.msg = ttk.Label(f1, text="", style="Muted.TLabel")
         self.msg.grid(row=self.N + 4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        c2, f2 = app._card(root, "OTHER KEYS")
+        c2.pack(fill="x", pady=(0, 12))
+        for i, (name, label, tip) in enumerate((
+                ("price", "Price check", "Copies the item under the mouse and shows its price over the game."),
+                ("regex", "Paste search", "Pastes the search picked on the Search regex page into the game's "
+                                          "search box."),
+                ("device", "Load the map device (unsafe)", "Opens the map device and puts the first map and your "
+                                                           "scarabs in. Needs the unsafe switch in Settings.")), 1):
+            ttk.Label(f2, text=label).grid(row=i, column=0, sticky="w", pady=3)
+            lbl = tk.Label(f2, text="", bg=FIELD, fg=ACCENT, width=10, pady=4, font=("Segoe UI Semibold", 10))
+            lbl.grid(row=i, column=1, sticky="w", padx=(10, 6))
+            ttk.Button(f2, text="Set key", command=lambda n=name: app.xhk_capture(n, self.refresh)).grid(
+                row=i, column=2)
+            ttk.Button(f2, text="Clear", command=lambda n=name: self._clear(n)).grid(row=i, column=3, padx=(6, 0))
+            InfoIcon(f2, tip).grid(row=i, column=4, padx=(6, 0))
+            self.lbls[name] = lbl
         self.refresh()
 
     def _clear(self, name):

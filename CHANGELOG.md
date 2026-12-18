@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Unsafe: Factory (Stash tools) fills the inventory from the open stash tab, runs Map chaos or Alteration crafting on the whole inventory, empties the results into a done tab, and repeats until the tab is empty.
+- Unsafe: Load the map device (Stash tools, or one key on the Hotkeys page) opens the device and puts in the first map and your scarabs from the inventory, then presses Activate if you want.
 - New Stash tools page: reads a stash tab or your inventory by hovering and copying each cell (empty-looking cells are skipped), prices everything (poe.ninja, plus the trade site for rares and uniques if you want), suggests sell / vendor, finds chaos and regal recipe sets, and draws boxes on screen around items you pick or search for.
 - Unsafe (behind the switch): move selected items, every 'vendor' item, or the next recipe set with Ctrl+click.
 - Your own odds for every craft: Alteration, Horticrafting and Essence / Chaos runs remember how many tries each target took, and the log shows your real hit rate for that target.
