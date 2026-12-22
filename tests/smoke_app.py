@@ -15,7 +15,7 @@ ANSWERS = {"winfo_screenwidth": 1920, "winfo_screenheight": 1080, "winfo_width":
            "winfo_id": 1, "get_children": (),
            "selection": (), "curselection": (), "cget": "", "bbox": (0, 0, 100, 20), "after": "after#1",
            "after_idle": "after#1", "geometry": "1020x940+0+0", "state": "normal", "index": 0, "size": 0,
-           "yview": (0.0, 1.0), "xview": (0.0, 1.0), "tabs": (), "measure": 60}
+           "yview": (0.0, 1.0), "xview": (0.0, 1.0), "tabs": (), "measure": 60, "bindtags": ()}
 METHODS = set("""after_cancel attributes bind bind_all bind_class unbind unbind_all unbind_class columnconfigure
     grid_columnconfigure rowconfigure grid_rowconfigure config configure pack pack_forget pack_propagate grid
     grid_remove grid_forget grid_propagate place place_forget title protocol option_add update update_idletasks
