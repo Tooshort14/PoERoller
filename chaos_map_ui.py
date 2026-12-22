@@ -393,11 +393,17 @@ def fixup_orb(cfg, pos):
     return "Exalted Orb", ("Exalted Orb",)
 
 
-def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
+def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused, live=None):
     """Annul / Exalt fix-up for an item that has (nearly) the wanted mods. Returns
     (result, text, annuls, exalts); result is "match", "lost" (an Annul removed a wanted mod),
-    "unfixable" or "stop"."""
+    "unfixable", "unread" (nothing could be read after an orb: the run must stop) or "stop". live: a dict that counts each orb as it's used ({"annul": n, "exalt": n}), so a budget
+    checked in paused() sees them before the fix-up ends."""
     ann = exa = 0
+    live = live if live is not None else {}
+    live["annul"], live["exalt"] = 0, 0
+
+    def spent(action):
+        live[action] += 1
     if not pos_terms:
         return ("match" if matches(text) else "unfixable"), text, ann, exa    # nothing to protect: never annul
 
@@ -412,6 +418,8 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
         if app.stop_event.is_set():
             return "stop", text, ann, exa
         paused()
+        if app.stop_event.is_set():           # the budget or a stop came in while waiting: no more orbs
+            return "stop", text, ann, exa
         p, s_ = mod_counts(text)
         total = p + s_
         if total == 0 and last == "annul":
@@ -473,7 +481,8 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
             continue
         new = read()
         if not new:
-            return "unfixable", text, ann + (action == "annul"), exa + (action == "exalt")
+            spent(action)
+            return "unread", text, ann + (action == "annul"), exa + (action == "exalt")
         if new == text:
             if slot[action] < len(lst) - 1:
                 slot[action] += 1
@@ -483,11 +492,13 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
                 continue                      # try the same step again from the next stack
             log("The item did not change. Out of orbs" + (f" (all {len(lst)} stacks)" if len(lst) > 1 else "")
                 + " or a missed click.")
+            spent(action)
             return "unfixable", text, ann + (action == "annul"), exa + (action == "exalt")
         if action == "annul":
             ann += 1
         else:
             exa += 1
+        spent(action)
         text = new
 
 
@@ -1786,6 +1797,19 @@ class OrbGuard:
         self.used[key] = self.used.get(key, 0) + 1
         return name
 
+    def peek(self, pos, want="orb", names=()):
+        """The orb's name, read before any is used (NoOrb when the cell is empty or holds the wrong orb). Not a use:
+        the next ready() takes the first orb from this read."""
+        key = self._key(pos)
+        text = self.copy(pos)
+        n, name = orb_stack(text)
+        if not n:
+            raise NoOrb(want, "", self.used.get(key, 0))
+        if names and "Stack Size:" in text and not any(w.lower() in name.lower() for w in names):
+            raise NoOrb(want, name)
+        self.left[key] = n
+        return name
+
     def forget(self):
         """After a pause the player may have moved or refilled orbs: read every stack again."""
         self.left.clear()
@@ -1870,6 +1894,13 @@ def craft_orbs_needed(action, smart, prep):
     if prep or action in CRAFT_RESTART_ACTIONS:
         need += ["trans", "scour"]
     return list(dict.fromkeys(need))
+
+
+def craft_budget_main(v, action, smart, prep):
+    """[(orb name, chaos price or None)] of every orb an Alteration run clicks, for its budget. Annulment orbs have
+    no price box: the budget says it leaves them out."""
+    return [(orb_plural(CRAFT_ORB_ITEM[k]), price_chaos(v, "c_price_" + ("aug" if k == "augment" else k)))
+            for k in craft_orbs_needed(action, smart, prep) if k != "annul"]
 
 
 def parse_stack(text, orb):
@@ -1996,6 +2027,8 @@ def run_cost(v, mode, counts, cost=None):
             add(counts.get(k, 0), price_chaos(v, key) if key in v else None, CRAFT_ORB_LABEL.get(k, k))
     elif mode == "essence":
         add(counts.get("essence", 0), essence_price_chaos(v), "essences")
+        oname = (cost or {}).get("orb_name") or "Orb"           # Orb spam: only a Chaos Orb has a known price
+        add(counts.get("orb", 0), 1.0 if oname == "Chaos Orb" else None, orb_plural(oname))
         add(counts.get("scour", 0), price_chaos(v, "c_price_scour"), "scours")
         add(counts.get("exalt", 0), price_chaos(v, "c_price_exalt"), "exalts")
         add(counts.get("annul", 0), None, "annuls")
@@ -2022,13 +2055,21 @@ def budget_chaos(v):
 
 
 ORB_COUNT_NAMES = {"alt": "Alteration", "trans": "Transmute", "augment": "Augment", "regal": "Regal",
-                   "annul": "Annul", "scour": "Scour", "exalt": "Exalt", "crafts": "Craft", "essence": "Essence"}
+                   "annul": "Annul", "scour": "Scour", "exalt": "Exalt", "crafts": "Craft", "essence": "Essence",
+                   "orb": "Orb"}
 
 
-def count_text(n, key):
-    """'1 Alteration', '12 Alterations': an orb count as people write it (the name never loses letters)."""
-    name = ORB_COUNT_NAMES.get(key, key)
-    return f"{n:,} {name}" + ("" if n == 1 else "s")
+def orb_plural(name):
+    """'Orbs of Annulment', 'Eldritch Exalted Orbs': the plural goes on the head word."""
+    head, of, tail = str(name).partition(" of ")
+    return f"{head}s{of}{tail}" if of else f"{name}s"
+
+
+def count_text(n, key, name=None):
+    """'1 Alteration', '12 Alterations': an orb count as people write it (the name never loses letters). name: the
+    orb's own name for Orb spam ('Eldritch Exalted Orb')."""
+    name = name or ORB_COUNT_NAMES.get(key, key)
+    return f"{n:,} {name if n == 1 else orb_plural(name)}"
 
 
 def session_lines(v, mode, counts, cost, secs, fx):
@@ -2044,7 +2085,8 @@ def session_lines(v, mode, counts, cost, secs, fx):
 def _session_lines(v, mode, counts, cost, secs, fx):
     if DRY.get("on"):
         return [f"Dry run: nothing was clicked and no orbs were used ({secs / 60:.1f} min)."]
-    parts = [count_text(n, k) for k, n in counts.items() if n]
+    oname = (cost or {}).get("orb_name") if mode == "essence" else None
+    parts = [count_text(n, k, oname if k == "orb" else None) for k, n in counts.items() if n]
     out = ["Session: " + (", ".join(parts) if parts else "nothing used") + f" in {secs / 60:.1f} min."]
     if mode == "horti" and cost and counts.get("crafts"):
         out.append("Lifeforce used: " + horti_cost_text(cost, counts["crafts"]) + ".")
@@ -2125,6 +2167,8 @@ class HistoryWindow(tk.Toplevel):
             return f"{c['chaos']} Chaos"
         if "crafts" in c:
             return f"{c['crafts']} station craft" + ("" if c["crafts"] == 1 else "s")
+        if "orb" in c:
+            return count_text(c["orb"], "orb", e.get("orb_name"))
         if "essence" in c:
             return count_text(c["essence"], "essence") + ", " + count_text(c.get("scour", 0), "scour")
         parts = [count_text(c[k], k) for k in CRAFT_COUNT_KEYS if c.get(k)]
@@ -3287,10 +3331,14 @@ class CraftTab(ttk.Frame):
                     cfg["have"][k] = max(0, int(float(raw)))
                 except ValueError:
                     pass
+        budget = app.budget_start(self._log, craft_budget_main(self.vars, cfg["action"], cfg["smart"],
+                                                               cfg.get("prep")))
+        if budget is False:
+            return
         app.stop_event.clear()
         app.pause_event.clear()
         app.dry_begin(self._log)
-        cfg["budget"] = app.budget_start(self._log)
+        cfg["budget"] = budget
         self._hits_clear()
         self._pos_txt = ""
         app.run_active = False
@@ -5512,10 +5560,13 @@ class HortiTab(ttk.Frame):
                 self._log(f"Lifeforce for {afford:,} crafts: the run will stop after {afford:,}.", BLUE)
                 cfg["max"] = afford
         terms, _ = parse_terms(cfg["regex"], craft_match_text)
+        budget = app.budget_start(self._log, [("lifeforce", horti_chaos(self.vars, cfg.get("cost", {}), 1))])
+        if budget is False:
+            return
         app.stop_event.clear()
         app.pause_event.clear()
         app.dry_begin(self._log)
-        cfg["budget"] = app.budget_start(self._log)
+        cfg["budget"] = budget
         app.run_active = False
         self.crafts = 0
         self.count_lbl.config(text="Crafts: 0")
@@ -5595,6 +5646,7 @@ class HortiTab(ttk.Frame):
         app, q = self.app, self.app.q
         started = time.time()
         state = {"n": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0}
+        fx_live = {"annul": 0, "exalt": 0}           # orbs a fix-up in progress has used so far
 
         def matches(text):
             pos = [t for t in terms if not t.neg]
@@ -5613,13 +5665,15 @@ class HortiTab(ttk.Frame):
         def finish(label, color, detail):
             history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "horti",
                          "result": label, "detail": detail,
-                         "counts": {"crafts": state["n"], "annul": state["ann"], "exalt": state["exa"]},
+                         "counts": {"crafts": state["n"], "annul": state["ann"] + fx_live["annul"],
+                                    "exalt": state["exa"] + fx_live["exalt"]},
                          "life": {k: a * state["n"] for k, a in cfg.get("cost", {}).items()},
                          "hits": 1 if label == "MATCH" else 0,
                          "secs": round(time.time() - started, 1), "regex": cfg.get("regex", ""),
                          "items": state["item"] if label == "MATCH" else ""})
-            for ln in session_lines(getattr(app, "vars", None), "horti", {"crafts": state["n"], "annul": state["ann"],
-                                                       "exalt": state["exa"]}, cfg.get("cost", {}),
+            for ln in session_lines(getattr(app, "vars", None), "horti",
+                                    {"crafts": state["n"], "annul": state["ann"] + fx_live["annul"],
+                                     "exalt": state["exa"] + fx_live["exalt"]}, cfg.get("cost", {}),
                                     time.time() - started,
                                     {"tried": state["fxt"], "fixed": state["fxm"], "lost": state["fxl"]}):
                 put("log", ln, MUTED)
@@ -5640,8 +5694,8 @@ class HortiTab(ttk.Frame):
 
         def budget_check():
             if budget["chaos"] and not budget["hit"]:
-                spent, _m = run_cost(app.vars, "horti", {"crafts": state["n"], "annul": state["ann"],
-                                                         "exalt": state["exa"]}, cfg.get("cost", {}))
+                spent, _m = run_cost(app.vars, "horti", {"crafts": state["n"], "annul": state["ann"] + fx_live["annul"],
+                                                         "exalt": state["exa"] + fx_live["exalt"]}, cfg.get("cost", {}))
                 if spent >= budget["chaos"]:
                     budget["hit"] = True
                     put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
@@ -5709,9 +5763,10 @@ class HortiTab(ttk.Frame):
                     pos_t = [t for t in terms if not t.neg]
                     put("status", "FIXING", GREEN, "Annul / Exalt fix-up")
                     res, text, na, ne = run_fixup(app, cfg, text, pos_t, matches, read, use_orb,
-                                                  lambda m: put("log", m, BLUE), paused)
+                                                  lambda m: put("log", m, BLUE), paused, fx_live)
                     state["ann"] += na
                     state["exa"] += ne
+                    fx_live["annul"] = fx_live["exalt"] = 0
                     if na or ne:
                         state["fxt"] += 1
                         state["fxm"] += res == "match"
@@ -5722,6 +5777,10 @@ class HortiTab(ttk.Frame):
                     if res == "match":
                         finish("MATCH", GREEN, f"Matched after {state['n']} crafts, {state['ann']} annuls and "
                                                f"{state['exa']} exalts.")
+                        return
+                    if res == "unread":
+                        finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
+                                             "before crafting on an unknown item.")
                         return
                     if res == "stop":
                         continue
@@ -5737,6 +5796,9 @@ class HortiTab(ttk.Frame):
                     finish("STALLED", RED, f"The item has not changed in {stalls} crafts. Probably out of "
                                            f"lifeforce or craft uses, or the craft button click is missing.")
                     return
+                budget_check()                    # a fix-up's last orb may have reached the budget
+                if app.stop_event.is_set():
+                    continue
                 put("status", "CRAFTING", GREEN, f"Craft {state['n'] + 1} of up to {cfg['max']}")
                 wait_game()
                 move(cfg["btn"])
@@ -5789,7 +5851,8 @@ class EssenceTab(HortiTab):
         self._pos_row(f1, 3, "Item", "e_item_x", "e_item_y", "The Normal item to craft.")
         self.pos_hint = ttk.Label(f1, style="Muted.TLabel", wraplength=270, justify="left",
                                   text="Click Pick, then hover the target in-game. Start with a Normal "
-                                       "(white) item; a Rare one is Scoured first.")
+                                       "(white) or Rare item. Whispering to Wailing essences Scour a Rare first; a "
+                                       "Magic item is always Scoured first.")
         self.pos_hint.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
 
         tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type, and the regex builder for the stats you want.",
@@ -5817,12 +5880,14 @@ class EssenceTab(HortiTab):
         mf.grid(row=8, column=0, columnspan=6, sticky="w", pady=(8, 0))
         ttk.Label(mf, text="Between tries:").pack(anchor="w")
         for val, txt, tp in (("auto", "Auto (read the essence)",
-                              "Reads the essence stack. Deafening essences reforge a Rare item directly, so no "
-                              "Scouring is used. Every other tier is Scoured between tries."),
+                              "Reads the essence stack. Screaming, Shrieking, Deafening and corrupted essences "
+                              "reforge a Rare item directly, so no Scouring is used. Whispering to Wailing are "
+                              "Scoured between tries."),
                              ("scour", "Scour back to Normal",
-                              "For Whispering to Shrieking essences, which only work on Normal items."),
+                              "For Whispering to Wailing essences, which only work on Normal items."),
                              ("direct", "Reroll the Rare directly (no Scouring)",
-                              "For Deafening essences, which reforge a Rare item.")):
+                              "For Screaming, Shrieking, Deafening and corrupted essences, which reforge a Rare "
+                              "item.")):
             tipped(mf, ttk.Radiobutton, tp, text=txt, value=val, variable=self.vars["e_mode"]).pack(anchor="w")
         r = 9
         for var, text in (("e_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),):
@@ -5902,15 +5967,19 @@ class EssenceTab(HortiTab):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
             return
         terms, _ = parse_terms(cfg["regex"], craft_match_text)
+        # Orb spam's orb is read from its stack when the run starts: the run checks its price then
+        budget = app.budget_start(self._log, [] if cfg["chaos"] else [("essences", essence_price_chaos(self.vars))])
+        if budget is False:
+            return
         app.stop_event.clear()
         app.pause_event.clear()
         app.dry_begin(self._log)
-        cfg["budget"] = app.budget_start(self._log)
+        cfg["budget"] = budget
         app.run_active = False
         self.crafts = 0
         self.count_lbl.config(text="Essences: 0   Scours: 0")
         self._run_ui(True)
-        self._log(f"Starting: up to {cfg['max']} {'Chaos Orbs' if cfg['chaos'] else 'essences'} until the item "
+        self._log(f"Starting: up to {cfg['max']} {'orbs' if cfg['chaos'] else 'essences'} until the item "
                   "matches.", BLUE)
         self.worker = threading.Thread(target=self._run, args=(terms, cfg), daemon=True)
         self.worker.start()
@@ -5918,21 +5987,28 @@ class EssenceTab(HortiTab):
     def _run(self, terms, cfg):
         app, q = self.app, self.app.q
         started = time.time()
-        st = {"ess": 0, "scour": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0}
+        st = {"ess": 0, "scour": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0, "orb_name": None}
+        fx_live = {"annul": 0, "exalt": 0}           # orbs a fix-up in progress has used so far
 
         def put(*m):
             q.put(("essence",) + m)
         chaos = bool(cfg.get("chaos"))
-        noun = "Chaos Orbs" if chaos else "essences"
+        noun = "orbs" if chaos else "essences"
+
+        def counts_now():
+            """Orb spam counts orbs as orbs (its own name), never as essences. A fix-up's orbs count as they go."""
+            return {("orb" if chaos else "essence"): st["ess"], "scour": st["scour"],
+                    "annul": st["ann"] + fx_live["annul"], "exalt": st["exa"] + fx_live["exalt"]}
 
         def finish(label, color, detail):
-            history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "essence", "result": label,
-                         "detail": detail, "counts": {"essence": st["ess"], "scour": st["scour"], "annul": st["ann"],
-                                    "exalt": st["exa"]},
-                         "hits": 1 if label == "MATCH" else 0, "secs": round(time.time() - started, 1),
-                         "regex": cfg.get("regex", ""), "items": st["item"] if label == "MATCH" else ""})
-            for ln in session_lines(getattr(app, "vars", None), "essence", {"essence": st["ess"], "scour": st["scour"],
-                                                         "annul": st["ann"], "exalt": st["exa"]}, None,
+            entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "essence", "result": label,
+                     "detail": detail, "counts": counts_now(),
+                     "hits": 1 if label == "MATCH" else 0, "secs": round(time.time() - started, 1),
+                     "regex": cfg.get("regex", ""), "items": st["item"] if label == "MATCH" else ""}
+            if chaos:
+                entry["orb_name"] = st["orb_name"]
+            history_add(entry)
+            for ln in session_lines(getattr(app, "vars", None), "essence", counts_now(), {"orb_name": st["orb_name"]},
                                     time.time() - started,
                                     {"tried": st["fxt"], "fixed": st["fxm"], "lost": st["fxl"]}):
                 put("log", ln, MUTED)
@@ -5970,10 +6046,10 @@ class EssenceTab(HortiTab):
 
         def budget_check():
             if budget["chaos"] and not budget["hit"]:
-                spent, _m = run_cost(app.vars, "essence", {"essence": st["ess"], "scour": st["scour"],
-                                                           "annul": st["ann"], "exalt": st["exa"]})
-                if chaos:
-                    spent = float(st["ess"])
+                spent, miss = run_cost(app.vars, "essence", counts_now(), {"orb_name": st["orb_name"]})
+                if miss and not budget.get("told"):
+                    budget["told"] = True
+                    put("log", f"The budget can't count {', '.join(miss)} (no price): it counts the rest.", ACCENT)
                 if spent >= budget["chaos"]:
                     budget["hit"] = True
                     put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
@@ -6002,7 +6078,9 @@ class EssenceTab(HortiTab):
 
         def use(pos, want="orb", names=()):
             wait_game()
-            guard.ready(pos, want, names)          # NoOrb before any click: an empty cell would lift the item
+            got = guard.ready(pos, want, names)    # NoOrb before any click: an empty cell would lift the item
+            if chaos and got and pos == cfg["ess"]:
+                st["orb_name"] = got               # Orb spam: the orb's own name, for the summary and its price
             move(pos); wait()
             release_modifiers()
             pyautogui.click(button="right"); wait()
@@ -6023,33 +6101,49 @@ class EssenceTab(HortiTab):
                     return
                 put("status", "STARTING", ACCENT, f"Click into the game window... {s}")
                 app._sleep(1)
-            direct = cfg.get("mode") == "direct"
-            if cfg.get("mode", "auto") == "auto":
+            direct = chaos or cfg.get("mode") == "direct"      # Orb spam rerolls the Rare itself: never Scour
+            if not chaos and cfg.get("mode", "auto") == "auto":
                 et = copy_spot(app, cfg["ess"], move)
                 if "Essence" in et:
-                    direct = "Deafening" in et
-                    put("log", ("Deafening essence: rerolls the Rare directly, no Scouring." if direct else
+                    ename = next((ln.strip() for ln in et.splitlines() if "Essence" in ln), "")
+                    direct = essence_reforges_rare(ename)
+                    put("log", (f"{ename}: rerolls the Rare directly, no Scouring." if direct else
                                 "This essence only works on Normal items: Scouring between tries."), BLUE)
                 else:
                     put("log", "Could not read the essence stack. Scouring between tries.", ACCENT)
+            if budget["chaos"] and not direct and price_chaos(app.vars, "c_price_scour") is None:
+                finish("STOPPED", RED, "The budget can't count Orbs of Scouring (no price), and this essence is "
+                                       "Scoured off between tries, so nothing was used. Type the Scouring price, or "
+                                       "clear the budget box.")
+                return
             text = read()
             if not text:
                 finish("ERROR", RED, "Nothing could be read at the Item position.")
                 return
             stalls = 0
             if chaos and craft_rarity(text) not in ("Rare", ""):
-                finish("ERROR", RED, "Chaos Orbs need a Rare item at the Item position (this one is "
+                finish("ERROR", RED, "Orb spam needs a Rare item at the Item position (this one is "
                                      f"{craft_rarity(text) or 'not a Rare'}).")
                 return
+            if chaos and budget["chaos"]:
+                st["orb_name"] = guard.peek(cfg["ess"], "orb") or st["orb_name"]
+                spent, miss = run_cost(app.vars, "essence", {"orb": 1}, {"orb_name": st["orb_name"]})
+                if miss:
+                    finish("STOPPED", RED, f"The budget can't count {', '.join(miss)} (no price), so no orb was "
+                                           "used. Clear the budget box and use Max orbs to limit the run.")
+                    return
             while True:
                 if app.stop_event.is_set():
                     finish("STOPPED", MUTED, f"Stopped after {st['ess']} {noun}.")
                     return
                 paused()
+                if app.stop_event.is_set():           # the budget or a stop came in while paused: no more orbs
+                    continue
                 if craft_rarity(text) in ("Unique", "Currency"):
                     finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
                     return
-                if not direct and craft_rarity(text) not in ("Normal", ""):
+                # Scour back to Normal for Whispering to Wailing essences; a Magic item takes no essence at all
+                if craft_rarity(text) not in ("Normal", "") and (not direct or (not chaos and craft_rarity(text) == "Magic")):
                     if craft_rarity(text) in ("Unique", "Currency"):
                         finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
                         return
@@ -6074,8 +6168,8 @@ class EssenceTab(HortiTab):
                 if st["ess"] >= cfg["max"]:
                     finish("LIMIT", ACCENT, f"Reached the maximum of {cfg['max']} {noun}.")
                     return
-                put("status", "CHAOS ROLL" if chaos else "ESSENCING", GREEN,
-                    f"{'Chaos Orb' if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
+                put("status", "ROLLING" if chaos else "ESSENCING", GREEN,
+                    f"{(st['orb_name'] or 'Orb') if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
                 use_main()
                 st["ess"] += 1
                 put("counts", st["ess"], st["scour"])
@@ -6088,15 +6182,20 @@ class EssenceTab(HortiTab):
                     pos_t = [t for t in terms if not t.neg]
                     put("status", "FIXING", GREEN, "Annul / Exalt fix-up")
                     res, new, na, ne = run_fixup(app, cfg, new, pos_t, matches, read, use_orb,
-                                                 lambda m: put("log", m, BLUE), paused)
+                                                 lambda m: put("log", m, BLUE), paused, fx_live)
                     st["ann"] += na
                     st["exa"] += ne
+                    fx_live["annul"] = fx_live["exalt"] = 0
                     if na or ne:
                         st["fxt"] += 1
                         st["fxm"] += res == "match"
                         st["fxl"] += res == "lost"
                         st["item"] = new
                         put("log", f"Fix-up: {na} annul(s), {ne} exalt(s) -> {res}.", BLUE)
+                    if res == "unread":
+                        finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
+                                             "before using anything on an unknown item.")
+                        return
                     if res == "match":
                         finish("MATCH", GREEN, f"Matched after {st['ess']} {noun}, {st['scour']} scours, "
                                                f"{st['ann']} annuls and {st['exa']} exalts.")
@@ -6108,14 +6207,15 @@ class EssenceTab(HortiTab):
                         stalls = 0
                         continue
                 if matches(new):
-                    finish("MATCH", GREEN, (f"Matched after {st['ess']} Chaos Orbs." if chaos else
-                                                   f"Matched after {st['ess']} essences and {st['scour']} scours."))
+                    finish("MATCH", GREEN, (f"Matched after {count_text(st['ess'], 'orb', st['orb_name'] or 'orb')}."
+                                            if chaos else f"Matched after {st['ess']} essences and {st['scour']} scours."))
                     return
                 if new == text or (not direct and craft_rarity(new) in ("Normal", "") and new == text):
                     stalls += 1
                     if stalls >= cfg["stall"]:
-                        finish("STALLED", RED, ("The Chaos Orb did nothing. Out of Chaos Orbs, the item is not Rare, "
-                                                "or a missed click.") if chaos else
+                        orb = st["orb_name"] or "orb"
+                        finish("STALLED", RED, (f"The {orb} did nothing. Out of {orb_plural(orb)}, the item is not "
+                                                "Rare, or a missed click.") if chaos else
                                                ("The essence did nothing. Out of essences, the wrong "
                                                 "essence tier for this item, or a missed click."))
                         return
@@ -7220,7 +7320,7 @@ class EssenceOddsWindow(HortiOddsWindow):
         pe = essence_price_chaos(v)
         if pe is None:
             return None
-        direct = c["text"].startswith("Deafening")
+        direct = essence_reforges_rare(c["text"])
         ps = price_chaos(v, "c_price_scour")
         if not direct and ps is None:
             return None
@@ -7453,11 +7553,11 @@ class EssenceOddsWindow(HortiOddsWindow):
     def _cost_lines(self, c, exp, p):
         import math
         n90 = math.ceil(math.log(0.1) / math.log(1 - p)) if p < 1 else 1
-        direct = c["text"].startswith("Deafening")
+        direct = essence_reforges_rare(c["text"])
         sc, sc90 = (0.0, 0) if direct else (max(exp - 1, 0), n90 - 1)
         lines = [("", "")]
         if direct:
-            lines.append(("Deafening essences reforge a Rare item, so no Scouring orbs are needed.", "m"))
+            lines.append(("This essence reforges a Rare item, so no Scouring orbs are needed.", "m"))
             lines.append((f"Expected: {exp:,.1f} essences", "g"))
             lines.append((f"For a 90% chance: {n90:,} essences", ""))
         else:
@@ -7738,6 +7838,7 @@ class SettingsTab(ttk.Frame):
         tipped(row, ttk.Button, "Copies your version, settings (without screen positions), the last log lines and "
                "the last item read, ready to paste into a bug report.",
                text="Copy bug report", command=app.copy_bug_report).pack(side="left")
+        ttk.Label(f3, text=GGG_NOTICE, style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.refresh()
 
     def _apply(self):
@@ -9114,7 +9215,7 @@ class App(tk.Tk):
             "corner aborts. (Change the keys on the Settings tab.)\n\n"
             "Settings are saved automatically.\n\n"
             "Please note: automating the game goes against Grinding Gear Games' rules and can "
-            "get an account banned. Use this at your own risk.",
+            "get an account banned. Use this at your own risk.\n\n" + GGG_NOTICE,
             parent=self)
 
     def report_callback_exception(self, exc, val, tb):
@@ -9775,15 +9876,33 @@ class App(tk.Tk):
                 f"Stops after {DRY['limit']} would-be clicks.", ACCENT)
         return on
 
-    def budget_start(self, log):
-        """Chaos budget for the run, or None. Warns when it is set in divines but the Divine price is unknown."""
+    def budget_start(self, log, main=()):
+        """Chaos budget for the run, None for no budget, or False when the run must not start: main lists
+        (name, chaos price or None) of what every try uses, and a budget can't count one with no price (it would
+        run on to the Max box). Warns when it is set in divines but the Divine price is unknown."""
         raw = _num(self.vars["budget_val"])
         if not raw or raw <= 0:
             return None
+        miss = [name for name, price in main if price is None]
+        if miss:
+            msg = (f"The budget can't count {', '.join(miss)}: no price. Type the price, or clear the budget box "
+                   "(the Max box still stops the run).")
+            log(msg, RED)
+            try:
+                messagebox.showerror("Budget", msg)
+            except Exception:
+                pass
+            return False
         b = budget_chaos(self.vars)
         if b is None:
-            log("Budget ignored: it is in divines but the Divine price is not filled in.", ACCENT)
-            return None
+            msg = ("The budget is in divines but the Divine price is blank, so it can't be counted. Type the Divine "
+                   "price, or clear the budget box (the Max box still stops the run).")
+            log(msg, RED)
+            try:
+                messagebox.showerror("Budget", msg)
+            except Exception:
+                pass
+            return False
         log(f"Budget: the run stops once {b:,.1f} chaos is spent (worked out from your price boxes; "
             "Annulment orbs have no price box and are not counted).", BLUE)
         return b
@@ -16279,6 +16398,17 @@ def plan_wants(regex, pool, label):
     return sets, sorted(set(avoid)), details, unmatched
 
 
+ESSENCE_NORMAL_ONLY = ("Whispering", "Muttering", "Weeping", "Wailing")
+GGG_NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
+
+
+def essence_reforges_rare(name):
+    """True for essences that also reforge a Rare item: Screaming, Shrieking, Deafening, the corrupted ones,
+    Desolation and Trickery. Whispering to Wailing only turn a Normal item Rare (game text, poedb, 3.30)."""
+    n = next((ln.strip() for ln in str(name or "").splitlines() if "Essence" in ln), "")   # a copied stack: its name
+    return bool(n) and not n.startswith(ESSENCE_NORMAL_ONLY)
+
+
 def essence_fixed(model, cn, ci, vi):
     """(group, side, tier) the essence guarantees on this item type and base, or None."""
     e = horti_data()["ess"][model[1]]
@@ -19786,6 +19916,8 @@ class HomeTab(ttk.Frame):
         tk.Label(root, text="Automating the game goes against Grinding Gear Games' rules and can get an account "
                             "banned. Use this at your own risk.", bg=BG, fg=MUTED, font=("Segoe UI", 9),
                  anchor="w").grid(row=3, column=0, sticky="w", pady=(18, 0))
+        tk.Label(root, text=GGG_NOTICE, bg=BG, fg=MUTED, font=("Segoe UI", 8), anchor="w").grid(
+            row=4, column=0, sticky="w", pady=(2, 0))
         self.after(1200, self._tick)
 
     def _maps(self):
