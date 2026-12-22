@@ -226,5 +226,17 @@ check("defences: hybrid increased, no quality", PC.defences({"EV": (353.0, 388.0
                                                            ["50% increased Evasion and Energy Shield"], 0),
       {"EV": (530, 582, True), "ES": (155, 170, True)})
 check("defence lines", PC.defence_lines({"AR": (776.0, 892.0)}, [], 0), ["Armour: 776-892"])
+check("terms read well: no stop word at the edge when a run without one works",
+      PC.pick_term("+(46-48)% to Lightning Resistance", {0}, lambda t: {0} if "lightning" in t else {0, 1}), "lightning")
+labels2 = ["+(46-48)% to Lightning Resistance", "Adds (1-2) to (30-35) Lightning Damage to Attacks",
+           "+(46-48)% to Fire Resistance"]
+def hits2(term):
+    rx = re.compile(term, re.I)
+    return {i for i, lab in enumerate(labels2) if rx.search(lab)}
+check("terms: 'lightning resistance' before 'to lightning'", PC.pick_term(labels2[0], {0}, hits2), "lightning resistance")
+body_ms = PC.match_item(body, PC.families(pools, *PC.find_base(body, index)[:2]))[0]
+life_m = next(mt for mt in body_ms if mt.key == "IncreasedLife|P|0")
+check("a summed line is marked shared", life_m.shared, {"+215 to maximum Life"})
+check("short mod names", PC.short_name(life_m.fam), "maximum Life")
 print("ALL PASSED" if ok else "FAILURES")
 sys.exit(0 if ok else 1)

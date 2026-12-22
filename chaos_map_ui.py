@@ -286,7 +286,7 @@ DEFAULTS = {
     "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_chaos": False, "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
-    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_floors": "{}", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
+    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_floors": "{}", "bc_floors": "{}", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
     "pl_ann_price": "", "pl_exa_price": "", "pl_inf_price": "",
     "pl_use_fossil": True, "pl_use_horti": True, "pl_use_essence": True, "pl_use_fracture": True,
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
@@ -512,10 +512,11 @@ PLAN_C = "#c792ea"
 NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan", "PLAN", PLAN_C),
                 ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
-             "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Craft planner": "\u2394",
+             "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Build crafter": "\u2692", "Craft planner": "\u2394",
              "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Search regex": "\u2315", "Stash tools": "\u25a6", "Settings": "\u2699"}
 NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Map tracker": "roll", "Alteration crafting": "craft",
-             "Horticrafting": "craft", "Essence / Chaos": "craft", "Craft planner": "plan", "Recombinator": "plan",
+             "Horticrafting": "craft", "Essence / Chaos": "craft", "Build crafter": "plan", "Craft planner": "plan",
+             "Recombinator": "plan",
              "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Search regex": "tools", "Stash tools": "tools", "Settings": "bottom"}
 
 
@@ -8727,6 +8728,8 @@ class App(tk.Tk):
         self.essence = EssenceTab(self.tabs, self)
         self.tabs.add(self.essence, text="  Essence / Chaos  ")
         self._sec = "plan"
+        self.build_tab = BuildTab(self.tabs, self)
+        self.tabs.add(self.build_tab, text="  Build crafter  ")
         self.planner = PlannerTab(self.tabs, self)
         self.tabs.add(self.planner, text="  Craft planner  ")
         self.recomb = RecombTab(self.tabs, self)
@@ -17747,6 +17750,15 @@ class BaseCombo(SearchCombo):
             self._good = key
         ttk.Combobox.configure(self, values=self._all)
 
+    def choose(self, name):
+        """Pick a base by its name ('Glorious Plate'). Returns its base type index, or None when it isn't listed."""
+        key = next((k for k in self._vmap if k == name or k.split("  (")[0] == name), None)
+        if key is None:
+            return None
+        self.set(key)
+        self._good = key
+        return self._vmap[key]
+
 
 # ---------------------------------------------------------------------------------------------------------------
 # Overlay over the game, price check, hotkeys (1.4)
@@ -19994,6 +20006,418 @@ class DashboardTab(ttk.Frame):
             bar.bind("<Configure>", lambda e, b=bar, hh=h: (b.delete("all"), b.create_rectangle(
                 0, 0, e.width * hh / top, 8, fill=ACCENT if label.startswith("Your") else BLUE, outline="")))
         self.wi_note.config(text=note)
+
+
+class BuildTab(ttk.Frame):
+    """Build crafter: a Path of Building build's stages and gear, each rare's mods matched to their tiers in the game
+    data, and Plan this item, which fills the Craft planner with them (one term and one tier floor per mod)."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app, self.vars = app, app.vars
+        self.pools = horti_data()
+        self.index = PCB.base_index(self.pools)
+        self.build, self.items, self.item, self.found = None, [], None, None
+        self.matches, self.left, self.want_vars, self.floor_vars = [], [], {}, {}
+        self.view = tk.StringVar(value="low")
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, sticky="w")
+        sec_label(hd, "plan").pack(anchor="w")
+        ttk.Label(hd, text="Build crafter", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
+                  text="Load a Path of Building build, pick a stage and an item, and see which tier each of its mods "
+                       "is. Plan this item fills the Craft planner with them. Tiers come from the game data (RePoE "
+                       f"{PCB.DATA_VERSION}); every number is an estimate.").grid(row=1, column=0, sticky="w",
+                                                                                pady=(0, 12))
+        c1, f1 = app._card(root, "YOUR BUILD")
+        c1.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        f1.columnconfigure(0, weight=1)
+        self.code = tk.StringVar()
+        ttk.Entry(f1, textvariable=self.code).grid(row=1, column=0, sticky="ew")
+        ttk.Button(f1, text="Load", command=self._load).grid(row=1, column=1, padx=(6, 0))
+        self.build_lbl = ttk.Label(f1, style="Muted.TLabel", wraplength=760, justify="left",
+                                   text="Paste a Path of Building code, or a pobb.in or pastebin link (read when you "
+                                        "press Load). Price check uses the same build.")
+        self.build_lbl.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        c2, f2 = app._card(root, "STAGE AND ITEM")
+        c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        self.stage_var, self.item_var = tk.StringVar(), tk.StringVar()
+        ttk.Label(f2, text="Stage").grid(row=1, column=0, sticky="w")
+        self.stage_cb = ttk.Combobox(f2, textvariable=self.stage_var, state="readonly", width=34)
+        self.stage_cb.grid(row=1, column=1, sticky="w", padx=(8, 0))
+        self.stage_cb.bind("<<ComboboxSelected>>", lambda e: self._stage_picked())
+        ttk.Label(f2, text="Item").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.item_cb = ttk.Combobox(f2, textvariable=self.item_var, state="readonly", width=70)
+        self.item_cb.grid(row=2, column=1, sticky="w", padx=(8, 0), pady=(8, 0))
+        self.item_cb.bind("<<ComboboxSelected>>", lambda e: self._item_picked())
+        self.item_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.item_lbl.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        c3, f3 = app._card(root, "MODS AND TIERS")
+        c3.grid(row=4, column=0, sticky="ew", pady=(0, 12))
+        f3.columnconfigure(0, weight=1)
+        ttk.Label(f3, style="Muted.TLabel", wraplength=760, justify="left",
+                  text="T1 is the best tier this base can roll. Aim for = the worst tier you'll accept (better tiers "
+                       "count too); it starts at the build's own tier. Untick a mod to leave it out.").grid(
+            row=1, column=0, sticky="w")
+        self.mods_f = ttk.Frame(f3, style="Card.TFrame")
+        self.mods_f.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.warn_lbl = tk.Label(f3, text="", bg=CARD, fg=ORANGE, wraplength=760, justify="left", anchor="w")
+        self.warn_lbl.grid(row=3, column=0, sticky="w", pady=(6, 0))
+        c4, f4 = app._card(root, "THE ITEM")
+        c4.grid(row=5, column=0, sticky="ew", pady=(0, 12))
+        vb = ttk.Frame(f4, style="Card.TFrame")
+        vb.grid(row=1, column=0, sticky="w")
+        for key, text in PCB.VIEWS:
+            ttk.Radiobutton(vb, text=text, value=key, variable=self.view,
+                            command=self._show_box).pack(side="left", padx=(0, 12))
+        self.box = tk.Text(f4, height=14, width=70, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
+                           font=("Consolas", 10), padx=8, pady=6, highlightthickness=0, state="disabled")
+        self.box.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("b", BLUE), ("r", RED)):
+            self.box.tag_configure(tag, foreground=col)
+        bar = tk.Frame(root, bg=BG)
+        bar.grid(row=6, column=0, sticky="w")
+        self.plan_btn = ttk.Button(bar, text="Plan this item", style="Accent.TButton", command=self._to_planner,
+                                   state="disabled")
+        self.plan_btn.pack(side="left")
+        self.status = ttk.Label(bar, text="", style="Muted.TLabel", wraplength=560, justify="left")
+        self.status.pack(side="left", padx=(10, 0))
+        self.after(300, self._load_saved)
+
+    # ---------- the build ----------
+    def _load_saved(self):
+        try:
+            with open(BUILD_FILE, "r", encoding="utf-8") as f:
+                code = f.read().strip()
+        except OSError:
+            return
+        if code and self.build is None:
+            self._use(code, save=False)
+
+    def _load(self):
+        raw = self.code.get().strip()
+        if not raw:
+            self.build_lbl.config(text="Paste a Path of Building code or a pobb.in / pastebin link first.",
+                                  foreground=RED)
+            return
+        self.build_lbl.config(text="Reading the build...", foreground=MUTED)
+
+        def work():
+            try:
+                code = PB.fetch_code(raw)
+            except Exception as e:
+                msg = f"Could not download it: {e}"
+                self.after(0, lambda m_=msg: self.build_lbl.config(text=m_, foreground=RED))
+                return
+            self.after(0, lambda: self._use(code, save=True))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _use(self, code, save=True):
+        try:
+            b = PCB.PobBuild(code)
+        except Exception as e:
+            self.build_lbl.config(text=f"Could not read that build: {e}", foreground=RED)
+            return False
+        if not b.stages:
+            self.build_lbl.config(text="That build has no items.", foreground=RED)
+            return False
+        self.build = b
+        n = len(b.stages)
+        self.build_lbl.config(text=f"{b.cls or 'Build'}, level {b.level}: {n} stage{'s' if n != 1 else ''} "
+                                   f"({', '.join(st.title for st in b.stages)}).", foreground=MUTED)
+        if save:
+            try:
+                with open(BUILD_FILE, "w", encoding="utf-8") as f:
+                    f.write(code)
+            except OSError:
+                pass
+            self.code.set("")
+            price = getattr(self.app, "price", None)
+            if price is not None:
+                try:
+                    price._use_build(code)
+                except Exception:
+                    pass
+        self.stage_cb.config(values=[st.title for st in b.stages])
+        self.stage_var.set(b.stages[b.active].title)
+        self._stage_picked()
+        return True
+
+    def _stage(self):
+        return self.build.stage(self.stage_var.get()) if self.build else None
+
+    @staticmethod
+    def _item_label(it):
+        name = it.name if it.name == it.base else f"{it.name}, {it.base}"
+        kind = {"unique": " (unique)", "relic": " (relic)", "magic": " (magic)", "normal": " (normal)"}.get(it.rarity, "")
+        return f"{it.label}: {name}{kind}"
+
+    def _stage_picked(self):
+        st = self._stage()
+        self.items = list(st.items) if st else []
+        labels = []
+        for it in self.items:
+            lab = self._item_label(it)
+            while lab in labels:
+                lab += " "
+            labels.append(lab)
+        self._labels = labels
+        self.item_cb.config(values=labels)
+        pick = next((i for i, it in enumerate(self.items) if it.rarity == "rare" and PCB.find_base(it, self.index)),
+                    0 if self.items else None)
+        self.item_var.set(labels[pick] if pick is not None else "")
+        self._item_picked()
+
+    # ---------- one item ----------
+    def _key(self, it):
+        return f"{self.stage_var.get()}|{it.slot}|{it.name}|{it.base}"
+
+    def _saved_floors(self):
+        try:
+            d = json.loads(self.vars["bc_floors"].get() or "{}")
+            return d if isinstance(d, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    def _item_picked(self):
+        labels = getattr(self, "_labels", [])
+        i = labels.index(self.item_var.get()) if self.item_var.get() in labels else -1
+        self.item = self.items[i] if 0 <= i < len(self.items) else None
+        self.found, self.matches, self.left = None, [], []
+        for w in self.mods_f.winfo_children():
+            w.destroy()
+        self.want_vars, self.floor_vars = {}, {}
+        it = self.item
+        if it is None:
+            self.item_lbl.config(text="")
+            self._done(["Load a build and pick an item."])
+            return
+        if it.rarity in ("unique", "relic"):
+            self.item_lbl.config(text="A unique item: buy it, there is nothing to craft.")
+            self._done([])
+            return
+        self.found = PCB.find_base(it, self.index)
+        if not self.found:
+            self.item_lbl.config(text=f"The planner doesn't know the base \"{it.base}\" (a flask, a unique base or "
+                                      "a newer item).")
+            self._done([])
+            return
+        ci, vi, base = self.found
+        cn = self.pools["names"].get(str(ci), "")
+        infl = ", ".join(PCB.INFLUENCES[k] for k in sorted(it.influences)) or "no influence"
+        self.item_lbl.config(text=f"{cn}, base {base}" + (f", item level {it.ilvl}" if it.ilvl else "")
+                                  + f", {infl}.")
+        fams = PCB.families(self.pools, ci, vi, it.influences)
+        self.matches, self.left = PCB.match_item(it, fams)
+        saved = self._saved_floors().get(self._key(it), {})
+        hdr = ("", "Side", "Mod on the build's item", "Its tier", "Aim for", "Item level")
+        for c, h in enumerate(hdr):
+            ttk.Label(self.mods_f, text=h, style="Muted.TLabel").grid(row=0, column=c, sticky="w", padx=(0, 10))
+        r = 1
+        for mt in self.matches:
+            n = len(mt.fam.tiers)
+            want = tk.BooleanVar(value=True)
+            floor = tk.StringVar(value=PCB.floor_label(int(saved.get(mt.key, mt.tier))))
+            self.want_vars[mt.key], self.floor_vars[mt.key] = want, floor
+            ttk.Checkbutton(self.mods_f, variable=want, command=self._changed).grid(row=r, column=0, sticky="w")
+            ttk.Label(self.mods_f, text=mt.side.title()).grid(row=r, column=1, sticky="w", padx=(0, 10))
+            text = " / ".join(ln + (" (with another mod)" if ln in mt.shared else "") for ln in mt.lines) + \
+                (" (fractured)" if "fractured" in mt.flags else "")
+            ttk.Label(self.mods_f, text=text, wraplength=330, justify="left").grid(row=r, column=2, sticky="w",
+                                                                                   padx=(0, 10))
+            ttk.Label(self.mods_f, text=f"T{mt.tier}" + (" (above)" if mt.above else "")).grid(
+                row=r, column=3, sticky="w", padx=(0, 10))
+            cb = ttk.Combobox(self.mods_f, values=[PCB.floor_label(k) for k in range(1, n + 1)], textvariable=floor,
+                              state="readonly", width=13)
+            cb.grid(row=r, column=4, sticky="w", padx=(0, 10))
+            cb.bind("<<ComboboxSelected>>", lambda e: self._changed(save=True))
+            lvl = ttk.Label(self.mods_f, text="", style="Muted.TLabel")
+            lvl.grid(row=r, column=5, sticky="w")
+            mt.level_lbl = lvl
+            r += 1
+        for text, _f in it.crafted:
+            ttk.Label(self.mods_f, text="Bench", style="Muted.TLabel").grid(row=r, column=1, sticky="w")
+            ttk.Label(self.mods_f, text=text + " (craft it at the bench last)", style="Muted.TLabel",
+                      wraplength=330, justify="left").grid(row=r, column=2, columnspan=4, sticky="w")
+            r += 1
+        for text in self.left:
+            ttk.Label(self.mods_f, text="?", foreground=RED).grid(row=r, column=1, sticky="w")
+            ttk.Label(self.mods_f, text=text + " (not in this base's pool)", foreground=RED, wraplength=330,
+                      justify="left").grid(row=r, column=2, columnspan=4, sticky="w")
+            r += 1
+        warns = PCB.warnings(it, self.matches, self.left)
+        later = PCB.later_stage_note(self.build, self.stage_var.get(), it) if self.build else ""
+        if any("fractured" in mt.flags for mt in self.matches):
+            warns.append("The build's item has a fractured mod: a base with it fractured saves crafting it (pick it "
+                         "under Fractured mod in the planner if you have one).")
+        self._done(warns + ([later] if later else []))
+
+    def _floors(self):
+        """{fam key: tier floor} of the ticked mods."""
+        out = {}
+        for mt in self.matches:
+            if self.want_vars.get(mt.key) is not None and self.want_vars[mt.key].get():
+                txt = self.floor_vars[mt.key].get()
+                k = int(re.search(r"\d+", txt).group(0)) if re.search(r"\d+", txt) else mt.tier
+                out[mt.key] = k
+        return out
+
+    def _ilvl(self):
+        """(item level, why) for the ticked mods' floors, never under the base's level."""
+        floors = self._floors()
+        wanted = [mt for mt in self.matches if mt.key in floors]
+        base_lv = base_levels().get(self.found[2], 1) if self.found else 1
+        return PCB.auto_ilvl(wanted, floors, base_lv)
+
+    def _changed(self, save=False):
+        if save and self.item is not None:
+            d = self._saved_floors()
+            d[self._key(self.item)] = self._floors()
+            self.vars["bc_floors"].set(json.dumps(d))
+        self._show_box()
+
+    def _done(self, warns):
+        self.warn_lbl.config(text="\n".join("\u2022 " + w for w in warns))
+        self.plan_btn.config(state="normal" if self.matches else "disabled")
+        self._show_box()
+
+    def box_lines(self):
+        """[(text, tag)] of the item box for the current view."""
+        it = self.item
+        if it is None or not self.found:
+            return [("Pick a rare or magic item.", "m")]
+        view = self.view.get()
+        floors = self._floors()
+        lvl, why = self._ilvl()
+        out = [(it.name, "h")] + ([(it.base, "h")] if it.base != it.name else [])
+        if view == "build":
+            out.append((f"Item level: {it.ilvl or '?'} (the build's item)", "m"))
+        else:
+            out.append((f"Item level: {lvl}" + (f" (for {PCB.short_name(why.fam)} "
+                                                f"{PCB.floor_label(floors.get(why.key, why.tier))})" if why else
+                                                " (the base's own level)"), "m"))
+        out.append(("--------", "m"))
+        mods = []
+        for text, _f in it.implicits:
+            out.append((text, "b"))
+        if it.implicits:
+            out.append(("--------", "m"))
+        if view == "build":
+            for text, f in it.mods:
+                tag = "b" if "crafted" in f else ("g" if "fractured" in f else "")
+                out.append((text + (" (crafted)" if "crafted" in f else " (fractured)" if "fractured" in f else ""),
+                            tag))
+                mods.append(text)
+        else:
+            for mt in self.matches:
+                if mt.key in floors:
+                    for line in PCB.tier_lines(mt.fam, floors[mt.key], lvl, view):
+                        out.append((line, ""))
+                        mods.append(line)
+            for text, _f in it.crafted:
+                out.append((text + " (crafted)", "b"))
+                mods.append(text)
+        info = base_info().get(self.found[2]) or (0, "", "")
+        bd = PCB.base_defences(info[1])
+        if bd:
+            q = it.quality if (view == "build" and it.quality) else 20
+            lines = [t for t, _f in it.implicits] + mods
+            if view == "range":
+                lo = PCB.defence_lines(bd, [re.sub(r"\((\d+(?:\.\d+)?)-\d+(?:\.\d+)?\)", r"\1", t) for t in lines], q)
+                hi = PCB.defence_lines(bd, [re.sub(r"\(\d+(?:\.\d+)?-(\d+(?:\.\d+)?)\)", r"\1", t) for t in lines], q)
+                dl = [a if a == b else f"{a.split(': ')[0]}: {a.split(': ')[1]} to {b.split(': ')[1]}" for a, b in zip(lo, hi)]
+            else:
+                dl = PCB.defence_lines(bd, lines, q)
+            out.append(("--------", "m"))
+            out += [(d, "g") for d in dl]
+            out.append((f"(at {q}% quality; the base's own roll gives the range. An estimate.)", "m"))
+        return out
+
+    def _show_box(self):
+        self.box.config(state="normal")
+        self.box.delete("1.0", "end")
+        for text, tag in self.box_lines():
+            self.box.insert("end", text + "\n", tag or None)
+        self.box.config(state="disabled")
+        try:
+            lvl, why = self._ilvl()
+            for mt in self.matches:
+                if getattr(mt, "level_lbl", None) is not None:
+                    k = self._floors().get(mt.key)
+                    mt.level_lbl.config(text=str(mt.fam.level(k)) if k else "")
+        except Exception:
+            pass
+
+    # ---------- to the planner ----------
+    def plan_fill(self):
+        """What Plan this item puts in the Craft planner: {class, base, base index, ilvl, influences, regex, floors,
+        missing (mods the planner can't find at that item level)}. None without an item."""
+        if self.item is None or not self.found or not self.matches:
+            return None
+        ci, vi, base = self.found
+        floors = self._floors()
+        lvl, _why = self._ilvl()
+        pl = self.app.planner
+        pl.cls_var.set(self.pools["names"].get(str(ci), ""))
+        self.vars["pl_class"].set(pl.cls_var.get())
+        pl._load_class()
+        got = pl.base_cb.choose(base)
+        if got is None:
+            pl.base_cb.current(vi)
+        self.vars["pl_base"].set(str(vi))
+        self.vars["pl_ilvl"].set(lvl)
+        for k in range(1, 7):
+            self.vars[f"h_o_inf{k}"].set(k in self.item.influences)
+        pool, label, _cn, _vi = pl._state()
+
+        def hits(term):
+            sets_, _a, _d, _u = plan_wants(f'"{term}"', pool, label)
+            return set(sets_[0]) if sets_ else set()
+        terms, tfloors, missing = [], {}, []
+        for mt in self.matches:
+            if mt.key not in floors:
+                continue
+            i = pool.by_group.get(mt.fam.group)
+            if i is None:
+                missing.append(" / ".join(mt.lines))
+                continue
+            term = PCB.pick_term(label(i), {mt.fam.group}, hits)
+            if term is None:
+                term = re.escape(label(i))
+            if term in terms:
+                continue
+            terms.append(term)
+            if floors[mt.key] < len(mt.fam.tiers):
+                tfloors[term] = floors[mt.key]
+        return {"class": pl.cls_var.get(), "base": base, "vi": vi, "ilvl": lvl, "influences": sorted(self.item.influences),
+                "regex": " ".join(f'"{t}"' for t in terms), "floors": tfloors, "missing": missing}
+
+    def _to_planner(self):
+        fill = self.plan_fill()
+        if not fill:
+            return
+        v = self.vars
+        v["pl_floors"].set(json.dumps(fill["floors"]))
+        v["pl_need"].set(0)
+        v["pl_regex"].set(fill["regex"])
+        pl = self.app.planner
+        pl.have, pl.frac_group = [], None
+        try:
+            pl._clear_item()
+        except Exception:
+            pass
+        pl._reparse()
+        self.status.config(text=("Filled the Craft planner." + (" Not found at that item level: "
+                                                                 + "; ".join(fill["missing"]) if fill["missing"] else "")))
+        try:
+            self.app.tabs.select(pl)
+        except Exception:
+            pass
 
 
 class PlannerTab(ttk.Frame):

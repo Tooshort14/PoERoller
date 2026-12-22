@@ -421,4 +421,43 @@ check(job_.get("want", {}).get("IncreasedLife") == {1} and all(v == {1} for v in
 check(job_.get("floors") == {"maximum life": 1}, "the plan knows the floor by its term")
 pl._set_floor("maximum life", 0)
 check(m.plan_floors(a.vars["pl_floors"].get()) == {}, "Any tier clears the floor")
+# the Build crafter: a PoB build's item, its mods' tiers, and Plan this item filling the Craft planner
+import poe1_build as PB_
+BODY_ = """Rarity: RARE
+Carrion Shell
+Glorious Plate
+Item Level: 86
+Implicits: 0
++215 to maximum Life
++120 to Armour
+40% increased Armour
+16% increased Stun and Block Recovery
++44% to Cold Resistance
+{crafted}+(26-30)% to Fire Resistance"""
+XML_ = ('<PathOfBuilding><Build level="90" className="Marauder" ascendClassName="Juggernaut"/><Items activeItemSet="1">'
+        '<Item id="1">' + BODY_ + '</Item><Item id="2">Rarity: UNIQUE\nKaom\'s Heart\nGlorious Plate\nImplicits: 0\n'
+        '+500 to maximum Life</Item><ItemSet id="1" title="Maps {1}"><Slot name="Body Armour" itemId="1"/></ItemSet>'
+        '<ItemSet id="2" title="Bossing"><Slot name="Body Armour" itemId="2"/></ItemSet></Items></PathOfBuilding>')
+bt = a.build_tab
+check(bt._use(PB_.encode(XML_), save=False), "the build crafter reads a build")
+check(bt.stage_var.get() == "Maps" and bt.item is not None and bt.item.base == "Glorious Plate", "first stage's rare picked")
+keys = sorted(mt.key for mt in bt.matches)
+check(len(keys) == 4 and not bt.left, f"four mods matched, nothing left over ({keys}, {bt.left})")
+box = "\n".join(t for t, _tag in bt.box_lines())
+check("Armour:" in box and "(crafted)" in box and "Item level:" in box, "the item box shows defences, the craft and the level")
+fill = bt.plan_fill()
+check(fill and fill["class"] == "Body Armours" and fill["regex"].count('"') == 8 and not fill["missing"],
+      f"plan fill: four terms for body armour ({fill})")
+pool_b, label_b, _c, _v = a.planner._state()
+for t in [x for x in fill["regex"].split('"') if x.strip()]:
+    sets_b, _a, _d, _u = m.plan_wants(f'"{t}"', pool_b, label_b)
+    check(len(sets_b) == 1 and len(sets_b[0]) == 1, f"term {t!r} finds exactly one mod ({sets_b})")
+bt._to_planner()
+check(a.vars["pl_regex"].get() == fill["regex"] and m.plan_floors(a.vars["pl_floors"].get()) == fill["floors"],
+      "Plan this item fills the planner's stats and floors")
+check(int(a.vars["pl_ilvl"].get()) == fill["ilvl"] >= 68, "the planner's item level is set (never under the base's 68)")
+bt.stage_var.set("Bossing")
+bt._stage_picked()
+check(bt.item is not None and bt.item.rarity == "unique" and not bt.matches and bt.plan_fill() is None,
+      "a unique has nothing to plan")
 print(ok, "checks passed")

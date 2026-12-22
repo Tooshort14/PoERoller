@@ -324,9 +324,10 @@ class Fam:
 
 
 class Match:
-    def __init__(self, fam, tier, lines, above=False, flags=()):
+    def __init__(self, fam, tier, lines, above=False, flags=(), shared=()):
         self.fam, self.tier, self.lines, self.above = fam, tier, lines, above
         self.flags = set(flags)
+        self.shared = set(shared)          # lines that add this mod and another one together (the game sums them)
 
     @property
     def side(self):
@@ -413,7 +414,7 @@ def match_item(item, fams, cap=3):
             ls = [mine[t][1] for t in f.temps]
             used |= set(ls)
             fl = set().union(*[mine[t][2] for t in f.temps])
-            out.append(Match(f, tier, ls, above, fl))
+            out.append(Match(f, tier, ls, above, fl, {mine[t][1] for t in f.temps if mine[t][3]}))
     out.sort(key=lambda mt: (mt.side != "prefix", min(item_index(item, ln) for ln in mt.lines) if mt.lines else 99))
     return out, [ln[2] for ln in lines if ln[2] not in used]
 
@@ -483,6 +484,14 @@ def auto_ilvl(matches, floors, base_level=1):
 
 def floor_label(k):
     return "T1 only" if k == 1 else f"T{k} or better"
+
+
+def short_name(fam):
+    """A mod's name without numbers, from its best tier: '+(175-189) to maximum Life' -> 'maximum Life'."""
+    t = _RANGE.sub(" ", fam.text(1) or fam.group)
+    t = re.sub(r"\+|-?\d[\d.]*%?|%", " ", t).strip()
+    t = re.sub(r"^(?:(?:to|increased|reduced|adds)\s+)+", "", t, flags=re.I)
+    return re.sub(r"\s+", " ", t).strip(" :,./") or fam.group
 
 
 # ------------------------------------------------------------------------- the item box (what the game would show)
@@ -640,11 +649,16 @@ def pick_term(label, want, hits):
     other: hits(term) -> set of entry indices the planner's own matching gives. Tries runs of the label's words,
     shortest first, then the same ending at the end of the line ('increased armour$'). None when nothing does."""
     words = _words(label)
+    stop = {"to", "of", "the", "and", "a", "an", "with", "on", "for", "per", "while", "by", "you", "your"}
     seen = set()
     for size in range(1, len(words) + 1):
+        runs = []
         for start in range(0, len(words) - size + 1):
-            run = " ".join(words[start:start + size])
-            for term in (run, run + "$") if start + size == len(words) else (run,):
+            run = words[start:start + size]
+            edge = (run[0] in stop) + (run[-1] in stop)        # 'lightning resistance' reads better than 'to lightning'
+            runs.append((edge, start, " ".join(run), start + size == len(words)))
+        for _edge, _start, run, at_end in sorted(runs):
+            for term in (run, run + "$") if at_end else (run,):
                 if term in seen or len(term) < 3:
                     continue
                 seen.add(term)
