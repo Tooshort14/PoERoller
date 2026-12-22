@@ -43,7 +43,11 @@ def check(name, got, want, tol=0.002):
 check("1+1 -> 2 (3.30)", m.recomb_odds([M("P", "a"), M("P", "b")])["p"], 0.04)
 check("3 total, keep all 3", m.recomb_odds([M("P", "a"), M("P", "b"), M("P", "c")])["p"], 0.06)
 check("pool 1 keeps its mod", m.recomb_odds([M("P", "a")])["p"], 0.47)
-check("crafted doubling ~40%", m.recomb_doubling_odds(), 0.40)
+# 3.30.0e (November 2026): bench crafts count as exclusive, so two crafted mods are one slot (this model lets both be drawn).
+# By hand: pool 2 + 1 = 3 -> 2 mods 43%: P(both wanted) = 2 * 1/4 * 1/3 = 1/6; 3 mods 6%: always both. 0.43/6 + 0.06
+check("crafted doubling after 3.30.0e ~13%", m.recomb_doubling_odds(), 0.43 / 6 + 0.06, 0.0005)
+# one crafted mod on one item: pool 3, 2 mods: P = 2 * 1/3 * 1/2 = 1/3 -> 0.43/3 + 0.06
+check("one crafted mod on one item ~20%", m.recomb_one_craft_odds(), 0.43 / 3 + 0.06, 0.0005)
 check("prefix and suffix are independent", m.recomb_odds([M("P", "a"), M("P", "b"), M("S", "c"), M("S", "d")])["p"], 0.0016, 0.0001)
 check("pool 4, keep 3 of 4", m.recomb_odds([M("P", "a"), M("P", "b"), M("P", "c"), M("P", "d", want=False)])["p"], 0.075)
 check("sqrt weighting", m.recomb_odds([M("P", "hi", 10000), M("P", "lo", 100, want=False)], need=1)["p"], 0.81 * 100 / 110 + 0.04)
@@ -55,8 +59,10 @@ check("parse: crafted flagged", 1.0 if mods[1]["crafted"] and not mods[0]["craft
 
 def R(side, t, w=1000): return {"side": side, "text": t, "w": w}
 r = m.recomb_route([R("P", "a"), R("P", "b")])
-check("route 2 prefixes with doubling: combines", r["combines"], 2.5, 0.01)
-check("route 2 prefixes with doubling: items", r["items"], 5.0, 0.01)
+p1 = 0.43 / 3 + 0.06       # one crafted (exclusive) mod on one of the two items
+check("route 2 prefixes with a spare crafted mod: combines", r["combines"], 1 / p1, 0.01)
+check("route 2 prefixes with a spare crafted mod: items", r["items"], 2 / p1, 0.02)
+check("route 2 prefixes: the crafted mod goes on one item only", r["crafts"], 1 / p1, 0.01)
 r = m.recomb_route([R("P", "a"), R("P", "b")], allow_craft=False)
 check("route 2 prefixes plain: combines", r["combines"], 25.0, 0.5)
 check("route 2 prefixes plain: items", r["items"], 50.0, 1.0)
@@ -109,6 +115,71 @@ check("alts: chaos = alts x price", ca[0], ca[1] * 0.5, 0.01)
 check("alts: phys costs more than speed", 1.0 if max((w["alts"], n) for _nm, n, w in ra["leaves"])[0] == 400.0 else 0.0, 1.0, 0)
 guide = "\n".join(t for t, _ in m.RecombTab._route_lines(ra, wa, "combines", True, PRA))
 check("alts: guide shows alterations each", 1.0 if "about 400 Alterations each" in guide and "in total" in guide else 0.0, 1.0, 0)
+# --- numbers review of the 3.30.0e change (2026-12-21)
+# 1. a wanted exclusive mod and a spare crafted mod share the one exclusive slot: no spare goes on that side
+rx = m.recomb_route([dict(R("P", "a"), excl=True), R("P", "b")])
+check("wanted exclusive: no spare crafted mod on its side", rx["crafts"], 0.0, 0)
+check("wanted exclusive: plain 1 + 1 (4%)", rx["combines"], 25.0, 0.5)
+# the page's own wanted list carries "Crafted / exclusive" to the planner
+page_mods = [{"side": "P", "text": "+20 to a", "w": 1000.0, "excl": True, "want": True, "item": "A", "alts": None},
+             {"side": "P", "text": "+20 to b", "w": 1000.0, "excl": False, "want": True, "item": "B", "alts": None},
+             {"side": "P", "text": "+30 to b", "w": 1000.0, "excl": False, "want": True, "item": "A", "alts": None}]
+pw = m.recomb_route_wants(page_mods)
+check("page wants: exclusive kept, same mod once", 1.0 if [w["excl"] for w in pw] == [True, False] else 0.0, 1.0, 0)
+# PoE wiki: the result keeps only one exclusive mod, so two wanted exclusive mods can't both be kept, and a spare
+# craft (exclusive too) would compete with a wanted exclusive mod on either side
+r2x = m.recomb_route([dict(R("P", "a"), excl=True), dict(R("S", "b"), excl=True)])
+check("two wanted exclusive mods: refused", 1.0 if r2x.get("impossible") and "exclusive" in r2x.get("why", "") else 0.0, 1.0, 0)
+# a spare (exclusive too) is kept out of every combine that holds the wanted exclusive mod, and only those:
+# combines without it may still use spares (third review: switching spares off for the whole plan cost 10-16x)
+wx = [dict(R("P", "+10 to Exclusive Thing"), excl=True), R("P", "+10 to Bravo"), R("S", "+10 to Charlie"),
+      R("S", "+10 to Delta")]
+r1x = m.recomb_route(wx)
+with_ex = [st for st in r1x["steps"] if st["kind"] == "combine" and "Exclusive" in st["x"] + st["y"]]
+check("no spare in a combine with the exclusive mod", 1.0 if with_ex and not any("spare" in st["x"] + st["y"] for st in with_ex) else 0.0, 1.0, 0)
+check("spares still used where the exclusive mod isn't", 1.0 if r1x["crafts"] > 0 else 0.0, 1.0, 0)
+check("far fewer combines than with no spares at all", 1.0 if r1x["combines"] < m.recomb_route(wx, allow_craft=False)["combines"] / 3 else 0.0, 1.0, 0)
+rnx = m.recomb_route([dict(R("P", "+10 to Exclusive Thing"), excl=True), R("S", "+10 to Bravo")])
+check("exclusive prefix + one suffix: refused with the reason", 1.0 if rnx.get("impossible") and "exclusive" in rnx.get("why", "") else 0.0, 1.0, 0)
+cmp_x = _Tab()._compare_lines([(g, c, m.recomb_route(wx, g, c)) for g in ("combines", "items") for c in (True, False)], None)
+check("compare labels a route by the crafts it uses", 1.0 if not any("with a spare" in t and " 0 bench crafts" in t for t, _ in cmp_x) else 0.0, 1.0, 0)
+# 2. weights count: sqrt weights 10, 10 and 31.62 (the craft); 2 kept (43%): 2 x 10/51.62 x 10/41.62; 3 kept (6%)
+w100 = 0.43 * 2 * (10 / 51.6228) * (10 / 41.6228) + 0.06
+check("one craft with two weight-100 mods ~10%", m.recomb_one_craft_odds(100), w100, 0.0005)
+mods_a = [{"side": "P", "text": "a", "w": 100.0, "want": True, "item": "A"},
+          {"side": "P", "text": "b", "w": 100.0, "want": True, "item": "B"}]
+adv = "\n".join(t for t, _tag in m.RecombTab._advice(None, mods_a, m.recomb_odds(mods_a)))
+check("tip uses the player's weights (about 10%)", 1.0 if "about 10%" in adv and "about 20%" not in adv else 0.0, 1.0, 0)
+check("tip: doubling is no better, no model number as fact", 1.0 if "no better" in adv and "compete" not in adv else 0.0, 1.0, 0)
+# 3. a blank price is unknown, never 0
+PRB = {"alt": 0.5, "item": None, "craft": None, "div": None}
+cb = m.RecombTab._cost(ra, PRB)
+check("blank prices listed as unpriced", 1.0 if cb[2] == ["items", "bench crafts"] else 0.0, 1.0, 0)
+check("blank prices: only the priced part is added", cb[0], cb[1] * 0.5, 0.01)
+cbt = m.RecombTab._cost_text(ra, PRB)
+check("blank prices: cost text says at least", 1.0 if cbt.startswith("at least") and "no price for items, bench crafts" in cbt else 0.0, 1.0, 0)
+wb = [dict(R("P", "phys"), alts=None), dict(R("P", "speed"), alts=250.0)]
+cbb = m.RecombTab._cost(m.recomb_route(wb), {"alt": 0.5, "item": 1.0, "craft": 1.0, "div": None})
+check("a piece without an Alterations count is unpriced", 1.0 if "pieces with no Alts count" in cbb[2] else 0.0, 1.0, 0)
+lines_b = _Tab()._compare_lines(res, PRB)
+check("compare with blank prices ranks by combines, not cost", 1.0 if any("blank" in t for t, _ in lines_b) else 0.0, 1.0, 0)
+# 5. an in-between combine that keeps the spare too still made the piece: the spare comes off at the bench
+r3 = m.recomb_route([R("P", "a"), R("P", "b"), R("P", "c")])
+mid = [st for st in r3["steps"] if st["kind"] == "combine" and not st["final"] and "spare" in st["x"] + st["y"]]
+check("in-between combine with a spare counts the spare-kept result (pool 3)", mid[0]["p"] if mid else 0.0, 0.43 / 3 + 0.06, 0.0005)
+check("removing the spare is counted (Orbs of Scouring)", 1.0 if r3.get("removals", 0) > 0 else 0.0, 1.0, 0)
+g3 = "\n".join(t for t, _ in m.RecombTab._route_lines(r3, [R("P", "a"), R("P", "b"), R("P", "c")], "combines", True, None))
+check("steps say how to take the spare off", 1.0 if "Orb of Scouring" in g3 else 0.0, 1.0, 0)
+check("the bench option's name", 1.0 if "Remove Crafted Mods" in g3 and "Modifiers" not in g3 else 0.0, 1.0, 0)
+g_pr = "\n".join(t for t, _ in m.RecombTab._route_lines(ra, wa, "combines", True, PRB))
+check("no double qualifier on a partial cost", 1.0 if "roughly at least" not in g_pr and "about at least" not in g_pr else 0.0, 1.0, 0)
+check("blank Alts count named as such", 1.0 if "Alts count" in m.RecombTab._cost_text(m.recomb_route(wb), {"alt": 0.5, "item": 1.0, "craft": 1.0, "div": None}) else 0.0, 1.0, 0)
+lines_c = _Tab()._compare_lines([(g, c, m.recomb_route([R("P", "a"), R("P", "b"), R("P", "c")], g, c)) for g in ("combines", "items") for c in (True, False)], None)
+check("compare mentions the Scouring orbs", 1.0 if any("Scouring" in t for t, _ in lines_c) else 0.0, 1.0, 0)
+# 6. the bench adds one crafted mod: no piece needs a spare prefix and a spare suffix
+r22 = m.recomb_route([R("P", "a"), R("P", "b"), R("S", "c"), R("S", "d")])
+both = [st for st in r22["steps"] if "spare prefix + spare suffix" in " ".join(str(v) for v in st.values())]
+check("no piece needs two bench crafts", len(both), 0, 0)
 ch = {"cat": "Essence", "title": "A", "exp": 33.0, "crafts": 400.0, "p": 0.0025, "extra": []}
 fa = {"cat": "Fossil", "title": "B", "exp": 50.0, "crafts": 40.0, "p": 0.025, "extra": []}
 sm = {"cat": "Fossil", "title": "C", "exp": 34.0, "crafts": 390.0, "p": 0.0026, "extra": []}

@@ -16784,28 +16784,56 @@ def recomb_short(text):
 
 
 def recomb_doubling_odds(w=1000, counts=None):
-    """1 wanted + 1 wanted -> 2 on one side with the crafted-doubling trick: each parent also carries the SAME safe crafted
-    mod, so the pool is 4 but the two crafted entries are one modifier. Returns the chance of keeping both wanted mods."""
+    """1 wanted + 1 wanted -> 2 on one side when BOTH parents carry the same crafted mod. Since patch 3.30.0e
+    (November 2026) bench crafts count as exclusive: the two crafted entries take one slot of the pool between them,
+    so the old ~40% trick is gone. This model lets both entries be drawn for that slot (about 13%); the PoE wiki says
+    only one enters the pool (then it equals one craft, about 20%). Either way it is no better than one craft."""
     mods = [{"side": "P", "text": "wanted one", "w": w, "want": True},
             {"side": "P", "text": "wanted two", "w": w, "want": True},
-            {"side": "P", "text": "safe crafted mod", "w": w},
-            {"side": "P", "text": "safe crafted mod", "w": w}]
+            {"side": "P", "text": "crafted mod", "w": w, "excl": True},
+            {"side": "P", "text": "crafted mod", "w": w, "excl": True}]
     return recomb_odds(mods, counts=counts)["p"]
 
 
-RECOMB_CRAFT_W = 1000          # weight assumed for a safe crafted modifier (the testers assume 1000)
+def recomb_one_craft_odds(w1=1000, w2=None, wc=None, counts=None):
+    """1 wanted + 1 wanted -> 2 on one side when ONE parent carries a crafted mod (weight wc, the testers' 1000 when
+    not given). It is exclusive (3.30.0e) and takes one slot of the pool, so the pool is 3 instead of 2: about 20%
+    instead of 4% for two weight-1000 mods, less for rarer mods. Worked out from the community rules, not measured
+    after 3.30.0e."""
+    mods = [{"side": "P", "text": "wanted one", "w": w1, "want": True},
+            {"side": "P", "text": "wanted two", "w": w1 if w2 is None else w2, "want": True},
+            {"side": "P", "text": "crafted mod", "w": RECOMB_CRAFT_W if wc is None else wc, "excl": True}]
+    return recomb_odds(mods, counts=counts)["p"]
+
+
+RECOMB_CRAFT_W = 1000          # weight assumed for a crafted modifier (the testers assume 1000)
 
 
 def _bits(m):
     return [i for i in range(8) if m >> i & 1]
 
 
+def recomb_route_wants(mods):
+    """The route planner's wanted list from the page's mods: each wanted modifier once, with its weight, its
+    Alterations count and whether it is exclusive."""
+    wants, seen = [], set()
+    for m in mods:
+        k = recomb_key(m["text"])
+        if m.get("want") and k not in seen:
+            seen.add(k)
+            wants.append({"side": m["side"], "text": m["text"], "w": m["w"], "alts": m.get("alts"),
+                          "excl": bool(m.get("excl"))})
+    return wants
+
+
 def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
     """Cheapest way to build an item that has every wanted modifier, by combining pieces in the Recombinator.
     wants: [{'side': 'P'|'S', 'text', 'w'}] (distinct modifiers). objective: 'combines' or 'items' (feeder items used).
-    Pieces are items that hold only wanted mods (optionally plus one safe crafted mod on a side). Failed combines
-    destroy both inputs and nothing is salvaged, so costs are slightly pessimistic. Returns
-    {'combines', 'items', 'crafts', 'p', 'steps': [...]} or {'trivial': True}."""
+    Pieces are items that hold only wanted mods (optionally plus one spare crafted mod on a side). A wanted mod with
+    'excl' is exclusive. Failed combines destroy both inputs and nothing is salvaged, so costs are slightly
+    pessimistic. A wanted exclusive mod keeps spare crafts (exclusive too) out of every combine that holds it, and
+    two are refused (the result keeps one exclusive mod, PoE wiki). Returns {'combines', 'items', 'crafts', 'p', 'steps': [...],
+    'removals' (expected Remove Crafted Mods uses)}, {'impossible': True, 'why'?} or {'trivial': True}."""
     cw = RECOMB_CRAFT_W if cw is None else cw
     P = [w for w in wants if w["side"] == "P"]
     S = [w for w in wants if w["side"] == "S"]
@@ -16813,6 +16841,13 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         raise ValueError("A Rare item has at most 3 prefixes and 3 suffixes, so at most 3 wanted on each side.")
     if len(P) + len(S) < 2:
         return {"trivial": True}
+    n_excl = sum(1 for w in wants if w.get("excl"))
+    if n_excl > 1:                  # PoE wiki: the result keeps one exclusive modifier at most
+        return {"impossible": True, "why": "Only one exclusive modifier stays on a Recombinator result (PoE wiki), "
+                                           "so two wanted exclusive modifiers can't both be kept."}
+    # the wanted exclusive mod (if any) as (prefix bits, suffix bits): a spare craft is exclusive too, so it never
+    # goes into a combine that holds it (the wiki's one-exclusive rule covers both sides; this model doesn't)
+    ex_bits = (sum(1 << i for i, w in enumerate(P) if w.get("excl")), sum(1 << i for i, w in enumerate(S) if w.get("excl")))
     sides = {"P": P, "S": S}
     cache = {}
 
@@ -16823,13 +16858,16 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
             return cache[key]
         mods = []
         for i in _bits(mx):
-            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "X"})
+            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "X",
+                         "excl": bool(sides[s][i].get("excl"))})
         for i in _bits(my):
-            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "Y"})
+            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "Y",
+                         "excl": bool(sides[s][i].get("excl"))})
+        # a bench craft counts as exclusive since 3.30.0e: on both parents it is still one slot of the pool
         if cx:
-            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "X"})
+            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "X", "excl": True})
         if cy:
-            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "Y"})
+            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "Y", "excl": True})
         if not mods:
             cache[key] = {0: 1.0, 1: 0.0}
             return cache[key]
@@ -16839,13 +16877,15 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         for sel, p in res["sets"].items():
             got = {recomb_key(mods[i]["text"]) for i in sel}
             if need <= got:
-                out[1 if "\0safe" in got else 0] += p
+                out[1 if any(mods[i]["text"] == "\0safe" for i in sel) else 0] += p
         cache[key] = out
         return out
 
     def combine(x, y):
         """{(flagP, flagS): p} for combining pieces x and y, or {} when the combine cannot give every wanted mod."""
         (xp, xs, xcp, xcs), (yp, ys, ycp, ycs) = x, y
+        if (xcp or xcs or ycp or ycs) and ((xp | yp) & ex_bits[0] or (xs | ys) & ex_bits[1]):
+            return {}                   # a spare would compete with the wanted exclusive mod
         # one lone prefix on one item and one lone suffix on the other: measured to keep at most one mod (3.30)
         if (not (xcp or xcs or ycp or ycs) and bin(xp | yp).count("1") == 1 and bin(xs | ys).count("1") == 1
                 and ((xp and not xs and ys and not yp) or (yp and not ys and xs and not xp))):
@@ -16859,15 +16899,20 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
     masks.sort(key=lambda m: (bin(m[0]).count("1") + bin(m[1]).count("1"), m))
 
     def flags_for(m):
+        """Spare crafted mods a piece may carry: none, a spare prefix or a spare suffix. Never both: the bench adds
+        one crafted mod (a second needs the multimod craft)."""
         out = [(0, 0)]
         if allow_craft:
             if m[0] and bin(m[0]).count("1") <= 2:
                 out.append((1, 0))
             if m[1] and bin(m[1]).count("1") <= 2:
                 out.append((0, 1))
-            if m[0] and m[1] and bin(m[0]).count("1") <= 2 and bin(m[1]).count("1") <= 2:
-                out.append((1, 1))
         return out
+
+    def made(pd, f):
+        """Chance a combine makes the piece with spare flags f. A result that kept a spare it shouldn't have still
+        counts for a piece without spares: Remove Crafted Mods at the bench (1 Orb of Scouring) takes it off."""
+        return sum(pd.values()) if f == (0, 0) else pd.get(f, 0.0)
 
     def keyf(c):     # (combines, items, crafts) -> ranking key
         return (c[0], c[1], c[2]) if objective == "combines" else (c[1], c[0], c[2])
@@ -16909,10 +16954,7 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
                                 pd = combine((x[0], x[1], fx[0], fx[1]), (y[0], y[1], fy[0], fy[1]))
                                 if not pd:
                                     continue
-                                if is_final:
-                                    p = sum(pd.values())
-                                else:
-                                    p = pd.get(f, 0.0)
+                                p = made(pd, (0, 0) if is_final else f)
                                 if p <= 0:
                                     continue
                                 c = ((sx[0][0] + sy[0][0] + 1) / p, (sx[0][1] + sy[0][1]) / p, (sx[0][2] + sy[0][2]) / p)
@@ -16927,6 +16969,11 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
             elif cand is not None and is_final and final is None:
                 final = cand
     if final is None:
+        if n_excl:
+            return {"impossible": True, "why": "No plan: every way needs a spare crafted mod in the same combine as "
+                                               "your exclusive mod. The spare is exclusive too, so they would "
+                                               "compete for one slot (PoE wiki), and this app can't work out those "
+                                               "odds. A single combine's odds are above."}
         return {"impossible": True}
     # unfold the chosen route into steps, with how many times each is expected to be done
     steps, need = {}, {}
@@ -16958,7 +17005,7 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         walk(ch, att, best[ch][1])
     order = sorted(steps.items(), key=lambda kv: (bin(kv[0][1][0]).count("1") + bin(kv[0][1][1]).count("1"),
                                                   kv[0][0] == "bench"))
-    out = []
+    out, removals = [], 0.0
     for key, n in order:
         if key[0] == "bench":
             base = best[key[1]][1][1]
@@ -16967,13 +17014,16 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         else:
             _k, z, x, y = key
             pd = combine(x, y)
-            p = sum(pd.values()) if z == zfinal else pd.get((z[2], z[3]), 0.0)
+            p = made(pd, (z[2], z[3]))
+            kept = sum(q for o, q in pd.items() if o != (0, 0)) if (z[2], z[3]) == (0, 0) else 0.0
+            removals += n * kept               # attempts x chance the result works and still has a spare on it
             out.append({"kind": "combine", "x": name(x), "y": name(y), "makes": name(z) if z != zfinal else "the finished item",
-                        "p": p, "times": n, "final": z == zfinal})
+                        "p": p, "times": n, "final": z == zfinal, "spare_kept": (kept / p) if p else 0.0})
     c = final[0]
     leaves = [(name(st), n, sides["P"][_bits(st[0])[0]] if st[0] else sides["S"][_bits(st[1])[0]])
               for st, n in need.items()]
-    return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out, "leaves": leaves}
+    return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out, "leaves": leaves,
+            "removals": removals}
 
 
 def _num_or_none(text):
@@ -17026,9 +17076,9 @@ class RecombTab(ttk.Frame):
             ttk.Label(self.grid_f, text=h, style="Muted.TLabel").grid(row=0, column=c, sticky="w", padx=3)
         ttk.Label(f1, style="Muted.TLabel", wraplength=800, justify="left",
                   text="Weight is the modifier's spawn weight (1000 is typical); the Recombinator picks by its square "
-                       "root. Leave 1000 if you do not know it. Crafted / exclusive: crafted modifiers that count only "
-                       "once between them in the pool (most crafted mods). The safe crafted list in the notes below is "
-                       "Normal.").grid(row=4, column=0, sticky="w", pady=(6, 0))
+                       "root. Leave 1000 if you do not know it. Crafted / exclusive: modifiers that count only once "
+                       "between them in the pool. Since patch 3.30.0e that includes bench crafts.").grid(
+            row=4, column=0, sticky="w", pady=(6, 0))
         c4, f4 = app._card(root, "FIND A MODIFIER")
         c4.grid(row=3, column=0, sticky="ew", pady=(0, 12))
         f4.columnconfigure(1, weight=1)
@@ -17054,7 +17104,7 @@ class RecombTab(ttk.Frame):
         ttk.Radiobutton(rb, text="Fewest combines", value="combines", variable=self.goal_var).pack(side="left")
         ttk.Radiobutton(rb, text="Fewest items used", value="items", variable=self.goal_var).pack(side="left", padx=(12, 0))
         self.craft_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(rb, text="Allow crafted doubling", variable=self.craft_var).pack(side="left", padx=(16, 0))
+        ttk.Checkbutton(rb, text="Allow a spare crafted mod", variable=self.craft_var).pack(side="left", padx=(16, 0))
         self.route_btn = ttk.Button(rb, text="Find a route", command=self._route)
         self.route_btn.pack(side="left", padx=(16, 0))
         self.cmp_btn = ttk.Button(rb, text="Compare routes", command=lambda: self._route(compare=True))
@@ -17467,42 +17517,55 @@ class RecombTab(ttk.Frame):
             pass
 
     def _prices(self):
-        """Prices dict (alt, item, craft, div), or None when none is entered."""
+        """Prices dict (alt, item, craft, div; None where the box is blank), or None when none is entered."""
         v = self.app.vars
-        pr = {"alt": _num(v["c_price_alt"]) or 0.0, "item": _num(v["rc_item_price"]) or 0.0,
-              "craft": _num(v["rc_craft_price"]) or 0.0, "div": _num(v["c_price_div"]) or 0.0}
-        return pr if (pr["alt"] or pr["item"] or pr["craft"]) else None
+        pr = {"alt": _num(v["c_price_alt"]), "item": _num(v["rc_item_price"]), "craft": _num(v["rc_craft_price"]),
+              "div": _num(v["c_price_div"])}
+        return pr if any(pr[k] is not None for k in ("alt", "item", "craft")) else None
 
     @staticmethod
     def _cost(r, pr):
-        """(chaos, Alterations in total) for a route, or None without prices. Each single-modifier item costs its Alts
-        times the Alteration price plus the other cost."""
+        """(chaos of the priced parts, Alterations in total, [what has no price]) for a route, or None without prices.
+        Each single-modifier item costs its Alts times the Alteration price plus the item price. A blank price is
+        unknown: it is listed, never counted as 0."""
         if not pr:
             return None
-        chaos = r["crafts"] * pr["craft"]
-        alts = 0.0
+        chaos, alts, miss = 0.0, 0.0, []
+
+        def add(n, price, label):
+            nonlocal chaos
+            if n <= 0:
+                return
+            if price is None:
+                if label not in miss:
+                    miss.append(label)
+            else:
+                chaos += n * price
         for _nm, n, w in r.get("leaves") or []:
-            a = w.get("alts") or 0.0
-            alts += n * a
-            chaos += n * (a * pr["alt"] + pr["item"])
-        if not r.get("leaves"):
-            chaos += r["items"] * pr["item"]
-        return chaos, alts
+            a = w.get("alts")
+            if a is None:
+                add(n, None, "pieces with no Alts count")
+            else:
+                alts += n * a
+                add(n * a, pr.get("alt"), "Alterations")
+        add(r["items"], pr.get("item"), "items")
+        add(r["crafts"], pr.get("craft"), "bench crafts")
+        return chaos, alts, miss
 
     @staticmethod
     def _cost_text(r, pr):
         c = RecombTab._cost(r, pr)
         if not c:
             return ""
-        return f"{c[0]:,.0f} chaos" + (f" ({c[0] / pr['div']:.1f} Divine)" if pr["div"] else "")
+        chaos, _alts, miss = c
+        if miss and chaos <= 0:
+            return "unknown (no price for " + ", ".join(miss) + ")"
+        div = pr.get("div")
+        txt = f"{chaos:,.0f} chaos" + (f" ({chaos / div:.1f} Divine)" if div else "")
+        return ("at least " + txt + " (no price for " + ", ".join(miss) + ")") if miss else txt
 
     def _route(self, compare=False):
-        wants, seen = [], set()
-        for m in self._mods():
-            k = recomb_key(m["text"])
-            if m["want"] and k not in seen:
-                seen.add(k)
-                wants.append({"side": m["side"], "text": m["text"], "w": m["w"], "alts": m.get("alts")})
+        wants = recomb_route_wants(self._mods())
         if len(wants) < 2:
             self._route_put([("Tick at least two modifiers you want on the finished item (use the search above to "
                               "add them).", "m")])
@@ -17541,7 +17604,7 @@ class RecombTab(ttk.Frame):
             return
         r = box["r"]
         if r.get("impossible"):
-            self._route_put([("No way to build that by combining pairs of these pieces.", "r")])
+            self._route_put([(r.get("why") or "No way to build that by combining pairs of these pieces.", "r")])
             return
         self._route_put(self._route_lines(r, wants, goal, craft, self._prices()))
 
@@ -17549,31 +17612,38 @@ class RecombTab(ttk.Frame):
         """The same target built four ways, side by side."""
         k = lambda x: int(x + 0.5)
         rows, seen = [], set()
+        why = ""
         for g, c, r in results:
             if r.get("trivial"):
                 return [("You only want one modifier, so there is nothing to compare.", "m")]
             if r.get("impossible"):
+                why = why or r.get("why", "")
                 continue
             key = (k(r["combines"]), k(r["items"]), k(r["crafts"]))
             if key in seen:
                 continue
             seen.add(key)
-            label = ("Fewest combines" if g == "combines" else "Fewest items") + (", with spare crafted mods" if c else ", no spare mods")
+            label = ("Fewest combines" if g == "combines" else "Fewest items") + (", with a spare crafted mod"
+                                                                                   if c and r["crafts"] > 0 else ", no spare mods")
             rows.append((label, r))
         if not rows:
-            return [("No way to build that.", "r")]
-        score = (lambda r: RecombTab._cost(r, pr)[0]) if pr else (lambda r: r["combines"])
+            return [(why or "No way to build that.", "r")]
+        priced = bool(pr) and all(not RecombTab._cost(r, pr)[2] for _l, r in rows)
+        score = (lambda r: RecombTab._cost(r, pr)[0]) if priced else (lambda r: r["combines"])
         best = min(rows, key=lambda x: score(x[1]))[0]
         out = [(f"{'Two' if len(rows) == 2 else 'Three' if len(rows) == 3 else 'Four' if len(rows) == 4 else 'The'} "
                 f"way{'s' if len(rows) != 1 else ''} to build it, side by side (averages):", "h"), ("", "")]
         for label, r in rows:
             cost = self._cost_text(r, pr)
+            scour = f", {k(r['removals'])} Orb(s) of Scouring" if r.get("removals", 0) > 0.05 else ""
             out.append((f"{label}:  {k(r['combines'])} combines, {k(r['items'])} items, {k(r['crafts'])} bench crafts"
-                        + (f"  ->  about {cost}" if cost else "") + ("    <- cheapest" if label == best else ""),
-                        "g" if label == best else ""))
-        out += [("", ""), ("Pick one with the radio buttons and Allow crafted doubling, then press Find a route for the "
-                           "steps. " + ("Cheapest is by your prices." if pr else "Cheapest is by fewest combines; enter "
-                                                                              "prices to rank by cost."), "m")]
+                        + scour + (f"  ->  {cost if cost[0].isalpha() else 'about ' + cost}" if cost else "")
+                        + ("    <- cheapest" if label == best else ""), "g" if label == best else ""))
+        how = ("Cheapest is by your prices." if priced else
+               "Some prices are blank, so cheapest is by fewest combines; fill them in to rank by cost." if pr else
+               "Cheapest is by fewest combines; enter prices to rank by cost.")
+        out += [("", ""), ("Pick one with the radio buttons and Allow a spare crafted mod, then press Find a route for the "
+                           "steps. " + how, "m")]
         return out
 
     @staticmethod
@@ -17583,7 +17653,7 @@ class RecombTab(ttk.Frame):
         k = lambda x: max(1, int(x + 0.5))
         cost = RecombTab._cost_text(r, pr)
         out = [(f"Plan: about {k(r['combines'])} combines, using about {k(r['items'])} items in total"
-                + (f"; roughly {cost}." if cost else "."), "h"),
+                + (f"; {cost if cost[0].isalpha() else 'roughly ' + cost}." if cost else "."), "h"),
                ("Follow the steps in order. Where it says \"about N times\", that is how many you will need on average, "
                 "because a combine that fails destroys both items.", "m"), ("", "")]
         leaves = r.get("leaves") or []
@@ -17595,7 +17665,10 @@ class RecombTab(ttk.Frame):
             c = RecombTab._cost(r, pr)
             if c and c[1]:
                 out.append((f"   That is about {c[1]:,.0f} Alterations in total"
-                            + (f", {c[1] * pr['alt']:,.0f} chaos of Alterations" if pr["alt"] else "") + ".", "m"))
+                            + (f", {c[1] * pr['alt']:,.0f} chaos of Alterations" if pr.get("alt") else "")
+                            + (" (not counting pieces with no Alts count)" if any(w.get("alts") is None
+                                                                                 for _n, _c, w in leaves) else "")
+                            + ".", "m"))
             out.append(("", ""))
         n = 0
         for st in r["steps"]:
@@ -17603,7 +17676,7 @@ class RecombTab(ttk.Frame):
             last = st["kind"] == "combine" and st["final"]
             head = "Last step" if last else f"Step {n}"
             if st["kind"] == "bench":
-                out.append((f"{head}: At the crafting bench, add the same spare crafted {st['adds']} to "
+                out.append((f"{head}: At the crafting bench, add a spare crafted {st['adds']} to "
                             f"{k(st['times'])} of your {st['onto']}.", ""))
                 out.append(("   (Result: " + st["piece"] + ")", "m"))
             else:
@@ -17614,14 +17687,23 @@ class RecombTab(ttk.Frame):
                 else:
                     out.append((f"   It works {st['p'] * 100:.0f}% of the time, so do this about {k(st['times'])} times "
                                 f"to get {k(st['times'] * st['p'])} of {st['makes']}.", "m"))
+                if st.get("spare_kept", 0) > 0.005:
+                    out.append((f"   About {st['spare_kept'] * 100:.0f}% of the good results still have the spare "
+                                "crafted mod: take it off at the crafting bench (Remove Crafted Mods, 1 Orb of "
+                                "Scouring).", "m"))
             out.append(("", ""))
         if r["crafts"] > 0:
-            out += [("What is a spare crafted mod? A crafted mod you add at the bench to BOTH items before combining, the "
-                     "same one on each. You do not want it on the result. It only improves the odds.", "m"),
-                    ("For example: to combine two wanted prefixes, craft \"+(15-25) to maximum Life\" (lowest tier) on both "
-                     "items. The chance to keep both wanted prefixes goes from about 4% to about 40%. For suffixes, use the "
-                     "same resistance on both, or \"Cannot be Exerted by Warcries\". Use the values your bench shows.", "g"),
+            out += [("What is a spare crafted mod? A crafted mod you add at the bench to ONE of the two items before "
+                     "combining. You do not want it on the result. It only improves the odds: since patch 3.30.0e bench "
+                     "crafts count as exclusive, so it takes one slot of that side's pool.", "m"),
+                    (f"For example, with two wanted prefixes of weight 1000: craft a cheap prefix on one of the items "
+                     f"and the chance to keep both goes from about 4% to about {recomb_one_craft_odds() * 100:.0f}% "
+                     "(worked out from the community rules, not measured after 3.30.0e; the steps above use your "
+                     "weights). Crafting it on both items is no better than on one, and costs an extra craft.", "g"),
                     ("", "")]
+        if r.get("removals", 0) > 0.05:
+            out.append((f"Taking spare mods off results: about {k(r['removals'])} Orb(s) of Scouring in total, not "
+                        "counted in the cost above.", "m"))
         out.append(("Does not include gold, dust, or getting the single-modifier items.", "m"))
         return out
 
@@ -17667,9 +17749,15 @@ class RecombTab(ttk.Frame):
             parents = {m["item"] for m in want}
             if len(wk) == 2 and pool == 2 and len(parents) == 2:
                 tips.append(("r", f"1 + 1 -> 2 {nm} is now about 4% (it was about 33% before 3.30)."))
-                tips.append(("g", f"  Crafted doubling: put the same safe crafted modifier on both items and the pool "
-                                  f"becomes 4 with one slot wasted, about {recomb_doubling_odds() * 100:.3g}% by this model "
-                                  "(the testers saw about 40% over 73 combines)."))
+                if any(m.get("excl") for m in mods if m["want"]):
+                    tips.append(("m", "  A wanted mod is exclusive, and a spare crafted mod is exclusive too: it "
+                                      "would compete with it, so keep spares out of any combine that holds it."))
+                else:
+                    tips.append(("g", f"  A spare crafted mod on ONE of the two items makes the pool 3: about "
+                                      f"{recomb_one_craft_odds(want[0]['w'], want[1]['w']) * 100:.0f}% with these "
+                                      "weights (worked out from the community rules, not measured after 3.30.0e). "
+                                      "The same crafted mod on BOTH items is no better than on one, and costs an "
+                                      "extra craft."))
             if len(wk) == 3 and pool == 3:
                 tips.append(("r", f"3 total {nm} hoping to keep all 3 is about 6%. Do not combine at 3 total."))
             if pool >= 4 and len(wk) >= 2:
@@ -17687,11 +17775,12 @@ class RecombTab(ttk.Frame):
             out.append(("What to do", "h"))
             out += [(t, tag) for tag, t in tips]
         out.append(("", ""))
-        out.append(("Safe crafted mods to double (they add to the pool). Armour and jewellery: lowest-tier +15-25 maximum "
-                    "life (prefix), one attribute or one resistance doubled (suffix), Warcries cannot be exerted "
-                    "(suffix), and the 3.30 \"1/2 prefix / suffix can't be changed\" metamods. Weapons: only the 3.30 "
-                    "1/2 metamods, which costs more because other crafted weapon mods are exclusive. Expect these "
-                    "tricks to be patched. Source: community testing on 3.30.0e, not confirmed by this app.", "m"))
+        out.append(("Crafted mods: since patch 3.30.0e (November 2026) bench crafts count as exclusive in the "
+                    "Recombinator (the patch fixed the ones that didn't: the lowest life craft, single attribute and "
+                    "resistance crafts, Warcries cannot be exerted and the 1/2-lock metamods used to add to the pool). "
+                    "Doubling a crafted mod on both items is no longer worth it. Sources: patch 3.30.0e notes; "
+                    "r/pathofexile \"3.30 Recombinator Updated Odds/Strategies\" (Sage72 / Prohibited Library data).",
+                    "m"))
         return out
 
 
