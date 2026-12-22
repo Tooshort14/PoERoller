@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import chaos_map_ui as m
 import poe1_build as PB
 import poe1_pobcraft as PC
+import re
 
 ok = True
 def check(name, got, want):
@@ -169,6 +170,107 @@ check("body: fractured fire res matched", "FireResistance|S|0" in keys, True)
 check("body: nothing left over", left, [])
 check("body: three prefixes", sum(1 for k in keys if "|P|" in k), 3)
 
+# --- every number of a line counts. Ring lightning (3.30.0.6): T1 Adds (3-7) to (68-72), T4 Adds (1-4) to (40-43):
+# "Adds 4 to 40" is T4 even though its first number fits T1
+def one(base, lines, slot="Ring 1"):
+    it = PC.PobItem(slot, "Rarity: RARE\nX\n%s\nItem Level: 86\nImplicits: 0\n%s" % (base, "\n".join(lines)))
+    ms, left = PC.match_item(it, PC.families(pools, *PC.find_base(it, index)[:2]))
+    return {mt.key: (mt.tier, mt.above) for mt in ms}, left
+check("two-number line: tier from both numbers", one("Two-Stone Ring", ["Adds 4 to 40 Lightning Damage to Attacks"])[0],
+      {"LightningDamage|P|0": (4, False)})
+check("two-number line: over the best tier's top", one("Two-Stone Ring", ["Adds 7 to 75 Lightning Damage to Attacks"])[0],
+      {"LightningDamage|P|0": (1, True)})
+# Glorious Plate: the armour/life hybrid T1 +(97-144) Armour / +(34-38) Life, T2 +(49-96) / +(29-33). A hybrid's own
+# lines that point at different tiers give the worse one, whatever order the lines are read in
+check("hybrid: the worse tier of its own lines", one("Glorious Plate", ["+120 to Armour", "+30 to maximum Life"], "Body Armour")[0],
+      {"BaseLocalDefencesAndLife#1|P|0": (2, False)})
+# Both lines summed: flat armour T1 (401-500) + the hybrid, flat life (T1 175-189, T2 160-174) + the hybrid. +640
+# armour needs the hybrid at T1 (500 + 96 is too little), so the life line is 200 - (34-38) = 162-166: flat life T2,
+# nothing over the top (before, the hybrid was taken at its worst tier and life came out T1 'above')
+check("summed lines: tiers worked out together", one("Glorious Plate", ["+640 to Armour", "+200 to maximum Life"], "Body Armour")[0],
+      {"BaseLocalDefences#3|P|0": (1, False), "BaseLocalDefencesAndLife#1|P|0": (1, False), "IncreasedLife|P|0": (2, False)})
+# +600 armour / +200 life: two single mods would both be over their top; the three-mod set fits every roll and wins
+check("a set that fits every roll beats a smaller one over the top",
+      one("Glorious Plate", ["+600 to Armour", "+200 to maximum Life"], "Body Armour")[0],
+      {"BaseLocalDefences#3|P|0": (1, False), "BaseLocalDefencesAndLife#1|P|0": (1, False), "IncreasedLife|P|0": (2, False)})
+
+# nearly tied summed readings are marked as a best guess: +450 armour / +200 life fits flat armour T1 + hybrid T4 +
+# flat life T1 about as well as T2 + T2 + T2 (numbers review: 28.6% vs 28.0%); +640 / +200 fits one way only
+def guesses(lines):
+    it = PC.PobItem("Body Armour", "Rarity: RARE\nX\nGlorious Plate\nItem Level: 86\nImplicits: 0\n" + "\n".join(lines))
+    return sorted((mt.key, mt.guess) for mt in PC.match_item(it, PC.families(pools, *PC.find_base(it, index)[:2]))[0])
+check("a near tie is a guess", all(g for _k, g in guesses(["+450 to Armour", "+200 to maximum Life"])), True)
+check("one way to read it is no guess", any(g for _k, g in guesses(["+640 to Armour", "+200 to maximum Life"])), False)
+check("a guess shows a question mark", PC.tier_label(PC.Match(PC.families(pools, *PC.find_base(PC.PobItem(
+    "Body Armour", "Rarity: RARE\nX\nGlorious Plate\nImplicits: 0"), index)[:2])[0], 2, [], guess=True)), "T2?")
+# three mods adding into one line: the odds count every way the rolls add up (here 1 + 1 + 1 ways of 3 = 1 in 27...)
+check("odds of three rolls adding up", round(PC._line_odds([(1, 3), (1, 3), (1, 3)], 3), 6), round(1 / 27, 6))
+check("odds of three rolls adding up, middle", round(PC._line_odds([(1, 3), (1, 3), (1, 3)], 6), 6), round(7 / 27, 6))
+check("odds of two rolls adding up (1+11, 2+10 of 9 pairs)", round(PC._line_odds([(1, 3), (10, 12)], 12), 6), round(2 / 9, 6))
+
+# a number under every tier's lowest roll (ring life starts at +3): kept at the lowest tier and warned about
+low_it = PC.PobItem("Ring 1", "Rarity: RARE\nX\nTwo-Stone Ring\nItem Level: 86\nImplicits: 0\n+1 to maximum Life")
+low_ms, low_left = PC.match_item(low_it, PC.families(pools, *PC.find_base(low_it, index)[:2]))
+check("under the lowest roll: flagged", [(mt.key, mt.below) for mt in low_ms], [("IncreasedLife|P|0", True)])
+check("under the lowest roll: warned", any("under the lowest tier" in x for x in PC.warnings(low_it, low_ms, low_left)), True)
+
+check("tier labels", [PC.tier_label(mt) for mt in low_ms] + [PC.tier_label(PC.Match(low_ms[0].fam, 1, [], above=True))],
+      ["T%d (under)" % len(low_ms[0].fam.tiers), "T1 (above)"])
+
+# --- an item copied in the game (Ctrl+Alt+C shows each roll's range after it, and a { header } per mod)
+GAME = """Item Class: Rings
+Rarity: Rare
+Vortex Loop
+Two-Stone Ring
+--------
+Requirements:
+Level: 64
+--------
+Item Level: 84
+--------
+{ Implicit Modifier \u2014 Elemental, Fire, Cold, Resistance }
++14(12-16)% to Fire and Cold Resistances (implicit)
+--------
+{ Prefix Modifier "Rotund" (Tier: 2) \u2014 Life }
++87(85-99) to maximum Life
+{ Prefix Modifier "Thundering" (Tier: 4) \u2014 Damage, Elemental, Lightning, Attack }
+Adds 4(1-4) to 40(40-43) Lightning Damage to Attacks
+{ Fractured Suffix Modifier "of the Thunderhead" (Tier: 2) \u2014 Elemental, Lightning, Resistance }
++44(42-45)% to Lightning Resistance (fractured)
+{ Master Crafted Suffix Modifier "of Craft" \u2014 Elemental, Cold, Resistance }
++28(26-30)% to Cold Resistance (crafted)
+--------
+Shaper Item
+--------
+Corrupted"""
+gi = PC.game_item(GAME)
+check("game copy: name, base, level, influence, corrupted", (gi.rarity, gi.name, gi.base, gi.ilvl, gi.influences, gi.corrupted),
+      ("rare", "Vortex Loop", "Two-Stone Ring", 84, {1}, True))
+check("game copy: implicit apart, ranges dropped", gi.implicits, [("+14% to Fire and Cold Resistances", {"implicit"})])
+check("game copy: mods with their flags", gi.mods, [("+87 to maximum Life", set()), ("Adds 4 to 40 Lightning Damage to Attacks", set()),
+                                                    ("+44% to Lightning Resistance", {"fractured"}),
+                                                    ("+28% to Cold Resistance", {"crafted"})])
+g_ms, g_left = PC.match_item(gi, PC.families(pools, *PC.find_base(gi, index)[:2], gi.influences))
+check("game copy: tiers read like a build's", sorted((mt.key, mt.tier) for mt in g_ms),
+      [("IncreasedLife|P|0", 2), ("LightningDamage|P|0", 4), ("LightningResistance|S|0", 2)])
+plain = PC.game_item("Rarity: Magic\nVirile Coral Ring of the Whelpling\n--------\nItem Level: 70\n--------\n+25 to maximum Life\n+5 to Dexterity")
+check("game copy: a magic item's base is found in its name", (plain.rarity, plain.ilvl, len(plain.mods), PC.find_base(plain, index)[2]),
+      ("magic", 70, 2, "Coral Ring"))
+
+# --- a floor is a value: "maximum life" T1 only on Glorious Plate means flat life's T1 (175-189), so the armour/life
+# hybrid (+34-38 life at best) can't meet it; T12 (10-24) lets every hybrid tier in (its life starts at 18)
+gp = PC.PobItem("Body Armour", "Rarity: RARE\nX\nGlorious Plate\nImplicits: 0")
+gp_f = {f.key: f for f in PC.families(pools, *PC.find_base(gp, index)[:2])}
+lifes = {k_: gp_f[k_] for k_ in ("IncreasedLife|P|0", "BaseLocalDefencesAndLife#1|P|0")}
+rx_life = re.compile("maximum life", re.I)
+check("value floor T1: flat life T1 only, the hybrid none", PC.value_floor(lifes, 1, rx_life),
+      {"IncreasedLife|P|0": {1}, "BaseLocalDefencesAndLife#1|P|0": set()})
+check("value floor T12: every hybrid tier reaches 10", PC.value_floor(lifes, 12, rx_life)["BaseLocalDefencesAndLife#1|P|0"],
+      {1, 2, 3, 4})
+check("value floor: a mod the term finds in another unit keeps tier numbers",
+      PC.value_floor({"IncreasedLife|P|0": gp_f["IncreasedLife|P|0"], "x": gp_f["DefencesPercent#6|P|0"]}, 2,
+                     re.compile("life|armour", re.I))["x"], {1, 2})
+
 # --- item level from tier floors: the build's tiers, then a floor of T1 on the ring's life (item level 44)
 ci, vi, _b = PC.find_base(ring, index)
 ms, _l = PC.match_item(ring, PC.families(pools, ci, vi, ring.influences))
@@ -234,6 +336,17 @@ def hits2(term):
     rx = re.compile(term, re.I)
     return {i for i, lab in enumerate(labels2) if rx.search(lab)}
 check("terms: 'lightning resistance' before 'to lightning'", PC.pick_term(labels2[0], {0}, hits2), "lightning resistance")
+# labels that only differ by their numbers: the whole label (numbers and all) is tried after the words, and when
+# no term finds one mod alone, the closest term (fewest other mods) is offered with what else it finds
+labels3 = ["(26-27)% increased Attack Speed", "(20-21)% increased Attack Speed", "(20-21)% increased Attack Speed",
+           "(17-19)% increased Cast Speed"]
+def hits3(term):
+    rx = re.compile(term, re.I)
+    return {i for i, lab in enumerate(labels3) if rx.search(lab)}
+check("term: the whole label when only the numbers tell it apart", PC.pick_term(labels3[0], {0}, hits3) is not None
+      and hits3(PC.pick_term(labels3[0], {0}, hits3)) == {0}, True)
+check("closest term: none alone, so the fewest others", PC.closest_term(labels3[1], {1}, hits3)[1], {1, 2})
+check("closest term: none at all", PC.closest_term("Nothing like it", {1}, hits3), (None, set()))
 body_ms = PC.match_item(body, PC.families(pools, *PC.find_base(body, index)[:2]))[0]
 life_m = next(mt for mt in body_ms if mt.key == "IncreasedLife|P|0")
 check("a summed line is marked shared", life_m.shared, {"+215 to maximum Life"})

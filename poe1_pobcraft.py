@@ -173,6 +173,39 @@ class PobItem:
         return [(t, f) for t, f in self.mods if "crafted" in f]
 
 
+_GAME_RANGE = re.compile(r"(\d)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)")
+_GAME_PROP = re.compile(r"^[A-Za-z][A-Za-z '\-]*:(\s|$)")
+_GAME_HEAD = ("searing exarch item", "eater of worlds item", "synthesised item") + tuple(_INFL_LINE)
+
+
+def game_item(text, slot=""):
+    """A PobItem from an item copied in the game (Ctrl+C, or Ctrl+Alt+C with its { mod headers } and each roll's
+    range after it), read the same way as a build's item so its mods get the same tiers."""
+    lines = [ln.strip() for ln in str(text or "").replace("\r", "").split("\n")]
+    lines = [ln for ln in lines if ln and not ln.lower().startswith("item class:")]
+    rarity = ""
+    if lines and lines[0].lower().startswith("rarity:"):
+        rarity = lines.pop(0).split(":", 1)[1].strip()
+    names = []
+    while lines and not lines[0].startswith("--"):
+        names.append(lines.pop(0))
+    head, body = [], []
+    for ln in lines:
+        low = ln.lower()
+        if ln.startswith("--") or (ln.startswith("{") and ln.endswith("}")):
+            continue
+        if low.startswith(("item level:", "quality:")):
+            head.append(ln.replace("(augmented)", "").strip())
+        elif low in _GAME_HEAD:
+            head.append(ln)
+        elif low in ("corrupted", "mirrored", "split", "unidentified"):
+            body.append(ln)
+        elif not _GAME_PROP.match(ln):
+            body.append(_GAME_RANGE.sub(r"\1", ln))
+    pob = "\n".join([f"Rarity: {rarity.upper()}"] + names[:2] + head + ["Implicits: 0"] + body)
+    return PobItem(slot, pob)
+
+
 def _int(line):
     m = _NUM.search(line)
     return int(float(m.group(0))) if m else None
@@ -288,8 +321,8 @@ def find_base(item, index):
 # ------------------------------------------------------------------------------------------------- mods -> tiers
 class Fam:
     """One modifier of the pool on one base type: its tiers best first, each (mod id, item level, weight,
-    [(template, lowest, highest)]). Tiers this base can't roll are left out, so T1 is this base's best tier, as
-    in the planner. A tier with no text in the data keeps its place (no parts)."""
+    [(template, [(lowest, highest) of each number])]). Tiers this base can't roll are left out, so T1 is this
+    base's best tier, as in the planner. A tier with no text in the data keeps its place (no parts)."""
 
     def __init__(self, entry, texts, vi):
         g, side, infl, _tg, tiers, _nm, _names, *x = entry
@@ -304,30 +337,37 @@ class Fam:
             w = ws[vi] if vi < len(ws) else 0
             if w <= 0:
                 continue
-            parts = []
-            for p in (text or "").split(" / "):
-                if not p.strip():
-                    continue
-                sl = slots(p)
-                lo, hi = sl[0] if sl else (0.0, 0.0)
-                parts.append((template(p), lo, hi))
+            parts = [(template(p), tuple(slots(p))) for p in (text or "").split(" / ") if p.strip()]
             self.tiers.append((mid, lvl, w, parts))
         known = [t[3] for t in self.tiers if t[3]]
-        self.temps = frozenset(tp for tp, _lo, _hi in known[0]) if known else frozenset()
+        self.temps = frozenset(tp for tp, _sl in known[0]) if known else frozenset()
+
+    def ranges(self, temp, tier):
+        """[(lowest, highest)] of each number of one of its lines at a tier (T1 = 1); [] when the data has no text."""
+        if not 0 < tier <= len(self.tiers):
+            return []
+        return list(next((sl for t, sl in self.tiers[tier - 1][3] if t == temp), ()))
 
     def span(self, temp):
-        """(lowest, highest) value any tier gives this line."""
-        vals = [(lo, hi) for _m, _l, _w, parts in self.tiers for t, lo, hi in parts if t == temp]
-        return (min(v[0] for v in vals), max(v[1] for v in vals)) if vals else (0.0, 0.0)
+        """[(lowest, highest)] of each number of one of its lines over every tier."""
+        rs = [sl for _m, _l, _w, parts in self.tiers for t, sl in parts if t == temp and sl]
+        if not rs:
+            return []
+        n = min(len(r) for r in rs)
+        return [(min(r[j][0] for r in rs), max(r[j][1] for r in rs)) for j in range(n)]
 
-    def tier_of(self, temp, value):
-        """(tier number, above the best tier's highest roll) for a value of one of its lines."""
-        best = next((p for _m, _l, _w, parts in self.tiers for p in parts if p[0] == temp), None)
-        for i, (_m, _l, _w, parts) in enumerate(self.tiers):
-            lo = next((p[1] for p in parts if p[0] == temp), None)
-            if lo is not None and value >= lo - 1e-6:
-                return i + 1, bool(best) and i == 0 and value > best[2] + 1e-6
-        return len(self.tiers), False
+    def tier_of(self, temp, vals):
+        """(tier number, above the best tier's highest roll) for the numbers of one of its lines. Each number gives
+        the best tier whose lowest roll it reaches, and the line takes the worst of them: 'Adds 4 to 40' is the tier
+        that starts at 40 or less, though 4 would fit the best tier."""
+        vals = list(vals) if isinstance(vals, (list, tuple)) else [vals]
+        tier = 1
+        for j, v in enumerate(vals):
+            t = next((i for i in range(1, len(self.tiers) + 1)
+                      if j < len(self.ranges(temp, i)) and v >= self.ranges(temp, i)[j][0] - 1e-6), len(self.tiers))
+            tier = max(tier, t)
+        top = self.ranges(temp, 1)
+        return tier, tier == 1 and any(j < len(top) and v > top[j][1] + 1e-6 for j, v in enumerate(vals))
 
     def level(self, tier):
         return self.tiers[tier - 1][1] if 0 < tier <= len(self.tiers) else 0
@@ -341,8 +381,10 @@ class Fam:
 
 
 class Match:
-    def __init__(self, fam, tier, lines, above=False, flags=(), shared=()):
+    def __init__(self, fam, tier, lines, above=False, flags=(), shared=(), below=False, guess=False):
         self.fam, self.tier, self.lines, self.above = fam, tier, lines, above
+        self.below = below                 # a number under this mod's lowest roll: maybe another mod (essence...)
+        self.guess = guess                 # a summed line that another split of tiers fits about as well
         self.flags = set(flags)
         self.shared = set(shared)          # lines that add this mod and another one together (the game sums them)
 
@@ -378,8 +420,7 @@ def match_item(item, fams, cap=3):
     for text, flags in item.mods:
         if "crafted" in flags:
             continue
-        vals = [float(x) for x in _NUM.findall(text)]
-        lines.append((template(text), vals[0] if vals else 0.0, text, flags))
+        lines.append((template(text), tuple(float(x) for x in _NUM.findall(text)), text, flags))
     if item.mod_ids:
         by_id = {}
         for f in fams:
@@ -397,9 +438,10 @@ def match_item(item, fams, cap=3):
     temps = {}
     for t, v, text, flags in lines:
         temps.setdefault(t, []).append((v, text, flags))
-    cands = [f for f in fams if f.temps <= set(temps)]
-    best = None
-    for n in range(1, min(len(cands), 2 * cap) + 1):
+    cands = sorted((f for f in fams if f.temps <= set(temps)), key=lambda f: f.key)
+    best, limit, n = None, min(len(cands), 2 * cap), 0
+    while n < limit:
+        n += 1
         for combo in itertools.combinations(cands, n):
             got = _assign(combo, temps, cap)
             if got is None:
@@ -408,46 +450,121 @@ def match_item(item, fams, cap=3):
             if best is None or score < best[0]:
                 best = (score, combo, got[1])
         if best and best[0][0] == 0:
-            break
+            if best[0][1] == 0:
+                break
+            # every line explained but some over the top: a set with one more mod per such line may fit them
+            limit = min(limit, best[0][2] + best[0][1])
     out, used = [], set()
     if best:
         combo, assign = best[1], best[2]
+        tiers = _tiers(combo, assign)
         for f in combo:
-            mine = assign[f]                       # template -> (value, text, flags, shared with)
-            own = [t for t in f.temps if not mine[t][3]] or sorted(f.temps)
-            t0 = own[0]
-            v, _text, _fl, others = mine[t0]
-            tier, above = f.tier_of(t0, v)
-            if others:                             # the line adds up several mods: take off what the others give
-                lo_o = hi_o = 0.0
-                for g in others:
-                    gt = [t for t in g.temps if not assign[g][t][3]]
-                    gtier = g.tier_of(gt[0], assign[g][gt[0]][0])[0] if gt else len(g.tiers)
-                    lo, hi = _tier_range(g, t0, gtier)
-                    lo_o, hi_o = lo_o + lo, hi_o + hi
-                tier, _a = f.tier_of(t0, v - (lo_o + hi_o) / 2)
-                top = _tier_range(f, t0, 1)[1]
-                above = v - hi_o > top + 1e-6
-            ls = [mine[t][1] for t in f.temps]
+            mine = assign[f]                       # template -> (numbers, text, flags, shared with)
+            order = sorted(f.temps, key=lambda t: (item_index(item, mine[t][1]), t))
+            ls = [mine[t][1] for t in order]
             used |= set(ls)
-            fl = set().union(*[mine[t][2] for t in f.temps])
-            out.append(Match(f, tier, ls, above, fl, {mine[t][1] for t in f.temps if mine[t][3]}))
+            fl = set().union(*[mine[t][2] for t in order])
+            tier, above, below, guess = tiers[f]
+            out.append(Match(f, tier, ls, above, fl, {mine[t][1] for t in order if mine[t][3]}, below, guess))
     out.sort(key=lambda mt: (mt.side != "prefix", min(item_index(item, ln) for ln in mt.lines) if mt.lines else 99))
     return out, [ln[2] for ln in lines if ln[2] not in used]
 
 
-def _tier_range(f, temp, tier):
-    parts = f.tiers[max(0, min(tier, len(f.tiers)) - 1)][3]
-    return next(((lo, hi) for t, lo, hi in parts if t == temp), (0.0, 0.0))
+def _ways(rs, x):
+    """How many ways whole-number rolls in the ranges rs add up to x."""
+    if len(rs) == 1:
+        return 1 if rs[0][0] <= x <= rs[0][1] else 0
+    if len(rs) == 2:
+        (a1, b1), (a2, b2) = rs
+        return max(0, min(b1, x - a2) - max(a1, x - b2) + 1)
+    a, b = rs[0]
+    return sum(_ways(rs[1:], x - v) for v in range(a, b + 1))
+
+
+def _line_odds(rs, x):
+    """The chance that mods rolling one number each in the ranges rs add up to exactly x: the ways their rolls add up
+    to x over all their rolls (decimal ranges count in steps of 0.01). 0 outside the summed range."""
+    if not rs or x < sum(r[0] for r in rs) - 1e-6 or x > sum(r[1] for r in rs) + 1e-6:
+        return 0.0
+    whole = all(float(v).is_integer() for r in rs for v in r) and float(x).is_integer()
+    k = 1 if whole else 100
+    R = [(round(a * k), round(b * k)) for a, b in rs]
+    total = 1
+    for a, b in R:
+        total *= b - a + 1
+    return _ways(R, round(x * k)) / total
+
+
+def _tiers(combo, assign):
+    """{fam: (tier, above its best tier's top, under its lowest roll, a guess)}. A mod whose lines are its own takes
+    the worst tier any of its numbers points at. Mods that add into one line (the game shows them summed) are worked
+    out together: every mix of their tiers is tried, and the one whose ranges add up to each line's numbers, with its
+    own lines too, and is the most likely by spawn weight and roll wins; when no mix fits, the closest one. When the
+    winner has less than 60% of the chance of every mix that fits, the tiers are a guess."""
+    group = {f: {f} for f in combo}
+    for f in combo:
+        for _v, _x, _fl, others in assign[f].values():
+            for g in others:
+                joined = group[f] | group[g]
+                for h in joined:
+                    group[h] = joined
+    out = {}
+    for f in combo:
+        if f in out:
+            continue
+        fams = sorted(group[f], key=lambda x: x.key)
+        if len(fams) == 1:
+            got = [f.tier_of(t, v) for t, (v, _x, _fl, _o) in sorted(assign[f].items())]
+            tier = max((t for t, _a in got), default=len(f.tiers))
+            low = any(any(j < len(sp) and x < sp[j][0] - 1e-6 for j, x in enumerate(v))
+                      for t, (v, _x, _fl, _o) in assign[f].items() for sp in [f.span(t)])
+            out[f] = (tier, tier == 1 and any(a for _t, a in got), low, False)
+            continue
+        lines = {}
+        for g in fams:
+            for t, (v, _x, _fl, _o) in assign[g].items():
+                lines.setdefault(t, (v, []))[1].append(g)
+        best, fits = None, 0.0
+        for pick in itertools.product(*[range(1, len(g.tiers) + 1) for g in fams]):
+            tier = dict(zip(fams, pick))
+            off, odds = 0.0, 1.0
+            for g in fams:
+                odds *= g.tiers[tier[g] - 1][2]          # spawn weight of each mod's tier
+            for t, (v, on) in lines.items():
+                rs = [g.ranges(t, tier[g]) for g in on]
+                for j, x in enumerate(v):
+                    rj = [r[j] for r in rs if j < len(r)]
+                    lo, hi = sum(a for a, _b in rj), sum(b for _a, b in rj)
+                    off += max(lo - x, x - hi, 0.0) / max(1.0, abs(x))
+                    odds *= _line_odds(rj, x) if rj else 0.0
+            score = (round(off, 9), -odds)
+            if not score[0]:
+                fits += odds
+            if best is None or score < best[0]:
+                best = (score, tier)
+        tier = best[1]
+        guess = not best[0][0] and fits > 0 and -best[0][1] / fits < 0.6
+        for g in fams:
+            over = under = False
+            for t, (v, on) in lines.items():
+                if g not in on:
+                    continue
+                rs = [h.ranges(t, tier[h]) for h in on]
+                sp = [h.span(t) for h in on]
+                for j, x in enumerate(v):
+                    over |= x > sum(r[j][1] for r in rs if j < len(r)) + 1e-6
+                    under |= x < sum(r[j][0] for r in sp if j < len(r)) - 1e-6
+            out[g] = (tier[g], tier[g] == 1 and over, under, guess)
+    return out
 
 
 def _assign(combo, temps, cap):
     """None if these modifiers can't all be on one item (each group once, at most `cap` prefixes and suffixes,
-    every value within what they can roll), else (lines left unexplained, {fam: {template: (value, text, flags,
-    [other fams adding to the same line])}}, values under the lowest roll, values over the highest roll). Several
-    lines with one pattern go one modifier each, biggest value to the one that rolls highest; one line with several
-    modifiers is their sum. A little over the top is allowed (catalyst quality on jewellery) but a set that needs
-    none of it wins; a value under the lowest tier counts as that modifier's lowest tier."""
+    every number within what they can roll), else (lines left unexplained, {fam: {template: (numbers, text, flags,
+    [other fams adding to the same line])}}, lines under the lowest roll, lines over the highest roll). Several
+    lines with one pattern go one modifier each, biggest numbers to the one that rolls highest; one line with
+    several modifiers is their sum. A little over the top is allowed (catalyst quality on jewellery) but a set that
+    needs none of it wins; a number under the lowest tier counts as that modifier's lowest tier."""
     if sum(1 for f in combo if f.side == "prefix") > cap or sum(1 for f in combo if f.side == "suffix") > cap:
         return None
     if len({f.excl for f in combo}) < len(combo):
@@ -460,28 +577,69 @@ def _assign(combo, temps, cap):
             continue
         if len(vals) == 1:
             v, text, fl = vals[0]
-            lo = sum(f.span(t)[0] for f in on)
-            hi = sum(f.span(t)[1] for f in on)
-            if v > hi * 1.25 + 1e-6:
+            sps = [f.span(t) for f in on]
+            lo = [sum(sp[j][0] for sp in sps if j < len(sp)) for j in range(len(v))]
+            hi = [sum(sp[j][1] for sp in sps if j < len(sp)) for j in range(len(v))]
+            if any(x > h * 1.25 + 1e-6 for x, h in zip(v, hi)):
                 return None
-            below += v < lo - 1e-6
-            above += v > hi + 1e-6
+            below += any(x < a - 1e-6 for x, a in zip(v, lo))
+            above += any(x > h + 1e-6 for x, h in zip(v, hi))
             for f in on:
                 out[f][t] = (v, text, fl, [g for g in on if g is not f])
             continue
         if len(on) > len(vals):
             return None
-        fs = sorted(on, key=lambda f: -f.span(t)[1])
-        vs = sorted(vals, key=lambda x: -x[0])
+        fs = sorted(on, key=lambda f: (-sum(h for _a, h in f.span(t)), f.key))
+        vs = sorted(vals, key=lambda x: -sum(x[0]))
         for f, (v, text, fl) in zip(fs, vs):
-            lo, hi = f.span(t)
-            if v > hi * 1.25 + 1e-6:
+            sp = f.span(t)
+            if any(x > h * 1.25 + 1e-6 for x, (_a, h) in zip(v, sp)):
                 return None
-            below += v < lo - 1e-6
-            above += v > hi + 1e-6
+            below += any(x < a - 1e-6 for x, (a, _h) in zip(v, sp))
+            above += any(x > h + 1e-6 for x, (_a, h) in zip(v, sp))
             out[f][t] = (v, text, fl, [])
         miss += len(vals) - len(on)
     return miss, out, below, above
+
+
+def _finds(rx, text):
+    """A planner term found in a line, as the planner tries it: the text, or its ranges as their low or high value."""
+    if rx.search(text):
+        return True
+    return any(rx.search(_RANGE.sub(lambda m, k=k: m.group(k), text)) for k in (1, 2))
+
+
+def value_floor(fams, k, rx):
+    """{name: accepted tier numbers} for a floor of Tk on a term that finds several mods ({name: Fam}). Tk means the
+    lowest roll of tier k of the mod that rolls highest on the line the term finds (body armour "maximum life" T1 =
+    flat life's 175), and a tier of another mod meets it when its own line starts at least that high (the
+    armour/life hybrid's 34-38 never does). A mod the term finds on another kind of line (another unit) keeps the
+    tier numbers T1 to Tk."""
+    out = {name: set(range(1, k + 1)) for name in fams}
+    lines = {}
+    for name, f in fams.items():
+        t1 = next((parts for _m, _l, _w, parts in f.tiers if parts), None)
+        text = next((f.text(i) for i in range(1, len(f.tiers) + 1) if f.text(i)), "")
+        j = next((j for j, part in enumerate(text.split(" / ")) if _finds(rx, part)), None)
+        if t1 and j is not None and j < len(t1):
+            lines[name] = t1[j][0]
+    if not lines:
+        return out
+
+    def low(f, temp, tier):
+        rs = f.ranges(temp, tier)
+        return sum(a for a, _b in rs) if rs else None
+
+    ref = max(lines, key=lambda n: sum(b for _a, b in fams[n].span(lines[n])))
+    temp, fr = lines[ref], fams[ref]
+    floor = low(fr, temp, max(1, min(k, len(fr.tiers))))
+    if floor is None:
+        return out
+    for name, f in fams.items():
+        if lines.get(name) == temp:
+            out[name] = {i for i in range(1, len(f.tiers) + 1)
+                         if low(f, temp, i) is not None and low(f, temp, i) >= floor - 1e-6}
+    return out
 
 
 def item_index(item, text):
@@ -497,6 +655,13 @@ def auto_ilvl(matches, floors, base_level=1):
         if lvl > best:
             best, why = lvl, mt
     return best, why
+
+
+def tier_label(mt):
+    """'T4', 'T4?' for a best guess (a summed line another split fits about as well), 'T1 (above)' when a number is
+    over the best tier's top, 'T13 (under)' when under every tier."""
+    return f"T{mt.tier}" + ("?" if getattr(mt, "guess", False) else "") + \
+        (" (above)" if mt.above else " (under)" if mt.below else "")
 
 
 def floor_label(k):
@@ -619,6 +784,15 @@ def warnings(item, matches, leftovers, base_implicits=None):
                else "a catalyst, a corruption or a newer patch's numbers")
         out.append(f"{len(high)} mod{'s' if len(high) != 1 else ''} rolled above the best tier ({why}): the plan "
                    "aims for T1.")
+    unsure = [mt for mt in matches if getattr(mt, "guess", False)]
+    if unsure:
+        out.append("Lines that add up several mods can be split more than one way: the tiers marked ? are the likeliest "
+                   "split, not the only one.")
+    low = [mt for mt in matches if mt.below]
+    if low:
+        out.append(f"{len(low)} mod{'s' if len(low) != 1 else ''} rolled under the lowest tier ("
+                   + ", ".join(short_name(mt.fam) for mt in low[:3]) + "): maybe an essence, veiled or older mod with "
+                   "its own numbers. The plan uses the lowest tier.")
     crafted = item.crafted
     for side in ("prefix", "suffix"):
         n = sum(1 for mt in matches if mt.side == side)
@@ -661,10 +835,10 @@ def _words(label):
     return [w for w in t.lower().split() if w]
 
 
-def pick_term(label, want, hits):
-    """The shortest quoted planner term that finds exactly the pool entries `want` (a set of entry indices) and no
-    other: hits(term) -> set of entry indices the planner's own matching gives. Tries runs of the label's words,
-    shortest first, then the same ending at the end of the line ('increased armour$'). None when nothing does."""
+def _term_candidates(label):
+    """Planner terms for a pool label, best first: runs of its words, shortest first ('lightning resistance' reads
+    better than 'to lightning'), the last run also tied to the end of the line ('increased armour$'), then the whole
+    label with its numbers, then that tied to both ends."""
     words = _words(label)
     stop = {"to", "of", "the", "and", "a", "an", "with", "on", "for", "per", "while", "by", "you", "your"}
     seen = set()
@@ -672,16 +846,41 @@ def pick_term(label, want, hits):
         runs = []
         for start in range(0, len(words) - size + 1):
             run = words[start:start + size]
-            edge = (run[0] in stop) + (run[-1] in stop)        # 'lightning resistance' reads better than 'to lightning'
+            edge = (run[0] in stop) + (run[-1] in stop)
             runs.append((edge, start, " ".join(run), start + size == len(words)))
         for _edge, _start, run, at_end in sorted(runs):
             for term in (run, run + "$") if at_end else (run,):
-                if term in seen or len(term) < 3:
-                    continue
-                seen.add(term)
-                try:
-                    if hits(term) == want:
-                        return term
-                except re.error:
-                    continue
+                if term not in seen and len(term) >= 3:
+                    seen.add(term)
+                    yield term
+    whole = re.escape(str(label or "").strip())
+    for term in (whole, "^" + whole + "$"):
+        if term and term not in seen:
+            seen.add(term)
+            yield term
+
+
+def pick_term(label, want, hits):
+    """The first planner term (see _term_candidates) that finds exactly the pool entries `want` (a set of entry
+    indices) and no other: hits(term) -> set of entry indices the planner's own matching gives. None when none does."""
+    for term in _term_candidates(label):
+        try:
+            if hits(term) == want:
+                return term
+        except re.error:
+            continue
     return None
+
+
+def closest_term(label, want, hits):
+    """(term, what it finds) for the term that finds every entry of `want` and the fewest others, when no term finds
+    them alone (two mods whose planner labels are the same); (None, set()) when no term finds them at all."""
+    best = (None, set())
+    for term in _term_candidates(label):
+        try:
+            got = hits(term)
+        except re.error:
+            continue
+        if want <= got and (best[0] is None or len(got) < len(best[1])):
+            best = (term, got)
+    return best
