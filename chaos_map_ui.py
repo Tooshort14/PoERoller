@@ -286,7 +286,7 @@ DEFAULTS = {
     "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_chaos": False, "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
-    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
+    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_floors": "{}", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
     "pl_ann_price": "", "pl_exa_price": "", "pl_inf_price": "",
     "pl_use_fossil": True, "pl_use_horti": True, "pl_use_essence": True, "pl_use_fracture": True,
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
@@ -16138,10 +16138,11 @@ def _ival(var, default):
         return default
 
 
-def plan_wants(regex, pool, label):
+def plan_wants(regex, pool, label, raws=None):
     """Turns a target regex into wanted stats for this pool. Each quoted term is one wanted stat; any mod whose text
     matches it satisfies it. A term starting with ! is a stat to avoid.
-    Returns (sets, avoid_groups, details, unmatched); details = [(term, [mod texts])]."""
+    Returns (sets, avoid_groups, details, unmatched); details = [(term, [mod texts])]. raws: a list that gets each
+    set's term, in the same order as sets."""
     terms, _raw = parse_terms(regex or "", craft_match_text)
     labels = [label(i) for i in range(pool.n)]
 
@@ -16160,9 +16161,36 @@ def plan_wants(regex, pool, label):
             avoid += [pool.entries[i][0] for i in hits]
         elif hits:
             sets.append([pool.entries[i][0] for i in hits])
+            if raws is not None:
+                raws.append(t.raw)
         else:
             unmatched.append(t.raw)
     return sets, sorted(set(avoid)), details, unmatched
+
+
+def plan_floors(text):
+    """{term: tier floor} from the saved JSON (1 = T1 only, 3 = T3 or better). Bad or missing JSON = no floors."""
+    try:
+        d = json.loads(text or "{}")
+        return {str(k): int(v) for k, v in d.items() if int(v) >= 1} if isinstance(d, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def plan_want_tiers(sets, raws, floors):
+    """{group: accepted tier numbers or None (any tier)} for the planner's wanted stats. A term with a floor of k
+    accepts T1 to Tk of every mod it matches (a floor, never a ceiling). A mod two terms match takes the looser one."""
+    want = {}
+    for i, groups in enumerate(sets):
+        k = floors.get(raws[i]) if i < len(raws) else None
+        for g in groups:
+            if g in want and (want[g] is None or k is None):
+                want[g] = None
+            elif k:
+                want[g] = set(range(1, max(k, max(want[g]) if want.get(g) else 0) + 1))
+            else:
+                want[g] = None
+    return want
 
 
 def essence_fixed(model, cn, ci, vi):
@@ -16209,11 +16237,12 @@ def run_plan(j, progress=None):
         a = dict(craft=craft, tag=None, fixed=None, max_p=mp, max_s=ms, infl_item=tuple(j.get("infl") or ()),
                  trials=40000, min_trials=6000,
                  rel_err=0.08, time_cap=0.08, k_dist=kd)
+        tiers = j.get("want") or {}
         if S is None:
-            a.update(want={g: None for s_ in j["sets"] for g in s_}, want_any=j["sets"], need=j["need"],
+            a.update(want={g: tiers.get(g) for s_ in j["sets"] for g in s_}, want_any=j["sets"], need=j["need"],
                      avoid=j["avoid"], have=[])
         else:
-            a.update(want={S: None}, need=1, avoid=[], have=[])
+            a.update(want={S: tiers.get(S)}, need=1, avoid=[], have=[])
         a.update(kw)
         if fixed_frac and "fracture" not in a:
             a["fracture"] = fixed_frac
@@ -17724,6 +17753,7 @@ class BaseCombo(SearchCombo):
 # ---------------------------------------------------------------------------------------------------------------
 import poe1_trade as TR
 import poe1_build as PB
+import poe1_pobcraft as PCB
 
 BUILD_FILE = os.path.join(DATA_DIR, "build_code.txt")
 
@@ -20046,6 +20076,9 @@ class PlannerTab(ttk.Frame):
         ttk.Entry(f2, textvariable=v["pl_regex"]).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         self.parse_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=760, justify="left")
         self.parse_lbl.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.floor_f = ttk.Frame(f2, style="Card.TFrame")       # one tier floor per wanted stat
+        self.floor_f.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self._floor_sig = None
         # ---- item picture
         c3, f3 = app._card(root, "YOUR ITEM (OPTIONAL)")
         c3.grid(row=4, column=0, sticky="ew", pady=(0, 12))
@@ -20239,7 +20272,8 @@ class PlannerTab(ttk.Frame):
     def _plan_sig(self):
         v = self.vars
         return (v["pl_regex"].get(), self.cls_var.get(), self.base_cb.current(), str(v["pl_ilvl"].get()),
-                str(v["pl_need"].get()), tuple(self.have), self.frac_group, tuple(sorted(self._infl())))
+                str(v["pl_need"].get()), tuple(self.have), self.frac_group, tuple(sorted(self._infl())),
+                v["pl_floors"].get())
 
     def _auto_plan_later(self, ms=1500):
         if not self.vars["auto_plan"].get():
@@ -20301,12 +20335,17 @@ class PlannerTab(ttk.Frame):
     def _reparse(self):
         self._auto_plan_later()
         try:
-            pool, label, _cn, _vi = self._state()
+            pool, label, _cn, vi = self._state()
             self._fill_frac(pool, label)
-            sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
+            raws = []
+            sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label, raws)
         except Exception as e:
             self.parse_lbl.config(text=f"Could not read the regex: {e}")
             return
+        try:
+            self._fill_floors(sets, raws, vi)
+        except Exception:
+            pass
         if not details:
             self.parse_lbl.config(text="No stats yet.")
             return
@@ -20319,6 +20358,58 @@ class PlannerTab(ttk.Frame):
             else:
                 parts.append(f"{raw}: nothing on this item type matches")
         self.parse_lbl.config(text="; ".join(parts))
+
+    # ---------- tier floors ----------
+    def _tier_levels(self, group, vi):
+        """Item level of each tier of one modifier on this base type, best tier first ([] when unknown)."""
+        for g, _side, _infl, _tg, tiers, *_x in horti_data()["c"][str(self._ci())]["m"]:
+            if g == group:
+                return [lvl for lvl, ws in tiers if vi < len(ws) and ws[vi] > 0]
+        return []
+
+    def _fill_floors(self, sets, raws, vi):
+        """One drop-down per wanted stat: Any tier, T1 only, T2 or better... (a floor: better tiers always count)."""
+        floors = plan_floors(self.vars["pl_floors"].get())
+        try:
+            ilvl = int(self.vars["pl_ilvl"].get())
+        except (ValueError, tk.TclError):
+            ilvl = 84
+        rows = []
+        for groups, raw in zip(sets, raws):
+            levels = [self._tier_levels(g, vi) for g in groups]
+            n = max((len(lv) for lv in levels), default=0)
+            rows.append((raw, n, levels))
+        sig = (tuple((r, n) for r, n, _l in rows), tuple(sorted(floors.items())), ilvl, vi, self._ci())
+        if sig == self._floor_sig:
+            return
+        self._floor_sig = sig
+        for w in self.floor_f.winfo_children():
+            w.destroy()
+        if not rows or not any(n > 1 for _r, n, _l in rows):
+            return
+        ttk.Label(self.floor_f, text="Tier wanted (T1 is the best tier on this base):", style="Muted.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w")
+        for i, (raw, n, levels) in enumerate(rows, 1):
+            opts = ["Any tier"] + [PCB.floor_label(k) for k in range(1, n + 1)]
+            k = floors.get(raw)
+            var = tk.StringVar(value=PCB.floor_label(k) if k and k <= n else "Any tier")
+            ttk.Label(self.floor_f, text=f'"{raw}"').grid(row=i, column=0, sticky="w", padx=(0, 8))
+            cb = ttk.Combobox(self.floor_f, values=opts, textvariable=var, state="readonly", width=14)
+            cb.grid(row=i, column=1, sticky="w", pady=1)
+            cb.bind("<<ComboboxSelected>>", lambda e, r=raw, vv=var, o=opts: self._set_floor(r, o.index(vv.get())))
+            need = max((lv[k - 1] for lv in levels if k and len(lv) >= k), default=0) if k else 0
+            if need > ilvl:
+                ttk.Label(self.floor_f, text=f"needs item level {need} (yours is {ilvl})", foreground=RED,
+                          style="Muted.TLabel").grid(row=i, column=2, sticky="w", padx=(8, 0))
+
+    def _set_floor(self, raw, k):
+        floors = plan_floors(self.vars["pl_floors"].get())
+        if k:
+            floors[raw] = int(k)
+        else:
+            floors.pop(raw, None)
+        self.vars["pl_floors"].set(json.dumps(floors))
+        self._reparse()
 
     # ---------- the item ----------
     def _ctrl_v(self, event=None):
@@ -20466,8 +20557,9 @@ class PlannerTab(ttk.Frame):
         if self._busy:
             return
         pool, label, cn, vi = self._state()
-        sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label)
-        self._details = details
+        raws = []
+        sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label, raws)
+        self._details, self._set_raws = details, raws
         self._best_exp = None
         if not self.vars["pl_regex"].get().strip():
             self.big.config(text="Type the stats you want")
@@ -20538,8 +20630,10 @@ class PlannerTab(ttk.Frame):
         base = _num(v["pl_base_cost"]) or 0.0
         d = horti_data()["c"][str(self._ci())]
         have = [] if getattr(self, "_scratch", False) else [g for g in self.have if g in pool.by_group]
-        want = {g: None for s_ in sets for g in s_}
+        floors = plan_floors(v["pl_floors"].get())
+        want = plan_want_tiers(sets, getattr(self, "_set_raws", []), floors)
         job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need,
+                   floors={r: floors[r] for r in getattr(self, "_set_raws", []) if r in floors},
                    have=have, frac=(None if getattr(self, "_scratch", False) else
                                     (self.frac_group if (self.frac_group in pool.by_group or str(self.frac_group).startswith("VEILED:")) else None)),
                    kd=horti_k_dist(cn), mp=horti_max_affixes(cn)[0], ms=horti_max_affixes(cn)[1],
@@ -20674,6 +20768,9 @@ class PlannerTab(ttk.Frame):
         verb = {"Fossil": "Use fossils. ", "Chaos Orbs": "Just use Chaos Orbs. ", "Horticrafting": "Use Horticrafting: ",
                 "Essence": "Use the essence: ", "Fracture route": "", "Influence Exalt": "Use the influence orb: "}[best["cat"]]
         self.big.config(text=f"Your best bet: {verb}{best['title']}")
+        if job.get("floors"):
+            lines.append(("Aiming for: " + "; ".join(f'"{r}" {PCB.floor_label(k)}' for r, k in job["floors"].items())
+                          + ". Better tiers count too.", "m"))
         self._best_exp = best["exp"]
         self._best_title = f"{best['cat']}: {best['title']}"
         self._need = job.get("need")

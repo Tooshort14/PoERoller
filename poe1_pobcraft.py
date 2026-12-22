@@ -485,6 +485,93 @@ def floor_label(k):
     return "T1 only" if k == 1 else f"T{k} or better"
 
 
+# ------------------------------------------------------------------------- the item box (what the game would show)
+VIEWS = (("low", "Lowest rolls"), ("best", "Best rolls"), ("range", "Ranges"), ("build", "The build's item"))
+_DEF = {"AR": "Armour", "EV": "Evasion Rating", "ES": "Energy Shield", "Ward": "Ward"}
+_FLAT_DEF = {"AR": re.compile(r"^\+?(\d+(?:\.\d+)?) to Armour$", re.I),
+             "EV": re.compile(r"^\+?(\d+(?:\.\d+)?) to Evasion Rating$", re.I),
+             "ES": re.compile(r"^\+?(\d+(?:\.\d+)?) to maximum Energy Shield$", re.I),
+             "Ward": re.compile(r"^\+?(\d+(?:\.\d+)?) to Ward$", re.I)}
+_INC_DEF = re.compile(r"^(\d+(?:\.\d+)?)% increased (.+)$", re.I)
+_DEF_WORD = {"armour": "AR", "evasion": "EV", "evasion rating": "EV", "energy shield": "ES", "ward": "Ward"}
+
+
+def _g(v):
+    return f"{v:g}"
+
+
+def _fill(text, pick):
+    """Mod text with each '(lo-hi)' replaced by pick(index, lo, hi)."""
+    n = itertools.count()
+    return _RANGE.sub(lambda m: pick(next(n), float(m.group(1)), float(m.group(2))), text)
+
+
+def text_lines(wt, bt, view):
+    """Game lines from a worst and a best tier text with '(lo-hi)' ranges: 'low' = the worst tier's lowest roll,
+    'best' = the best tier's highest roll, 'range' = from one to the other."""
+    if view == "best":
+        text = _fill(bt, lambda i, lo, hi: _g(hi))
+    elif view == "range":
+        his = [float(m.group(2)) for m in _RANGE.finditer(bt)]
+        text = _fill(wt, lambda i, lo, hi: f"({_g(lo)}-{_g(his[i] if i < len(his) else hi)})"
+                     if (his[i] if i < len(his) else hi) != lo else _g(lo))
+    else:
+        text = _fill(wt, lambda i, lo, hi: _g(lo))
+    return [p.strip() for p in text.split(" / ") if p.strip()]
+
+
+def tier_lines(fam, floor, ilvl, view):
+    """One mod's lines for a floor ('T<floor> or better'; None = any tier) on an item of this level."""
+    k = len(fam.tiers) if not floor else max(1, min(int(floor), len(fam.tiers)))
+    ok = [i for i in range(k) if fam.tiers[i][1] <= ilvl and fam.tiers[i][3]]
+    worst, best = (ok[-1], ok[0]) if ok else (k - 1, k - 1)
+    wt, bt = fam.text(worst + 1), fam.text(best + 1)
+    return text_lines(wt, bt or wt, view) if wt else []
+
+
+def base_defences(short):
+    """{"AR"/"EV"/"ES"/"Ward": (lowest, highest)} from a base's short stats ('EV 353-388 \u00b7 ES 103-113')."""
+    out = {}
+    for m in re.finditer(r"\b(AR|EV|ES|Ward) (\d+)(?:-(\d+))?", short or ""):
+        lo = float(m.group(2))
+        out[m.group(1)] = (lo, float(m.group(3)) if m.group(3) else lo)
+    return out
+
+
+def defences(base_def, lines, quality=20):
+    """{"AR"/"EV"/"ES"/"Ward": (lowest, highest, changed by a mod)}: (base + flat) x (1 + (increased + quality)%),
+    rounded, for the defences the base has (they're local to the item)."""
+    flat = {k: 0.0 for k in base_def}
+    inc = {k: 0.0 for k in base_def}
+    for line in lines:
+        line = line.strip()
+        for k, rx in _FLAT_DEF.items():
+            m = rx.match(line)
+            if m and k in flat:
+                flat[k] += float(m.group(1))
+        m = _INC_DEF.match(line)
+        if m:
+            words = [w.strip().lower() for w in re.split(r", | and ", m.group(2))]
+            keys = [_DEF_WORD.get(w) for w in words]
+            if words and all(keys):
+                for k in keys:
+                    if k in inc:
+                        inc[k] += float(m.group(1))
+    out = {}
+    for k, (lo, hi) in base_def.items():
+        mult = 1 + (inc[k] + (quality or 0)) / 100
+        out[k] = (int((lo + flat[k]) * mult + 0.5), int((hi + flat[k]) * mult + 0.5), bool(flat[k] or inc[k]))
+    return out
+
+
+def defence_lines(base_def, mod_lines, quality=20):
+    """['Armour: 1200-1350'] for the box: every number is an estimate at this quality."""
+    out = []
+    for k, (lo, hi, _ch) in defences(base_def, mod_lines, quality).items():
+        out.append(f"{_DEF[k]}: {lo}" + (f"-{hi}" if hi != lo else ""))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------- warnings
 def warnings(item, matches, leftovers, base_implicits=None):
     """Plain warnings for one build item: what crafting can't promise, and mod sets no rare can hold."""

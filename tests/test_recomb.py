@@ -129,6 +129,24 @@ st3 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "p": 0.08, "exp": 1
 check("steps: influence note first", 1.0 if len(st3) == 3 and st3[0].startswith("Your item is Shaper and Elder influenced") else 0.0, 1.0, 0)
 st4 = m.plan_next_steps({"cat": "Influence Exalt", "title": "T", "p": 0.2, "exp": 100.0, "infl_ex": "Hunter", "extra": []}, "", mn)
 check("steps: influence exalt named", 1.0 if "Hunter's Exalted Orb" in st4[0] and "5 tries" in st4[0] else 0.0, 1.0, 0)
+# --- Craft planner tier floors (T1 only, T3 or better...)
+raws = []
+cn_ring = {n: int(k) for k, n in m.horti_data()["names"].items()}["Rings"]
+ring_pool = m.HortiPool(cn_ring, 0, 84)
+ring_lab = lambda i: {"IncreasedLife": "+(100-114) to maximum Life", "IncreasedMana": "+(60-64) to maximum Mana",
+                      "ColdResistance": "+(46-48)% to Cold Resistance"}.get(ring_pool.entries[i][0], ring_pool.entries[i][0])
+sets_r, _av, _det, _un = m.plan_wants('"maximum life" "!maximum mana" "cold res"', ring_pool, ring_lab, raws)
+check("planner terms are kept beside their sets", 1.0 if raws == ["maximum life", "cold res"] and len(sets_r) == 2 else 0.0, 1.0, 0)
+check("floors read from the saved text", 1.0 if m.plan_floors('{"a": 1, "b": "3", "c": 0}') == {"a": 1, "b": 3} else 0.0, 1.0, 0)
+check("bad saved floors are no floors", 1.0 if m.plan_floors("{oops") == {} and m.plan_floors("[1]") == {} else 0.0, 1.0, 0)
+wt = m.plan_want_tiers([["g1"], ["g1", "g2"]], ["x", "y"], {"x": 2})
+check("a mod two terms match takes the looser floor", 1.0 if wt == {"g1": None, "g2": None} else 0.0, 1.0, 0)
+wt = m.plan_want_tiers([["g1"], ["g1", "g2"]], ["x", "y"], {"x": 2, "y": 3})
+check("floors accept every better tier", 1.0 if wt == {"g1": {1, 2, 3}, "g2": {1, 2, 3}} else 0.0, 1.0, 0)
+# rings at item level 84 have 8 life tiers of weight 1000 each, so T1 only is about 1 in 8 of any life tier
+p_any = m.horti_simulate(ring_pool, "chaos", {"IncreasedLife": None}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
+p_t1 = m.horti_simulate(ring_pool, "chaos", {"IncreasedLife": {1}}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
+check("T1 only is about 1/8 of any life tier (8 equal tiers)", p_t1 / p_any, 1 / 8, 0.01)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")

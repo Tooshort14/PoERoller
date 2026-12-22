@@ -392,4 +392,33 @@ m.DRY["on"] = False
 check(len(m.history_load()) == before, "dry run: nothing added to the run history")
 check(m.results_get("alt", "x") == (0, 0), "dry run: nothing added to your own hit rates")
 check(lines and "dry run" in lines[0].lower() and "12" not in lines[0], f"dry run: the summary says no orbs were used ({lines})")
+# the Craft planner's tier floors: a floor saved for a wanted stat reaches the plan as the tiers it accepts
+import time
+pl = a.planner
+pl.cls_var.set("Rings")
+pl._load_class()
+a.vars["pl_regex"].set('"maximum life"')
+pl._set_floor("maximum life", 1)
+check(m.plan_floors(a.vars["pl_floors"].get()) == {"maximum life": 1}, "a tier floor is saved")
+seen_jobs = []
+real_run_plan = m.run_plan
+m.run_plan = lambda job, prog=None: seen_jobs.append(job) or []
+pl._busy = False
+pl._plan()
+pool_, label_, _cn, _vi = pl._state()
+raws_ = []
+sets_, avoid_, details_, _un = m.plan_wants(a.vars["pl_regex"].get(), pool_, label_, raws_)
+pl._busy = False
+pl._prices_done({"err": OSError("offline")}, sets_, avoid_, 1, details_)
+for _i in range(100):
+    if seen_jobs:
+        break
+    time.sleep(0.05)
+m.run_plan = real_run_plan
+job_ = seen_jobs[0] if seen_jobs else {}
+check(job_.get("want", {}).get("IncreasedLife") == {1} and all(v == {1} for v in job_["want"].values()),
+      f"the plan wants T1 life only ({job_.get('want')})")
+check(job_.get("floors") == {"maximum life": 1}, "the plan knows the floor by its term")
+pl._set_floor("maximum life", 0)
+check(m.plan_floors(a.vars["pl_floors"].get()) == {}, "Any tier clears the floor")
 print(ok, "checks passed")

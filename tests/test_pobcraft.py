@@ -209,5 +209,22 @@ check("later stage note", PC.later_stage_note(b2, "Leveling", b2.stages[0].items
       "Early maps wants the same base and mods: one craft can cover both.")
 check("data version noted", PC.DATA_VERSION, "3.30.0.6")
 
+# --- the item box. Ring life: T1 (100-114) item level 44, T2 (85-99) item level 36
+life = next(f for f in PC.families(pools, *PC.find_base(ring, index)[:2]) if f.key == "IncreasedLife|P|0")
+check("box: T2 or better, lowest roll", PC.tier_lines(life, 2, 84, "low"), ["+85 to maximum Life"])
+check("box: T2 or better, best roll", PC.tier_lines(life, 2, 84, "best"), ["+114 to maximum Life"])
+check("box: T2 or better, range", PC.tier_lines(life, 2, 84, "range"), ["+(85-114) to maximum Life"])
+check("box: below the floor's item level shows the floor tier", PC.tier_lines(life, 1, 40, "low"), ["+100 to maximum Life"])
+check("box: hybrid lines", PC.tier_lines(next(f for f in PC.families(pools, *PC.find_base(body, index)[:2])
+                                               if f.key == "BaseLocalDefencesAndLife#1|P|0"), 1, 86, "low"),
+      ["+97 to Armour", "+34 to maximum Life"])
+check("base defences read", PC.base_defences("EV 353-388 \u00b7 ES 103-113"), {"EV": (353.0, 388.0), "ES": (103.0, 113.0)})
+# Glorious Plate AR 776-892 with +120 armour and 40% increased at 20% quality: (776+120) x 1.6 = 1434, (892+120) x 1.6 = 1619
+check("defences: flat, increased and quality", PC.defences({"AR": (776.0, 892.0)}, ["+120 to Armour", "40% increased Armour"]),
+      {"AR": (1434, 1619, True)})
+check("defences: hybrid increased, no quality", PC.defences({"EV": (353.0, 388.0), "ES": (103.0, 113.0)},
+                                                           ["50% increased Evasion and Energy Shield"], 0),
+      {"EV": (530, 582, True), "ES": (155, 170, True)})
+check("defence lines", PC.defence_lines({"AR": (776.0, 892.0)}, [], 0), ["Armour: 776-892"])
 print("ALL PASSED" if ok else "FAILURES")
 sys.exit(0 if ok else 1)
