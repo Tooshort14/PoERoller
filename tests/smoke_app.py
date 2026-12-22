@@ -392,4 +392,11 @@ m.DRY["on"] = False
 check(len(m.history_load()) == before, "dry run: nothing added to the run history")
 check(m.results_get("alt", "x") == (0, 0), "dry run: nothing added to your own hit rates")
 check(lines and "dry run" in lines[0].lower() and "12" not in lines[0], f"dry run: the summary says no orbs were used ({lines})")
+# orb counts read like English in the session summary and the run history (1 Alteration, 12 Alterations)
+summ = m.session_lines(a.vars, "craft", {"alt": 1, "augment": 2, "regal": 1}, None, 60, None)[0]
+check("1 Alteration, 2 Augments, 1 Regal" in summ, f"session counts singular and plural ({summ})")
+hist = m.HistoryWindow.orbs_text({"counts": {"alt": 12, "regal": 1}})
+check(hist == "12 Alterations, 1 Regal", f"history counts ({hist})")
+check(m.HistoryWindow.orbs_text({"counts": {"crafts": 1}}) == "1 station craft", "one station craft")
+check(m.HistoryWindow.orbs_text({"counts": {"essence": 3, "scour": 1}}) == "3 Essences, 1 Scour", "essence counts")
 print(ok, "checks passed")

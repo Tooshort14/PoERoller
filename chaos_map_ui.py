@@ -2021,6 +2021,16 @@ def budget_chaos(v):
     return b
 
 
+ORB_COUNT_NAMES = {"alt": "Alteration", "trans": "Transmute", "augment": "Augment", "regal": "Regal",
+                   "annul": "Annul", "scour": "Scour", "exalt": "Exalt", "crafts": "Craft", "essence": "Essence"}
+
+
+def count_text(n, key):
+    """'1 Alteration', '12 Alterations': an orb count as people write it (the name never loses letters)."""
+    name = ORB_COUNT_NAMES.get(key, key)
+    return f"{n:,} {name}" + ("" if n == 1 else "s")
+
+
 def session_lines(v, mode, counts, cost, secs, fx):
     """The summary printed when a run ends."""
     if v is None:
@@ -2034,10 +2044,7 @@ def session_lines(v, mode, counts, cost, secs, fx):
 def _session_lines(v, mode, counts, cost, secs, fx):
     if DRY.get("on"):
         return [f"Dry run: nothing was clicked and no orbs were used ({secs / 60:.1f} min)."]
-    names = {"alt": "Alterations", "trans": "Transmutes", "augment": "Augments", "regal": "Regals",
-             "annul": "Annuls", "scour": "Scours", "exalt": "Exalts", "crafts": "Crafts",
-             "essence": "Essences"}
-    parts = [f"{n:,} {names.get(k, k)}" for k, n in counts.items() if n]
+    parts = [count_text(n, k) for k, n in counts.items() if n]
     out = ["Session: " + (", ".join(parts) if parts else "nothing used") + f" in {secs / 60:.1f} min."]
     if mode == "horti" and cost and counts.get("crafts"):
         out.append("Lifeforce used: " + horti_cost_text(cost, counts["crafts"]) + ".")
@@ -2117,10 +2124,10 @@ class HistoryWindow(tk.Toplevel):
         if "chaos" in c:
             return f"{c['chaos']} Chaos"
         if "crafts" in c:
-            return f"{c['crafts']} station crafts"
+            return f"{c['crafts']} station craft" + ("" if c["crafts"] == 1 else "s")
         if "essence" in c:
-            return f"{c['essence']} Essences, {c.get('scour', 0)} Scouring"
-        parts = [f"{c[k]} {CRAFT_ORB_LABEL[k]}" for k in CRAFT_COUNT_KEYS if c.get(k)]
+            return count_text(c["essence"], "essence") + ", " + count_text(c.get("scour", 0), "scour")
+        parts = [count_text(c[k], k) for k in CRAFT_COUNT_KEYS if c.get(k)]
         return ", ".join(parts) or "-"
 
     def reload(self):
@@ -2147,7 +2154,7 @@ class HistoryWindow(tk.Toplevel):
             return
         bits = [f"Craft totals: {st['runs']} run(s), {st['hits']} item(s) hit"]
         if st.get("per_hit"):
-            bits.append("per hit: " + ", ".join(f"{x:,.1f} {CRAFT_ORB_LABEL.get(k, k)}"
+            bits.append("per hit: " + ", ".join(f"{x:,.1f} {ORB_COUNT_NAMES.get(k, k)}s"
                                                 for k, x in st["per_hit"].items()))
             bits.append(f"{st['secs_per_hit'] / 60:,.1f} min per hit")
         if st.get("spent", 0) > 0:
