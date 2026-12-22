@@ -15,3 +15,7 @@ chaos_map_crash.log
 wheels/
 _bundle/
 MapChaosRoller-offline.zip
+
+# Claude Code: this computer only
+.claude/.last_check
+.claude/settings.local.json
