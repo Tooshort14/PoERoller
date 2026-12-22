@@ -88,7 +88,7 @@ def line_value(line):
 def parse_item(text):
     """{cls, rarity, name, base, ilvl, corrupted, mirrored, influences, unidentified, mods: [(line, kind)],
     sections} from Ctrl+C or Ctrl+Alt+C text. None when it does not look like an item."""
-    if not text or "Item Class:" not in text or "Rarity:" not in text:
+    if not text or "Item Class:" not in text or "--------" not in text:      # league body parts have no Rarity line
         return None
     lines = [l.rstrip() for l in text.replace("\r\n", "\n").split("\n")]
     sections, cur = [], []

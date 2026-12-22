@@ -1931,6 +1931,28 @@ def craft_rarity(text):
     return ""
 
 
+GAME_WAIT_S = 15
+
+
+def is_game_title(title):
+    """The game's own window, not a browser tab about it or Path of Exile 2 (both have the words in their title)."""
+    return str(title or "").strip().lower() == "path of exile"
+
+
+def wait_for_game(app, say, secs=None):
+    """True once the game is the active window (or the guard is off); False after `secs` or on Stop."""
+    if not app.vars["focus_guard"].get() or game_in_focus():
+        return True
+    say("Click the game to start (an empty inventory cell is safe)...")
+    end = time.time() + (GAME_WAIT_S if secs is None else secs)
+    while time.time() < end and not app.stop_event.is_set():
+        time.sleep(0.1)
+        if game_in_focus():
+            time.sleep(0.3)
+            return True
+    return False
+
+
 def game_in_focus():
     """True when the active window is Path of Exile (or when this can't be checked)."""
     if sys.platform != "win32":
@@ -1941,7 +1963,7 @@ def game_in_focus():
         n = u.GetWindowTextLengthW(h)
         buf = ctypes.create_unicode_buffer(n + 1)
         u.GetWindowTextW(h, buf, n + 1)
-        return "path of exile" in buf.value.lower()
+        return is_game_title(buf.value)
     except Exception:
         return True
 
@@ -19714,11 +19736,16 @@ class StashTab(ttk.Frame):
         trade = bool(a.vars["st_trade"].get())
         skip = bool(a.vars["st_skip_empty"].get())
         below = _num(a.vars["st_vendor_below"]) or 2.0
-        self.scan_note.config(text="Reading... (F8 stops)", foreground=ACCENT)
+        self.scan_note.config(text="Reading... (" + HK_DISPLAY["stop"] + " stops)", foreground=ACCENT)
 
         def work():
             texts = {}
+            say = lambda t: self.after(0, lambda: self.scan_note.config(text=t, foreground=ACCENT))
+            away = "Path of Exile is not the active window. Click the game and press Read the cells again."
             try:
+                if not wait_for_game(a, say):
+                    raise RuntimeError(away)
+                say("Reading... (" + HK_DISPLAY["stop"] + " stops)")
                 only = None
                 if skip:
                     xs = [p[0] for p in cen.values()]
@@ -19732,6 +19759,8 @@ class StashTab(ttk.Frame):
                 for n, key in enumerate(todo, 1):
                     if a.stop_event.is_set():
                         break
+                    if a.vars["focus_guard"].get() and not game_in_focus():
+                        raise RuntimeError(away)
                     if n % 12 == 0:
                         self.after(0, lambda n=n, t=len(todo): self.scan_note.config(text=f"Reading {n} of {t}..."))
                     pyautogui.moveTo(*cen[key])

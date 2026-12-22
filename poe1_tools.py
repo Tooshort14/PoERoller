@@ -151,6 +151,8 @@ def item_label(item):
         return "?"
     if item.get("rarity") in ("Rare", "Unique") and item.get("name"):
         return f"{item['name']} ({item['base']})"
+    if item.get("rarity") == "Magic" and item.get("name"):
+        return item["name"]
     st = f" x{item['stack']}" if item.get("stack") else ""
     return (item.get("base") or item.get("name") or "?") + st
 

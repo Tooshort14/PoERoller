@@ -674,6 +674,37 @@ pl._run_sig, pl._busy, pl._res, pl._priced = pl._plan_sig(), True, {"opts": [], 
 pl._poll()
 check(calls_ == ["render"] and pl.craft_spec()["wanted"] == [["x"]], f"nothing changed: the plan stays ({calls_})")
 pl._plan, pl._render, pl._auto_plan_later = sv_
+# only the game's own window counts as the game: a browser tab about it, or PoE2, must not get the clicks
+check(m.is_game_title("Path of Exile") and not m.is_game_title("Path of Exile 2")
+      and not m.is_game_title("Trade - Path of Exile - Google Chrome"), "only the game's own window title counts")
+# the stash reader waits for the game: started from the roller's own window it copied nothing and said "0 items"
+# (live 2026-12-21)
+st_ = next(w for w in vars(a).values() if hasattr(w, "cell_grid") and hasattr(w, "scan"))
+sv_f, sv_q, sv_t = m.game_in_focus, m.quick_copy, m.threading.Thread
+class Now_:
+    def __init__(self, target=None, **k): self.t = target
+    def start(self): self.t()
+reads_, focus_ = [], []
+m.quick_copy = lambda app, wait=0.3: reads_.append(1) or ""
+m.threading.Thread = Now_
+sv_after, st_.after = st_.after, (lambda ms, f=None, *x: f and f())
+for k_, v_ in (("st_x1", 10), ("st_y1", 10), ("st_x2", 120), ("st_y2", 120), ("st_skip_empty", False)):
+    a.vars[k_].set(v_)
+said_ = []
+sv_cfg, st_.scan_note.config = st_.scan_note.config, (lambda **k: said_.append(k.get("text", "")))
+m.game_in_focus = lambda: False
+sv_wait, m.GAME_WAIT_S = m.GAME_WAIT_S, 0.3
+sv_guard = a.vars["focus_guard"].get()
+a.vars["focus_guard"].set(True)
+st_.scan()
+check(not reads_ and any("active window" in t for t in said_), f"no game in front: nothing is read ({len(reads_)}, {said_[-2:]})")
+m.game_in_focus = lambda: focus_.append(1) or len(focus_) < 6
+said_.clear()
+st_.scan()
+check(0 < len(reads_) < 144 and any("active window" in t for t in said_), f"the game lost: reading stops ({len(reads_)})")
+m.game_in_focus, m.quick_copy, m.threading.Thread, m.GAME_WAIT_S = sv_f, sv_q, sv_t, sv_wait
+st_.after, st_.scan_note.config = sv_after, sv_cfg
+a.vars["focus_guard"].set(sv_guard)
 # a price check that finds nothing names its key: the game may use it too
 check("F7" in m.price_key_hint("f7") and "Hotkeys" in m.price_key_hint("f7") and m.price_key_hint("") == "", "price key hint")
 # a wrong number in the flip boxes says so and leaves the page ready for another scan

@@ -237,12 +237,20 @@ check(T.parse_item(COD)["gem_level"] == 1, f"next-level requirements aren't the 
 VAAL = GEM.replace("Casts an aura.\r\n--------\r\n", "Casts an aura.\r\n--------\r\nVaal Impurity of Fire\r\n--------\r\nSouls Per Use: 50\r\n--------\r\n")
 v_ = T.build_query(T.parse_item(VAAL), ix_n)[0]["query"]
 check(v_["type"] == "Vaal Impurity of Fire", f"a Vaal gem is searched as one ({v_['type']})")
+# league body parts have no Rarity line (real text, live 2026-12-21: the stash list showed "?")
+LEG = ("Item Class: Viscera\r\nGreater Infected Leg\r\n--------\r\nLower Limb\r\n--------\r\nItem Level: 83\r\n--------\r\n"
+       "{ Implicit Modifier }\nDamaging Ailments inflicted by Minions deal damage 20(15-20)% Faster\r\n--------\r\nTake this to the Wickerman.\r\n")
+l_ = T.parse_item(LEG)
+check(l_ and l_["name"] == l_["base"] == "Greater Infected Leg" and l_["ilvl"] == 83, f"an item without a rarity ({l_})")
+check(T.parse_item("Item Class: talk about items") is None, "a chat line isn't an item")
 # a magic item is searched on its own base: the game names its prefix and suffix (real flask, live 2026-12-21)
 FLASK = ("Item Class: Utility Flasks\r\nRarity: Magic\r\nAlchemist's Quartz Flask of the Cheetah\r\n--------\r\n"
          "Item Level: 85\r\n--------\r\n{ Prefix Modifier \"Alchemist's\" (Tier: 1) }\n25% increased effect\r\n"
          "{ Suffix Modifier \"of the Cheetah\" (Tier: 1) \u2014 Speed }\n14(12-14)% increased Movement Speed during Effect\r\n")
 f_ = T.parse_item(FLASK)
 check(f_["base"] == "Quartz Flask" and f_["name"] == "Alchemist's Quartz Flask of the Cheetah", f"magic base {f_['base']!r}")
+import poe1_tools
+check(poe1_tools.item_label(f_) == "Alchemist's Quartz Flask of the Cheetah", "the stash list shows a magic item's full name")
 check(T.build_query(f_, ix_n)[0]["query"].get("type") == "Quartz Flask", "a magic item is searched on its base")
 half_ = T.parse_item(FLASK.replace('"of the Cheetah"', '"of the Owl"'))
 check("type" not in T.build_query(half_, ix_n)[0]["query"], "an affix that isn't in the name: no guess at the base")
