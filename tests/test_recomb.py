@@ -43,7 +43,11 @@ def check(name, got, want, tol=0.002):
 check("1+1 -> 2 (3.30)", m.recomb_odds([M("P", "a"), M("P", "b")])["p"], 0.04)
 check("3 total, keep all 3", m.recomb_odds([M("P", "a"), M("P", "b"), M("P", "c")])["p"], 0.06)
 check("pool 1 keeps its mod", m.recomb_odds([M("P", "a")])["p"], 0.47)
-check("crafted doubling ~40%", m.recomb_doubling_odds(), 0.40)
+# 3.30.0e (November 2026): bench crafts count as exclusive, so two crafted mods are one slot (this model lets both be drawn).
+# By hand: pool 2 + 1 = 3 -> 2 mods 43%: P(both wanted) = 2 * 1/4 * 1/3 = 1/6; 3 mods 6%: always both. 0.43/6 + 0.06
+check("crafted doubling after 3.30.0e ~13%", m.recomb_doubling_odds(), 0.43 / 6 + 0.06, 0.0005)
+# one crafted mod on one item: pool 3, 2 mods: P = 2 * 1/3 * 1/2 = 1/3 -> 0.43/3 + 0.06
+check("one crafted mod on one item ~20%", m.recomb_one_craft_odds(), 0.43 / 3 + 0.06, 0.0005)
 check("prefix and suffix are independent", m.recomb_odds([M("P", "a"), M("P", "b"), M("S", "c"), M("S", "d")])["p"], 0.0016, 0.0001)
 check("pool 4, keep 3 of 4", m.recomb_odds([M("P", "a"), M("P", "b"), M("P", "c"), M("P", "d", want=False)])["p"], 0.075)
 check("sqrt weighting", m.recomb_odds([M("P", "hi", 10000), M("P", "lo", 100, want=False)], need=1)["p"], 0.81 * 100 / 110 + 0.04)
@@ -55,8 +59,10 @@ check("parse: crafted flagged", 1.0 if mods[1]["crafted"] and not mods[0]["craft
 
 def R(side, t, w=1000): return {"side": side, "text": t, "w": w}
 r = m.recomb_route([R("P", "a"), R("P", "b")])
-check("route 2 prefixes with doubling: combines", r["combines"], 2.5, 0.01)
-check("route 2 prefixes with doubling: items", r["items"], 5.0, 0.01)
+p1 = 0.43 / 3 + 0.06       # one crafted (exclusive) mod on one of the two items
+check("route 2 prefixes with a spare crafted mod: combines", r["combines"], 1 / p1, 0.01)
+check("route 2 prefixes with a spare crafted mod: items", r["items"], 2 / p1, 0.02)
+check("route 2 prefixes: the crafted mod goes on one item only", r["crafts"], 1 / p1, 0.01)
 r = m.recomb_route([R("P", "a"), R("P", "b")], allow_craft=False)
 check("route 2 prefixes plain: combines", r["combines"], 25.0, 0.5)
 check("route 2 prefixes plain: items", r["items"], 50.0, 1.0)
@@ -109,6 +115,71 @@ check("alts: chaos = alts x price", ca[0], ca[1] * 0.5, 0.01)
 check("alts: phys costs more than speed", 1.0 if max((w["alts"], n) for _nm, n, w in ra["leaves"])[0] == 400.0 else 0.0, 1.0, 0)
 guide = "\n".join(t for t, _ in m.RecombTab._route_lines(ra, wa, "combines", True, PRA))
 check("alts: guide shows alterations each", 1.0 if "about 400 Alterations each" in guide and "in total" in guide else 0.0, 1.0, 0)
+# --- numbers review of the 3.30.0e change (2026-12-21)
+# 1. a wanted exclusive mod and a spare crafted mod share the one exclusive slot: no spare goes on that side
+rx = m.recomb_route([dict(R("P", "a"), excl=True), R("P", "b")])
+check("wanted exclusive: no spare crafted mod on its side", rx["crafts"], 0.0, 0)
+check("wanted exclusive: plain 1 + 1 (4%)", rx["combines"], 25.0, 0.5)
+# the page's own wanted list carries "Crafted / exclusive" to the planner
+page_mods = [{"side": "P", "text": "+20 to a", "w": 1000.0, "excl": True, "want": True, "item": "A", "alts": None},
+             {"side": "P", "text": "+20 to b", "w": 1000.0, "excl": False, "want": True, "item": "B", "alts": None},
+             {"side": "P", "text": "+30 to b", "w": 1000.0, "excl": False, "want": True, "item": "A", "alts": None}]
+pw = m.recomb_route_wants(page_mods)
+check("page wants: exclusive kept, same mod once", 1.0 if [w["excl"] for w in pw] == [True, False] else 0.0, 1.0, 0)
+# PoE wiki: the result keeps only one exclusive mod, so two wanted exclusive mods can't both be kept, and a spare
+# craft (exclusive too) would compete with a wanted exclusive mod on either side
+r2x = m.recomb_route([dict(R("P", "a"), excl=True), dict(R("S", "b"), excl=True)])
+check("two wanted exclusive mods: refused", 1.0 if r2x.get("impossible") and "exclusive" in r2x.get("why", "") else 0.0, 1.0, 0)
+# a spare (exclusive too) is kept out of every combine that holds the wanted exclusive mod, and only those:
+# combines without it may still use spares (third review: switching spares off for the whole plan cost 10-16x)
+wx = [dict(R("P", "+10 to Exclusive Thing"), excl=True), R("P", "+10 to Bravo"), R("S", "+10 to Charlie"),
+      R("S", "+10 to Delta")]
+r1x = m.recomb_route(wx)
+with_ex = [st for st in r1x["steps"] if st["kind"] == "combine" and "Exclusive" in st["x"] + st["y"]]
+check("no spare in a combine with the exclusive mod", 1.0 if with_ex and not any("spare" in st["x"] + st["y"] for st in with_ex) else 0.0, 1.0, 0)
+check("spares still used where the exclusive mod isn't", 1.0 if r1x["crafts"] > 0 else 0.0, 1.0, 0)
+check("far fewer combines than with no spares at all", 1.0 if r1x["combines"] < m.recomb_route(wx, allow_craft=False)["combines"] / 3 else 0.0, 1.0, 0)
+rnx = m.recomb_route([dict(R("P", "+10 to Exclusive Thing"), excl=True), R("S", "+10 to Bravo")])
+check("exclusive prefix + one suffix: refused with the reason", 1.0 if rnx.get("impossible") and "exclusive" in rnx.get("why", "") else 0.0, 1.0, 0)
+cmp_x = _Tab()._compare_lines([(g, c, m.recomb_route(wx, g, c)) for g in ("combines", "items") for c in (True, False)], None)
+check("compare labels a route by the crafts it uses", 1.0 if not any("with a spare" in t and " 0 bench crafts" in t for t, _ in cmp_x) else 0.0, 1.0, 0)
+# 2. weights count: sqrt weights 10, 10 and 31.62 (the craft); 2 kept (43%): 2 x 10/51.62 x 10/41.62; 3 kept (6%)
+w100 = 0.43 * 2 * (10 / 51.6228) * (10 / 41.6228) + 0.06
+check("one craft with two weight-100 mods ~10%", m.recomb_one_craft_odds(100), w100, 0.0005)
+mods_a = [{"side": "P", "text": "a", "w": 100.0, "want": True, "item": "A"},
+          {"side": "P", "text": "b", "w": 100.0, "want": True, "item": "B"}]
+adv = "\n".join(t for t, _tag in m.RecombTab._advice(None, mods_a, m.recomb_odds(mods_a)))
+check("tip uses the player's weights (about 10%)", 1.0 if "about 10%" in adv and "about 20%" not in adv else 0.0, 1.0, 0)
+check("tip: doubling is no better, no model number as fact", 1.0 if "no better" in adv and "compete" not in adv else 0.0, 1.0, 0)
+# 3. a blank price is unknown, never 0
+PRB = {"alt": 0.5, "item": None, "craft": None, "div": None}
+cb = m.RecombTab._cost(ra, PRB)
+check("blank prices listed as unpriced", 1.0 if cb[2] == ["items", "bench crafts"] else 0.0, 1.0, 0)
+check("blank prices: only the priced part is added", cb[0], cb[1] * 0.5, 0.01)
+cbt = m.RecombTab._cost_text(ra, PRB)
+check("blank prices: cost text says at least", 1.0 if cbt.startswith("at least") and "no price for items, bench crafts" in cbt else 0.0, 1.0, 0)
+wb = [dict(R("P", "phys"), alts=None), dict(R("P", "speed"), alts=250.0)]
+cbb = m.RecombTab._cost(m.recomb_route(wb), {"alt": 0.5, "item": 1.0, "craft": 1.0, "div": None})
+check("a piece without an Alterations count is unpriced", 1.0 if "pieces with no Alts count" in cbb[2] else 0.0, 1.0, 0)
+lines_b = _Tab()._compare_lines(res, PRB)
+check("compare with blank prices ranks by combines, not cost", 1.0 if any("blank" in t for t, _ in lines_b) else 0.0, 1.0, 0)
+# 5. an in-between combine that keeps the spare too still made the piece: the spare comes off at the bench
+r3 = m.recomb_route([R("P", "a"), R("P", "b"), R("P", "c")])
+mid = [st for st in r3["steps"] if st["kind"] == "combine" and not st["final"] and "spare" in st["x"] + st["y"]]
+check("in-between combine with a spare counts the spare-kept result (pool 3)", mid[0]["p"] if mid else 0.0, 0.43 / 3 + 0.06, 0.0005)
+check("removing the spare is counted (Orbs of Scouring)", 1.0 if r3.get("removals", 0) > 0 else 0.0, 1.0, 0)
+g3 = "\n".join(t for t, _ in m.RecombTab._route_lines(r3, [R("P", "a"), R("P", "b"), R("P", "c")], "combines", True, None))
+check("steps say how to take the spare off", 1.0 if "Orb of Scouring" in g3 else 0.0, 1.0, 0)
+check("the bench option's name", 1.0 if "Remove Crafted Mods" in g3 and "Modifiers" not in g3 else 0.0, 1.0, 0)
+g_pr = "\n".join(t for t, _ in m.RecombTab._route_lines(ra, wa, "combines", True, PRB))
+check("no double qualifier on a partial cost", 1.0 if "roughly at least" not in g_pr and "about at least" not in g_pr else 0.0, 1.0, 0)
+check("blank Alts count named as such", 1.0 if "Alts count" in m.RecombTab._cost_text(m.recomb_route(wb), {"alt": 0.5, "item": 1.0, "craft": 1.0, "div": None}) else 0.0, 1.0, 0)
+lines_c = _Tab()._compare_lines([(g, c, m.recomb_route([R("P", "a"), R("P", "b"), R("P", "c")], g, c)) for g in ("combines", "items") for c in (True, False)], None)
+check("compare mentions the Scouring orbs", 1.0 if any("Scouring" in t for t, _ in lines_c) else 0.0, 1.0, 0)
+# 6. the bench adds one crafted mod: no piece needs a spare prefix and a spare suffix
+r22 = m.recomb_route([R("P", "a"), R("P", "b"), R("S", "c"), R("S", "d")])
+both = [st for st in r22["steps"] if "spare prefix + spare suffix" in " ".join(str(v) for v in st.values())]
+check("no piece needs two bench crafts", len(both), 0, 0)
 ch = {"cat": "Essence", "title": "A", "exp": 33.0, "crafts": 400.0, "p": 0.0025, "extra": []}
 fa = {"cat": "Fossil", "title": "B", "exp": 50.0, "crafts": 40.0, "p": 0.025, "extra": []}
 sm = {"cat": "Fossil", "title": "C", "exp": 34.0, "crafts": 390.0, "p": 0.0026, "extra": []}
@@ -147,6 +218,98 @@ check("floors accept every better tier", 1.0 if wt == {"g1": {1, 2, 3}, "g2": {1
 p_any = m.horti_simulate(ring_pool, "chaos", {"IncreasedLife": None}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
 p_t1 = m.horti_simulate(ring_pool, "chaos", {"IncreasedLife": {1}}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
 check("T1 only is about 1/8 of any life tier (8 equal tiers)", p_t1 / p_any, 1 / 8, 0.01)
+# --- fossils, by the PoE wiki's table (Fossil page, read 2026-12-21): each fossil changes a mod once
+check("Prismatic: x6 on elemental, fire, cold or lightning", m.fossil_factor("Prismatic Fossil", {"fire", "resistance"}), 6.0, 0)
+check("Prismatic: no physical ailment mods", m.fossil_factor("Prismatic Fossil", {"physical", "ailment", "bleed"}), 0.0, 0)
+check("Prismatic: physical without ailment untouched", m.fossil_factor("Prismatic Fossil", {"physical", "damage"}), 1.0, 0)
+check("Corroded: x10 on chaos ailment", m.fossil_factor("Corroded Fossil", {"chaos", "ailment", "poison"}), 10.0, 0)
+check("Corroded: once, not x100, with bleed and poison", m.fossil_factor("Corroded Fossil", {"physical", "chaos", "ailment", "bleed", "poison"}), 10.0, 0)
+check("Corroded: no lightning mods (even without the elemental tag)", m.fossil_factor("Corroded Fossil", {"lightning", "damage"}), 0.0, 0)
+check("Bound: once for a minion aura mod", m.fossil_factor("Bound Fossil", {"minion", "aura"}), 10.0, 0)
+
+check("Aetheric: x0.15 on attack mods", m.fossil_factor("Aetheric Fossil", {"attack", "damage"}), 0.15, 0)
+check("Opulent: no tagless mods", m.fossil_factor("Opulent Fossil", set()), 0.0, 0)
+rings_i = {n: int(k) for k, n in m.horti_data()["names"].items()}["Rings"]
+fpool = m.HortiPool(rings_i, 0, 84)
+fp = m.fossil_pool(fpool, ["Prismatic Fossil"])
+cold_i, cold_f = fpool.by_group["ColdResistance"], fp.by_group["ColdResistance"]
+check("Prismatic on rings: cold resistance weight x6", fp.entries[cold_f][3] / fpool.entries[cold_i][3], 6.0, 0.0001)
+# a fossil scales every tier of a mod, so "T1 only" keeps its share of the mod (1 in 8 for ring cold res: 8 equal tiers)
+fpp = m.fossil_pool(fpool, ["Prismatic Fossil"])
+pa = m.horti_simulate(fpp, "chaos", {"ColdResistance": None}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
+p1 = m.horti_simulate(fpp, "chaos", {"ColdResistance": {1}}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
+check("Prismatic: T1 cold res is still 1 in 8 of any cold res", p1 / pa, 1 / 8, 0.012)
+# --- a pool entry is found by its own name: an influenced copy of a normal group gets its influence in the name, so
+# the planner can tell "attack speed" from the Shaper one (both were looked up as the last entry before)
+p_sh = m.HortiPool(cls_g := {n: int(k) for k, n in m.horti_data()["names"].items()}["One Hand Swords"], 0, 86, {1, 2})
+check("every entry is found by its own name", 1.0 if all(p_sh.by_group[e[0]] == i for i, e in enumerate(p_sh.entries)) else 0.0, 1.0, 0)
+check("the normal entry keeps its group name", 1.0 if any(e[0] == "IncreasedAttackSpeed" and e[5] == 0 for e in p_sh.entries)
+      and any(e[0] == "IncreasedAttackSpeed (Shaper)" and e[5] == 1 for e in p_sh.entries) else 0.0, 1.0, 0)
+check("index_of finds an influenced entry by group, side and influence",
+      1.0 if p_sh.entries[p_sh.index_of("IncreasedAttackSpeed", "S", 2)][5] == 2 else 0.0, 1.0, 0)
+# every item type, base and influence: no two entries share a name (a prefix and a suffix of one group too, e.g.
+# abyss jewels' minion regeneration, or gloves' two Crusader leech-rate mods), and index_of finds each one
+dup_pools, miss_idx = [], 0
+hd = m.horti_data()
+for k_, nm_ in hd["names"].items():
+    nv_ = max((len(ws) for e in hd["c"][k_]["m"] for _l, ws in e[4]), default=1)
+    for vi_ in range(nv_):
+        for inf_ in ((), (1,), (2,), (3,), (1, 2, 3)):
+            p_ = m.HortiPool(int(k_), vi_, 100, set(inf_))
+            if len(p_.by_group) != p_.n:
+                dup_pools.append((nm_, vi_, inf_))
+            miss_idx += sum(1 for i, e in enumerate(p_.entries) if p_.index_of(p_.data_group[i], e[1], e[5]) != i)
+check("no two pool entries share a name, any item type, base or influence", float(len(dup_pools)), 0.0, 0)
+check("index_of finds every entry by its data group, side and influence", float(miss_idx), 0.0, 0)
+# a mod has one name in every pool of its item type (any base, influence or item level): "Find the best base"
+# and saved rows carry names from one base to another (jewels' DamageForm#0 is a suffix on Crimson, a prefix on
+# Viridian)
+two_names = []
+for k_, nm_ in hd["names"].items():
+    nv_ = max((len(ws) for e in hd["c"][k_]["m"] for _l, ws in e[4]), default=1)
+    seen_ = {}
+    for vi_ in range(nv_):
+        for inf_ in ((), (1,), (2,), (3,), (1, 2, 3)):
+            for lv_ in (40, 84, 100):
+                p_ = m.HortiPool(int(k_), vi_, lv_, set(inf_))
+                for i, e in enumerate(p_.entries):
+                    seen_.setdefault((p_.data_group[i], e[1], e[5]), set()).add(e[0])
+    two_names += [(nm_, key, sorted(v)) for key, v in seen_.items() if len(v) > 1]
+check("one name per mod in every pool of its item type", float(len(two_names)), 0.0, 0)
+fp_ = m.fossil_pool(m.HortiPool({n: int(k) for k, n in hd["names"].items()}["Rings"], 0, 84), ["Scorched Fossil"])
+i_fr = fp_.index_of("FireResistance", "S", 0)
+check("a fossil pool finds its mods by data group too", 1.0 if i_fr is not None and fp_.entries[i_fr][0] == "FireResistance" else 0.0, 1.0, 0)
+cls_aj = {n: int(k) for k, n in hd["names"].items()}["Abyss Jewels"]
+aj = m.HortiPool(cls_aj, 3, 84)
+import poe1_tiertext as TT_
+tt_aj = TT_.tier_text()[str(cls_aj)]
+sets_aj, _a, _d, _u = m.plan_wants('"minions regenerate"', aj, lambda i: (tt_aj.get(
+    f"{aj.data_group[i]}|{aj.entries[i][1]}|{aj.entries[i][5]}") or [["", aj.entries[i][0]]])[0][1] or aj.entries[i][0])
+check("a stat that rolls as a prefix or a suffix is wanted either way",
+      1.0 if sets_aj and sorted(aj.entries[aj.by_group[g]][1] for g in sets_aj[0]) == ["P", "S"] else 0.0, 1.0, 0)
+# --- pools only hold mods the game data says can roll there: RePoE 3.30.0.6 has no elder "chance to Bleed" suffix on
+# two-hand swords (its elder tag is 2h_sword_elder; the mod spawns on sword_elder = one-hand swords)
+cls_ = {n: int(k) for k, n in m.horti_data()["names"].items()}
+p2h = m.HortiPool(cls_["Two Hand Swords"], 0, 100, {2})
+p1h = m.HortiPool(cls_["One Hand Swords"], 0, 100, {2})
+check("elder bleed suffix not on two-hand swords", 1.0 if not any(e[0] == "LocalChanceToBleed" and e[5] == 2 for e in p2h.entries) else 0.0, 1.0, 0)
+check("elder bleed suffix still on one-hand swords", 1.0 if any(e[0] == "LocalChanceToBleed" and e[5] == 2 for e in p1h.entries) else 0.0, 1.0, 0)
+# Crusader's Exalted Orb on a ring (item level 86): one random Crusader mod by weight. Crit chance is 3 tiers of 500
+# out of 10400, so any tier is 1500/10400 (14.4%)
+cru = m.HortiPool({n: int(k) for k, n in m.horti_data()["names"].items()}["Rings"], 0, 86, {3})
+crit = [[cru.entries[cru.index_of("CriticalStrikeChanceIncrease", "S", 3)][0]]]
+check("influence exalt: any tier", m.plan_infl_exalt_p(cru, crit, {}, [], [], 1, 3), 1500 / 10400, 1e-9)
+# a mod on the item blocks its whole group, the Crusader copy of it too: on a one-hand sword with the normal
+# physical/accuracy hybrid the Crusader pool is 9100, not 10150 (numbers review 2026-12-21)
+ohs = m.HortiPool({n: int(k) for k, n in m.horti_data()["names"].items()}["One Hand Swords"], 0, 86, {3})
+hyb = "LocalIncreasedPhysicalDamagePercentAndAccuracyRating"
+blocked = {ohs.excl[i] for i, x in enumerate(ohs.entries) if x[0] == hyb}
+tot_right = sum(x[3] for i, x in enumerate(ohs.entries) if x[5] == 3 and ohs.excl[i] not in blocked)
+want_one = next(x[0] for i, x in enumerate(ohs.entries) if x[5] == 3 and ohs.excl[i] not in blocked)
+w_one = ohs.entries[ohs.by_group[want_one]][3]
+check("influence exalt: a group on the item is out of the pool, every copy of it",
+      m.plan_infl_exalt_p(ohs, [[want_one]], {}, [hyb], [], 1, 3), w_one / tot_right, 1e-9)
+check("influence exalt: that pool is 9100", float(tot_right), 9100.0, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")

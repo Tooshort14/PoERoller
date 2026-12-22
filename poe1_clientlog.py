@@ -238,23 +238,36 @@ def history(folder, limit=500):
 
 
 def strategy_report(rows, incomes):
-    """Per strategy: maps, chaos spent on them, income you entered, profit per map and per hour.
-    rows: map history dicts; incomes: {strategy: chaos earned}."""
+    """Per strategy: maps, chaos spent on them (unpriced = maps run without a cost per map), income you entered,
+    profit per map and per hour. A blank cost or no income is unknown, never 0: profit is then None.
+    rows: map history dicts; incomes: {strategy: chaos earned or None}."""
     out = {}
     for r in rows:
         name = r.get("strategy") or "(none)"
-        d = out.setdefault(name, {"maps": 0, "cost": 0.0, "minutes": 0.0, "deaths": 0})
+        d = out.setdefault(name, {"maps": 0, "cost": 0.0, "unpriced": 0, "minutes": 0.0, "deaths": 0})
         d["maps"] += 1
+        c = r.get("cost")
         try:
-            d["cost"] += float(r.get("cost") or 0)
+            if c is None or str(c).strip() == "":
+                d["unpriced"] += 1
+            else:
+                d["cost"] += float(c)
+        except ValueError:
+            d["unpriced"] += 1
+        try:
             d["minutes"] += float(r.get("minutes") or 0)
             d["deaths"] += int(float(r.get("deaths") or 0))
         except ValueError:
             pass
     for name, d in out.items():
-        inc = float(incomes.get(name) or 0)
+        inc = incomes.get(name)
+        try:
+            inc = None if inc is None or str(inc).strip() == "" else float(inc)
+        except ValueError:
+            inc = None
         d["income"] = inc
-        d["profit"] = inc - d["cost"]
-        d["per_map"] = d["profit"] / d["maps"] if d["maps"] else 0
-        d["per_hour"] = d["profit"] / (d["minutes"] / 60) if d["minutes"] > 0 else 0
+        known = inc is not None and not d["unpriced"]
+        d["profit"] = inc - d["cost"] if known else None
+        d["per_map"] = d["profit"] / d["maps"] if known and d["maps"] else None
+        d["per_hour"] = d["profit"] / (d["minutes"] / 60) if known and d["minutes"] > 0 else None
     return out

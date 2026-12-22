@@ -393,11 +393,17 @@ def fixup_orb(cfg, pos):
     return "Exalted Orb", ("Exalted Orb",)
 
 
-def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
+def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused, live=None):
     """Annul / Exalt fix-up for an item that has (nearly) the wanted mods. Returns
     (result, text, annuls, exalts); result is "match", "lost" (an Annul removed a wanted mod),
-    "unfixable" or "stop"."""
+    "unfixable", "unread" (nothing could be read after an orb: the run must stop) or "stop". live: a dict that counts each orb as it's used ({"annul": n, "exalt": n}), so a budget
+    checked in paused() sees them before the fix-up ends."""
     ann = exa = 0
+    live = live if live is not None else {}
+    live["annul"], live["exalt"] = 0, 0
+
+    def spent(action):
+        live[action] += 1
     if not pos_terms:
         return ("match" if matches(text) else "unfixable"), text, ann, exa    # nothing to protect: never annul
 
@@ -412,6 +418,8 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
         if app.stop_event.is_set():
             return "stop", text, ann, exa
         paused()
+        if app.stop_event.is_set():           # the budget or a stop came in while waiting: no more orbs
+            return "stop", text, ann, exa
         p, s_ = mod_counts(text)
         total = p + s_
         if total == 0 and last == "annul":
@@ -473,7 +481,8 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
             continue
         new = read()
         if not new:
-            return "unfixable", text, ann + (action == "annul"), exa + (action == "exalt")
+            spent(action)
+            return "unread", text, ann + (action == "annul"), exa + (action == "exalt")
         if new == text:
             if slot[action] < len(lst) - 1:
                 slot[action] += 1
@@ -483,11 +492,13 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
                 continue                      # try the same step again from the next stack
             log("The item did not change. Out of orbs" + (f" (all {len(lst)} stacks)" if len(lst) > 1 else "")
                 + " or a missed click.")
+            spent(action)
             return "unfixable", text, ann + (action == "annul"), exa + (action == "exalt")
         if action == "annul":
             ann += 1
         else:
             exa += 1
+        spent(action)
         text = new
 
 
@@ -1787,6 +1798,19 @@ class OrbGuard:
         self.used[key] = self.used.get(key, 0) + 1
         return name
 
+    def peek(self, pos, want="orb", names=()):
+        """The orb's name, read before any is used (NoOrb when the cell is empty or holds the wrong orb). Not a use:
+        the next ready() takes the first orb from this read."""
+        key = self._key(pos)
+        text = self.copy(pos)
+        n, name = orb_stack(text)
+        if not n:
+            raise NoOrb(want, "", self.used.get(key, 0))
+        if names and "Stack Size:" in text and not any(w.lower() in name.lower() for w in names):
+            raise NoOrb(want, name)
+        self.left[key] = n
+        return name
+
     def forget(self):
         """After a pause the player may have moved or refilled orbs: read every stack again."""
         self.left.clear()
@@ -1871,6 +1895,13 @@ def craft_orbs_needed(action, smart, prep):
     if prep or action in CRAFT_RESTART_ACTIONS:
         need += ["trans", "scour"]
     return list(dict.fromkeys(need))
+
+
+def craft_budget_main(v, action, smart, prep):
+    """[(orb name, chaos price or None)] of every orb an Alteration run clicks, for its budget. Annulment orbs have
+    no price box: the budget says it leaves them out."""
+    return [(orb_plural(CRAFT_ORB_ITEM[k]), price_chaos(v, "c_price_" + ("aug" if k == "augment" else k)))
+            for k in craft_orbs_needed(action, smart, prep) if k != "annul"]
 
 
 def parse_stack(text, orb):
@@ -1997,6 +2028,8 @@ def run_cost(v, mode, counts, cost=None):
             add(counts.get(k, 0), price_chaos(v, key) if key in v else None, CRAFT_ORB_LABEL.get(k, k))
     elif mode == "essence":
         add(counts.get("essence", 0), essence_price_chaos(v), "essences")
+        oname = (cost or {}).get("orb_name") or "Orb"           # Orb spam: only a Chaos Orb has a known price
+        add(counts.get("orb", 0), 1.0 if oname == "Chaos Orb" else None, orb_plural(oname))
         add(counts.get("scour", 0), price_chaos(v, "c_price_scour"), "scours")
         add(counts.get("exalt", 0), price_chaos(v, "c_price_exalt"), "exalts")
         add(counts.get("annul", 0), None, "annuls")
@@ -2022,6 +2055,24 @@ def budget_chaos(v):
     return b
 
 
+ORB_COUNT_NAMES = {"alt": "Alteration", "trans": "Transmute", "augment": "Augment", "regal": "Regal",
+                   "annul": "Annul", "scour": "Scour", "exalt": "Exalt", "crafts": "Craft", "essence": "Essence",
+                   "orb": "Orb"}
+
+
+def orb_plural(name):
+    """'Orbs of Annulment', 'Eldritch Exalted Orbs': the plural goes on the head word."""
+    head, of, tail = str(name).partition(" of ")
+    return f"{head}s{of}{tail}" if of else f"{name}s"
+
+
+def count_text(n, key, name=None):
+    """'1 Alteration', '12 Alterations': an orb count as people write it (the name never loses letters). name: the
+    orb's own name for Orb spam ('Eldritch Exalted Orb')."""
+    name = name or ORB_COUNT_NAMES.get(key, key)
+    return f"{n:,} {name if n == 1 else orb_plural(name)}"
+
+
 def session_lines(v, mode, counts, cost, secs, fx):
     """The summary printed when a run ends."""
     if v is None:
@@ -2035,10 +2086,8 @@ def session_lines(v, mode, counts, cost, secs, fx):
 def _session_lines(v, mode, counts, cost, secs, fx):
     if DRY.get("on"):
         return [f"Dry run: nothing was clicked and no orbs were used ({secs / 60:.1f} min)."]
-    names = {"alt": "Alterations", "trans": "Transmutes", "augment": "Augments", "regal": "Regals",
-             "annul": "Annuls", "scour": "Scours", "exalt": "Exalts", "crafts": "Crafts",
-             "essence": "Essences"}
-    parts = [f"{n:,} {names.get(k, k)}" for k, n in counts.items() if n]
+    oname = (cost or {}).get("orb_name") if mode == "essence" else None
+    parts = [count_text(n, k, oname if k == "orb" else None) for k, n in counts.items() if n]
     out = ["Session: " + (", ".join(parts) if parts else "nothing used") + f" in {secs / 60:.1f} min."]
     if mode == "horti" and cost and counts.get("crafts"):
         out.append("Lifeforce used: " + horti_cost_text(cost, counts["crafts"]) + ".")
@@ -2118,10 +2167,12 @@ class HistoryWindow(tk.Toplevel):
         if "chaos" in c:
             return f"{c['chaos']} Chaos"
         if "crafts" in c:
-            return f"{c['crafts']} station crafts"
+            return f"{c['crafts']} station craft" + ("" if c["crafts"] == 1 else "s")
+        if "orb" in c:
+            return count_text(c["orb"], "orb", e.get("orb_name"))
         if "essence" in c:
-            return f"{c['essence']} Essences, {c.get('scour', 0)} Scouring"
-        parts = [f"{c[k]} {CRAFT_ORB_LABEL[k]}" for k in CRAFT_COUNT_KEYS if c.get(k)]
+            return count_text(c["essence"], "essence") + ", " + count_text(c.get("scour", 0), "scour")
+        parts = [count_text(c[k], k) for k in CRAFT_COUNT_KEYS if c.get(k)]
         return ", ".join(parts) or "-"
 
     def reload(self):
@@ -2148,7 +2199,7 @@ class HistoryWindow(tk.Toplevel):
             return
         bits = [f"Craft totals: {st['runs']} run(s), {st['hits']} item(s) hit"]
         if st.get("per_hit"):
-            bits.append("per hit: " + ", ".join(f"{x:,.1f} {CRAFT_ORB_LABEL.get(k, k)}"
+            bits.append("per hit: " + ", ".join(f"{x:,.1f} {ORB_COUNT_NAMES.get(k, k)}s"
                                                 for k, x in st["per_hit"].items()))
             bits.append(f"{st['secs_per_hit'] / 60:,.1f} min per hit")
         if st.get("spent", 0) > 0:
@@ -3281,10 +3332,14 @@ class CraftTab(ttk.Frame):
                     cfg["have"][k] = max(0, int(float(raw)))
                 except ValueError:
                     pass
+        budget = app.budget_start(self._log, craft_budget_main(self.vars, cfg["action"], cfg["smart"],
+                                                               cfg.get("prep")))
+        if budget is False:
+            return
         app.stop_event.clear()
         app.pause_event.clear()
         app.dry_begin(self._log)
-        cfg["budget"] = app.budget_start(self._log)
+        cfg["budget"] = budget
         self._hits_clear()
         self._pos_txt = ""
         app.run_active = False
@@ -3993,6 +4048,49 @@ def horti_k_dist(class_name):
     return {4: 8 / 12, 5: 3 / 12, 6: 1 / 12}
 
 
+_unrollable = {}
+
+
+def pool_unrollable(class_idx):
+    """Pool entries ("group|side|influence") the game data (RePoE 3.30.0.6, poe1_tiertext) has no mod for at any tier
+    on this item type: 54 influence mods on two-hand axes, maces, swords and warstaves that belong to other weapons."""
+    k = str(class_idx)
+    if k not in _unrollable:
+        try:
+            import poe1_tiertext as TT
+            rows = TT.tier_text().get(k, {})
+            _unrollable[k] = {key for key, row in rows.items() if row and not any(mid for mid, _t in row)}
+        except Exception:
+            _unrollable[k] = set()
+    return _unrollable[k]
+
+
+_pool_names = {}
+
+
+def pool_names(class_idx):
+    """{(group, side, influence): name} for every mod of an item type, the same in every pool of that type (any
+    base, influence or item level). A group the item type holds more than once gets what tells its copies apart:
+    an influenced copy its influence ("IncreasedAttackSpeed (Shaper)"), a suffix copy of a group that is also a
+    prefix "(suffix)". A normal prefix, or a mod held once, keeps the plain name."""
+    k = str(class_idx)
+    if k not in _pool_names:
+        gone = pool_unrollable(class_idx)
+        ent = [x for x in horti_data()["c"][k]["m"] if f"{x[0]}|{x[1]}|{x[2]}" not in gone]
+        by = {}
+        for x in ent:
+            by.setdefault(x[0], []).append(x)
+        names = {}
+        for g, xs in by.items():
+            infls, sides = {x[2] for x in xs}, {x[1] for x in xs}
+            for x in xs:
+                q = ([HORTI_INFL[x[2]]] if x[2] and len(infls) > 1 else []) + \
+                    (["suffix"] if x[1] == "S" and len(sides) > 1 else [])
+                names[(x[0], x[1], x[2])] = f"{g} ({', '.join(q)})" if q else g
+        _pool_names[k] = names
+    return _pool_names[k]
+
+
 class HortiPool:
     """The modifiers one item (class, base type, item level, influences) can roll."""
 
@@ -4000,22 +4098,37 @@ class HortiPool:
         d = horti_data()
         e = d["c"][str(class_idx)]
         tagn = d["tags"]
+        gone = pool_unrollable(class_idx)
         self.entries = []          # (group, side, tagset, weight, tiers[(lvl, w)], infl)
         for g, side, infl, tg, tiers, nm, _names, *_x in e["m"]:
             excl = _x[0] if _x else g      # mods of one group exclude each other, whatever their stat
             txt = _x[2] if len(_x) > 2 else ""   # the mod's text, only where its tier name is shared by several mods
             if infl and infl not in influences:
                 continue
+            if f"{g}|{side}|{infl}" in gone:
+                continue                   # the game data has no such mod on this item type
             tl = [(lvl, ws[variant]) for lvl, ws in tiers if ws[variant] > 0]
             # tier number among all tiers this base has (T1 = highest required level)
             ok = [(lvl, w, n + 1) for n, (lvl, w) in enumerate(tl) if lvl <= ilvl]
             wt = sum(w for _, w, _ in ok)
             if wt > 0:
                 self.entries.append((g, side, frozenset(tagn[i] for i in tg), wt, ok, infl, nm, excl, txt))
+        # each entry is found by its own name, the same in every pool of the item type (pool_names); data_group
+        # keeps the game data's own group name of every entry
+        self.data_group = [x[0] for x in self.entries]
+        names = pool_names(class_idx)
+        self.entries = [(names.get((x[0], x[1], x[5]), x[0]),) + x[1:] for x in self.entries]
         self.n = len(self.entries)
         self.by_group = {x[0]: i for i, x in enumerate(self.entries)}
         ids = {}
         self.excl = [ids.setdefault(x[7], len(ids)) for x in self.entries]
+
+    def index_of(self, group, side, infl=0):
+        """The entry of a game data group, side ('P'/'S') and influence, or None."""
+        for i, x in enumerate(self.entries):
+            if self.data_group[i] == group and x[1] == side and x[5] == infl:
+                return i
+        return None
 
     def tagged(self, tag):
         return [i for i, x in enumerate(self.entries) if tag in x[2]]
@@ -5448,10 +5561,13 @@ class HortiTab(ttk.Frame):
                 self._log(f"Lifeforce for {afford:,} crafts: the run will stop after {afford:,}.", BLUE)
                 cfg["max"] = afford
         terms, _ = parse_terms(cfg["regex"], craft_match_text)
+        budget = app.budget_start(self._log, [("lifeforce", horti_chaos(self.vars, cfg.get("cost", {}), 1))])
+        if budget is False:
+            return
         app.stop_event.clear()
         app.pause_event.clear()
         app.dry_begin(self._log)
-        cfg["budget"] = app.budget_start(self._log)
+        cfg["budget"] = budget
         app.run_active = False
         self.crafts = 0
         self.count_lbl.config(text="Crafts: 0")
@@ -5531,6 +5647,7 @@ class HortiTab(ttk.Frame):
         app, q = self.app, self.app.q
         started = time.time()
         state = {"n": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0}
+        fx_live = {"annul": 0, "exalt": 0}           # orbs a fix-up in progress has used so far
 
         def matches(text):
             pos = [t for t in terms if not t.neg]
@@ -5549,13 +5666,15 @@ class HortiTab(ttk.Frame):
         def finish(label, color, detail):
             history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "horti",
                          "result": label, "detail": detail,
-                         "counts": {"crafts": state["n"], "annul": state["ann"], "exalt": state["exa"]},
+                         "counts": {"crafts": state["n"], "annul": state["ann"] + fx_live["annul"],
+                                    "exalt": state["exa"] + fx_live["exalt"]},
                          "life": {k: a * state["n"] for k, a in cfg.get("cost", {}).items()},
                          "hits": 1 if label == "MATCH" else 0,
                          "secs": round(time.time() - started, 1), "regex": cfg.get("regex", ""),
                          "items": state["item"] if label == "MATCH" else ""})
-            for ln in session_lines(getattr(app, "vars", None), "horti", {"crafts": state["n"], "annul": state["ann"],
-                                                       "exalt": state["exa"]}, cfg.get("cost", {}),
+            for ln in session_lines(getattr(app, "vars", None), "horti",
+                                    {"crafts": state["n"], "annul": state["ann"] + fx_live["annul"],
+                                     "exalt": state["exa"] + fx_live["exalt"]}, cfg.get("cost", {}),
                                     time.time() - started,
                                     {"tried": state["fxt"], "fixed": state["fxm"], "lost": state["fxl"]}):
                 put("log", ln, MUTED)
@@ -5576,8 +5695,8 @@ class HortiTab(ttk.Frame):
 
         def budget_check():
             if budget["chaos"] and not budget["hit"]:
-                spent, _m = run_cost(app.vars, "horti", {"crafts": state["n"], "annul": state["ann"],
-                                                         "exalt": state["exa"]}, cfg.get("cost", {}))
+                spent, _m = run_cost(app.vars, "horti", {"crafts": state["n"], "annul": state["ann"] + fx_live["annul"],
+                                                         "exalt": state["exa"] + fx_live["exalt"]}, cfg.get("cost", {}))
                 if spent >= budget["chaos"]:
                     budget["hit"] = True
                     put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
@@ -5645,9 +5764,10 @@ class HortiTab(ttk.Frame):
                     pos_t = [t for t in terms if not t.neg]
                     put("status", "FIXING", GREEN, "Annul / Exalt fix-up")
                     res, text, na, ne = run_fixup(app, cfg, text, pos_t, matches, read, use_orb,
-                                                  lambda m: put("log", m, BLUE), paused)
+                                                  lambda m: put("log", m, BLUE), paused, fx_live)
                     state["ann"] += na
                     state["exa"] += ne
+                    fx_live["annul"] = fx_live["exalt"] = 0
                     if na or ne:
                         state["fxt"] += 1
                         state["fxm"] += res == "match"
@@ -5658,6 +5778,10 @@ class HortiTab(ttk.Frame):
                     if res == "match":
                         finish("MATCH", GREEN, f"Matched after {state['n']} crafts, {state['ann']} annuls and "
                                                f"{state['exa']} exalts.")
+                        return
+                    if res == "unread":
+                        finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
+                                             "before crafting on an unknown item.")
                         return
                     if res == "stop":
                         continue
@@ -5673,6 +5797,9 @@ class HortiTab(ttk.Frame):
                     finish("STALLED", RED, f"The item has not changed in {stalls} crafts. Probably out of "
                                            f"lifeforce or craft uses, or the craft button click is missing.")
                     return
+                budget_check()                    # a fix-up's last orb may have reached the budget
+                if app.stop_event.is_set():
+                    continue
                 put("status", "CRAFTING", GREEN, f"Craft {state['n'] + 1} of up to {cfg['max']}")
                 wait_game()
                 move(cfg["btn"])
@@ -5725,7 +5852,8 @@ class EssenceTab(HortiTab):
         self._pos_row(f1, 3, "Item", "e_item_x", "e_item_y", "The Normal item to craft.")
         self.pos_hint = ttk.Label(f1, style="Muted.TLabel", wraplength=270, justify="left",
                                   text="Click Pick, then hover the target in-game. Start with a Normal "
-                                       "(white) item; a Rare one is Scoured first.")
+                                       "(white) or Rare item. Whispering to Wailing essences Scour a Rare first; a "
+                                       "Magic item is always Scoured first.")
         self.pos_hint.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
 
         tipped(left, ttk.Button, "Odds, expected essences and chaos cost for an essence on your item type, and the regex builder for the stats you want.",
@@ -5753,12 +5881,14 @@ class EssenceTab(HortiTab):
         mf.grid(row=8, column=0, columnspan=6, sticky="w", pady=(8, 0))
         ttk.Label(mf, text="Between tries:").pack(anchor="w")
         for val, txt, tp in (("auto", "Auto (read the essence)",
-                              "Reads the essence stack. Deafening essences reforge a Rare item directly, so no "
-                              "Scouring is used. Every other tier is Scoured between tries."),
+                              "Reads the essence stack. Screaming, Shrieking, Deafening and corrupted essences "
+                              "reforge a Rare item directly, so no Scouring is used. Whispering to Wailing are "
+                              "Scoured between tries."),
                              ("scour", "Scour back to Normal",
-                              "For Whispering to Shrieking essences, which only work on Normal items."),
+                              "For Whispering to Wailing essences, which only work on Normal items."),
                              ("direct", "Reroll the Rare directly (no Scouring)",
-                              "For Deafening essences, which reforge a Rare item.")):
+                              "For Screaming, Shrieking, Deafening and corrupted essences, which reforge a Rare "
+                              "item.")):
             tipped(mf, ttk.Radiobutton, tp, text=txt, value=val, variable=self.vars["e_mode"]).pack(anchor="w")
         r = 9
         for var, text in (("e_adv", "Use Ctrl+Alt+C copy (matches affix names too)"),):
@@ -5838,15 +5968,19 @@ class EssenceTab(HortiTab):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
             return
         terms, _ = parse_terms(cfg["regex"], craft_match_text)
+        # Orb spam's orb is read from its stack when the run starts: the run checks its price then
+        budget = app.budget_start(self._log, [] if cfg["chaos"] else [("essences", essence_price_chaos(self.vars))])
+        if budget is False:
+            return
         app.stop_event.clear()
         app.pause_event.clear()
         app.dry_begin(self._log)
-        cfg["budget"] = app.budget_start(self._log)
+        cfg["budget"] = budget
         app.run_active = False
         self.crafts = 0
         self.count_lbl.config(text="Essences: 0   Scours: 0")
         self._run_ui(True)
-        self._log(f"Starting: up to {cfg['max']} {'Chaos Orbs' if cfg['chaos'] else 'essences'} until the item "
+        self._log(f"Starting: up to {cfg['max']} {'orbs' if cfg['chaos'] else 'essences'} until the item "
                   "matches.", BLUE)
         self.worker = threading.Thread(target=self._run, args=(terms, cfg), daemon=True)
         self.worker.start()
@@ -5854,21 +5988,28 @@ class EssenceTab(HortiTab):
     def _run(self, terms, cfg):
         app, q = self.app, self.app.q
         started = time.time()
-        st = {"ess": 0, "scour": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0}
+        st = {"ess": 0, "scour": 0, "item": "", "ann": 0, "exa": 0, "fxt": 0, "fxm": 0, "fxl": 0, "orb_name": None}
+        fx_live = {"annul": 0, "exalt": 0}           # orbs a fix-up in progress has used so far
 
         def put(*m):
             q.put(("essence",) + m)
         chaos = bool(cfg.get("chaos"))
-        noun = "Chaos Orbs" if chaos else "essences"
+        noun = "orbs" if chaos else "essences"
+
+        def counts_now():
+            """Orb spam counts orbs as orbs (its own name), never as essences. A fix-up's orbs count as they go."""
+            return {("orb" if chaos else "essence"): st["ess"], "scour": st["scour"],
+                    "annul": st["ann"] + fx_live["annul"], "exalt": st["exa"] + fx_live["exalt"]}
 
         def finish(label, color, detail):
-            history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "essence", "result": label,
-                         "detail": detail, "counts": {"essence": st["ess"], "scour": st["scour"], "annul": st["ann"],
-                                    "exalt": st["exa"]},
-                         "hits": 1 if label == "MATCH" else 0, "secs": round(time.time() - started, 1),
-                         "regex": cfg.get("regex", ""), "items": st["item"] if label == "MATCH" else ""})
-            for ln in session_lines(getattr(app, "vars", None), "essence", {"essence": st["ess"], "scour": st["scour"],
-                                                         "annul": st["ann"], "exalt": st["exa"]}, None,
+            entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "essence", "result": label,
+                     "detail": detail, "counts": counts_now(),
+                     "hits": 1 if label == "MATCH" else 0, "secs": round(time.time() - started, 1),
+                     "regex": cfg.get("regex", ""), "items": st["item"] if label == "MATCH" else ""}
+            if chaos:
+                entry["orb_name"] = st["orb_name"]
+            history_add(entry)
+            for ln in session_lines(getattr(app, "vars", None), "essence", counts_now(), {"orb_name": st["orb_name"]},
                                     time.time() - started,
                                     {"tried": st["fxt"], "fixed": st["fxm"], "lost": st["fxl"]}):
                 put("log", ln, MUTED)
@@ -5906,10 +6047,10 @@ class EssenceTab(HortiTab):
 
         def budget_check():
             if budget["chaos"] and not budget["hit"]:
-                spent, _m = run_cost(app.vars, "essence", {"essence": st["ess"], "scour": st["scour"],
-                                                           "annul": st["ann"], "exalt": st["exa"]})
-                if chaos:
-                    spent = float(st["ess"])
+                spent, miss = run_cost(app.vars, "essence", counts_now(), {"orb_name": st["orb_name"]})
+                if miss and not budget.get("told"):
+                    budget["told"] = True
+                    put("log", f"The budget can't count {', '.join(miss)} (no price): it counts the rest.", ACCENT)
                 if spent >= budget["chaos"]:
                     budget["hit"] = True
                     put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
@@ -5938,7 +6079,9 @@ class EssenceTab(HortiTab):
 
         def use(pos, want="orb", names=()):
             wait_game()
-            guard.ready(pos, want, names)          # NoOrb before any click: an empty cell would lift the item
+            got = guard.ready(pos, want, names)    # NoOrb before any click: an empty cell would lift the item
+            if chaos and got and pos == cfg["ess"]:
+                st["orb_name"] = got               # Orb spam: the orb's own name, for the summary and its price
             move(pos); wait()
             release_modifiers()
             pyautogui.click(button="right"); wait()
@@ -5959,33 +6102,49 @@ class EssenceTab(HortiTab):
                     return
                 put("status", "STARTING", ACCENT, f"Click into the game window... {s}")
                 app._sleep(1)
-            direct = cfg.get("mode") == "direct"
-            if cfg.get("mode", "auto") == "auto":
+            direct = chaos or cfg.get("mode") == "direct"      # Orb spam rerolls the Rare itself: never Scour
+            if not chaos and cfg.get("mode", "auto") == "auto":
                 et = copy_spot(app, cfg["ess"], move)
                 if "Essence" in et:
-                    direct = "Deafening" in et
-                    put("log", ("Deafening essence: rerolls the Rare directly, no Scouring." if direct else
+                    ename = next((ln.strip() for ln in et.splitlines() if "Essence" in ln), "")
+                    direct = essence_reforges_rare(ename)
+                    put("log", (f"{ename}: rerolls the Rare directly, no Scouring." if direct else
                                 "This essence only works on Normal items: Scouring between tries."), BLUE)
                 else:
                     put("log", "Could not read the essence stack. Scouring between tries.", ACCENT)
+            if budget["chaos"] and not direct and price_chaos(app.vars, "c_price_scour") is None:
+                finish("STOPPED", RED, "The budget can't count Orbs of Scouring (no price), and this essence is "
+                                       "Scoured off between tries, so nothing was used. Type the Scouring price, or "
+                                       "clear the budget box.")
+                return
             text = read()
             if not text:
                 finish("ERROR", RED, "Nothing could be read at the Item position.")
                 return
             stalls = 0
             if chaos and craft_rarity(text) not in ("Rare", ""):
-                finish("ERROR", RED, "Chaos Orbs need a Rare item at the Item position (this one is "
+                finish("ERROR", RED, "Orb spam needs a Rare item at the Item position (this one is "
                                      f"{craft_rarity(text) or 'not a Rare'}).")
                 return
+            if chaos and budget["chaos"]:
+                st["orb_name"] = guard.peek(cfg["ess"], "orb") or st["orb_name"]
+                spent, miss = run_cost(app.vars, "essence", {"orb": 1}, {"orb_name": st["orb_name"]})
+                if miss:
+                    finish("STOPPED", RED, f"The budget can't count {', '.join(miss)} (no price), so no orb was "
+                                           "used. Clear the budget box and use Max orbs to limit the run.")
+                    return
             while True:
                 if app.stop_event.is_set():
                     finish("STOPPED", MUTED, f"Stopped after {st['ess']} {noun}.")
                     return
                 paused()
+                if app.stop_event.is_set():           # the budget or a stop came in while paused: no more orbs
+                    continue
                 if craft_rarity(text) in ("Unique", "Currency"):
                     finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
                     return
-                if not direct and craft_rarity(text) not in ("Normal", ""):
+                # Scour back to Normal for Whispering to Wailing essences; a Magic item takes no essence at all
+                if craft_rarity(text) not in ("Normal", "") and (not direct or (not chaos and craft_rarity(text) == "Magic")):
                     if craft_rarity(text) in ("Unique", "Currency"):
                         finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
                         return
@@ -6010,8 +6169,8 @@ class EssenceTab(HortiTab):
                 if st["ess"] >= cfg["max"]:
                     finish("LIMIT", ACCENT, f"Reached the maximum of {cfg['max']} {noun}.")
                     return
-                put("status", "CHAOS ROLL" if chaos else "ESSENCING", GREEN,
-                    f"{'Chaos Orb' if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
+                put("status", "ROLLING" if chaos else "ESSENCING", GREEN,
+                    f"{(st['orb_name'] or 'Orb') if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
                 use_main()
                 st["ess"] += 1
                 put("counts", st["ess"], st["scour"])
@@ -6024,15 +6183,20 @@ class EssenceTab(HortiTab):
                     pos_t = [t for t in terms if not t.neg]
                     put("status", "FIXING", GREEN, "Annul / Exalt fix-up")
                     res, new, na, ne = run_fixup(app, cfg, new, pos_t, matches, read, use_orb,
-                                                 lambda m: put("log", m, BLUE), paused)
+                                                 lambda m: put("log", m, BLUE), paused, fx_live)
                     st["ann"] += na
                     st["exa"] += ne
+                    fx_live["annul"] = fx_live["exalt"] = 0
                     if na or ne:
                         st["fxt"] += 1
                         st["fxm"] += res == "match"
                         st["fxl"] += res == "lost"
                         st["item"] = new
                         put("log", f"Fix-up: {na} annul(s), {ne} exalt(s) -> {res}.", BLUE)
+                    if res == "unread":
+                        finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
+                                             "before using anything on an unknown item.")
+                        return
                     if res == "match":
                         finish("MATCH", GREEN, f"Matched after {st['ess']} {noun}, {st['scour']} scours, "
                                                f"{st['ann']} annuls and {st['exa']} exalts.")
@@ -6044,14 +6208,15 @@ class EssenceTab(HortiTab):
                         stalls = 0
                         continue
                 if matches(new):
-                    finish("MATCH", GREEN, (f"Matched after {st['ess']} Chaos Orbs." if chaos else
-                                                   f"Matched after {st['ess']} essences and {st['scour']} scours."))
+                    finish("MATCH", GREEN, (f"Matched after {count_text(st['ess'], 'orb', st['orb_name'] or 'orb')}."
+                                            if chaos else f"Matched after {st['ess']} essences and {st['scour']} scours."))
                     return
                 if new == text or (not direct and craft_rarity(new) in ("Normal", "") and new == text):
                     stalls += 1
                     if stalls >= cfg["stall"]:
-                        finish("STALLED", RED, ("The Chaos Orb did nothing. Out of Chaos Orbs, the item is not Rare, "
-                                                "or a missed click.") if chaos else
+                        orb = st["orb_name"] or "orb"
+                        finish("STALLED", RED, (f"The {orb} did nothing. Out of {orb_plural(orb)}, the item is not "
+                                                "Rare, or a missed click.") if chaos else
                                                ("The essence did nothing. Out of essences, the wrong "
                                                 "essence tier for this item, or a missed click."))
                         return
@@ -7156,7 +7321,7 @@ class EssenceOddsWindow(HortiOddsWindow):
         pe = essence_price_chaos(v)
         if pe is None:
             return None
-        direct = c["text"].startswith("Deafening")
+        direct = essence_reforges_rare(c["text"])
         ps = price_chaos(v, "c_price_scour")
         if not direct and ps is None:
             return None
@@ -7389,11 +7554,11 @@ class EssenceOddsWindow(HortiOddsWindow):
     def _cost_lines(self, c, exp, p):
         import math
         n90 = math.ceil(math.log(0.1) / math.log(1 - p)) if p < 1 else 1
-        direct = c["text"].startswith("Deafening")
+        direct = essence_reforges_rare(c["text"])
         sc, sc90 = (0.0, 0) if direct else (max(exp - 1, 0), n90 - 1)
         lines = [("", "")]
         if direct:
-            lines.append(("Deafening essences reforge a Rare item, so no Scouring orbs are needed.", "m"))
+            lines.append(("This essence reforges a Rare item, so no Scouring orbs are needed.", "m"))
             lines.append((f"Expected: {exp:,.1f} essences", "g"))
             lines.append((f"For a 90% chance: {n90:,} essences", ""))
         else:
@@ -7674,6 +7839,7 @@ class SettingsTab(ttk.Frame):
         tipped(row, ttk.Button, "Copies your version, settings (without screen positions), the last log lines and "
                "the last item read, ready to paste into a bug report.",
                text="Copy bug report", command=app.copy_bug_report).pack(side="left")
+        ttk.Label(f3, text=GGG_NOTICE, style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.refresh()
 
     def _apply(self):
@@ -9052,7 +9218,7 @@ class App(tk.Tk):
             "corner aborts. (Change the keys on the Settings tab.)\n\n"
             "Settings are saved automatically.\n\n"
             "Please note: automating the game goes against Grinding Gear Games' rules and can "
-            "get an account banned. Use this at your own risk.",
+            "get an account banned. Use this at your own risk.\n\n" + GGG_NOTICE,
             parent=self)
 
     def report_callback_exception(self, exc, val, tb):
@@ -9713,15 +9879,33 @@ class App(tk.Tk):
                 f"Stops after {DRY['limit']} would-be clicks.", ACCENT)
         return on
 
-    def budget_start(self, log):
-        """Chaos budget for the run, or None. Warns when it is set in divines but the Divine price is unknown."""
+    def budget_start(self, log, main=()):
+        """Chaos budget for the run, None for no budget, or False when the run must not start: main lists
+        (name, chaos price or None) of what every try uses, and a budget can't count one with no price (it would
+        run on to the Max box). Warns when it is set in divines but the Divine price is unknown."""
         raw = _num(self.vars["budget_val"])
         if not raw or raw <= 0:
             return None
+        miss = [name for name, price in main if price is None]
+        if miss:
+            msg = (f"The budget can't count {', '.join(miss)}: no price. Type the price, or clear the budget box "
+                   "(the Max box still stops the run).")
+            log(msg, RED)
+            try:
+                messagebox.showerror("Budget", msg)
+            except Exception:
+                pass
+            return False
         b = budget_chaos(self.vars)
         if b is None:
-            log("Budget ignored: it is in divines but the Divine price is not filled in.", ACCENT)
-            return None
+            msg = ("The budget is in divines but the Divine price is blank, so it can't be counted. Type the Divine "
+                   "price, or clear the budget box (the Max box still stops the run).")
+            log(msg, RED)
+            try:
+                messagebox.showerror("Budget", msg)
+            except Exception:
+                pass
+            return False
         log(f"Budget: the run stops once {b:,.1f} chaos is spent (worked out from your price boxes; "
             "Annulment orbs have no price box and are not counted).", BLUE)
         return b
@@ -16063,8 +16247,11 @@ class FractureCostWindow(tk.Toplevel):
 #  CRAFT PLANNER  (fossils, Horticrafting, essences and fracture-first routes for one set of wanted stats)
 # =====================================================================
 # Fossil effects: tag -> weight multiplier ("more" = x10, "no" = x0, "fewer" = x0.15; "" = mods with no tags).
-# From poedb.tw's fossil pages. Not modelled: Tangled (random), Hollow / Bloodstained / Glyphic / Gilded (no weight
-# change), Fractured (fractures a random mod). Sanctified: higher-level mods are more common (community estimate).
+# The PoE wiki's fossil table (Fossil page, read 2026-12-21; from DelveCraftingModifiers.dat; no fossil weight change
+# since 3.25 in its history): "more" is x10 (Prismatic x6), "fewer" x0.15, "no" x0. Not modelled: Tangled
+# (random), Hollow / Bloodstained / Glyphic / Gilded (no weight change), Fractured (fractures a random mod).
+# Sanctified: weight x (1 + 0.01 x (mod level - 40)). FOSSILS is the short form for the screen ("more fire, no cold");
+# FOSSIL_RULES are the exact rules. Each fossil changes a mod once, even when several of its tags apply (wiki).
 FOSSILS = {
     "Scorched Fossil": {"fire": 10, "cold": 0},
     "Frigid Fossil": {"cold": 10, "fire": 0},
@@ -16073,8 +16260,8 @@ FOSSILS = {
     "Aberrant Fossil": {"chaos": 10, "lightning": 0},
     "Pristine Fossil": {"life": 10, "defences": 0},
     "Dense Fossil": {"defences": 10, "life": 0},
-    "Corroded Fossil": {"elemental": 0, "bleed": 10, "poison": 10},
-    "Prismatic Fossil": {"elemental": 10, "bleed": 0, "poison": 0},
+    "Corroded Fossil": {"elemental": 0, "physical or chaos ailment": 10},
+    "Prismatic Fossil": {"elemental": 6, "physical or chaos ailment": 0},
     "Aetheric Fossil": {"caster": 10, "attack": 0.15},
     "Serrated Fossil": {"attack": 10, "caster": 0.15},
     "Lucent Fossil": {"mana": 10, "speed": 0},
@@ -16086,6 +16273,52 @@ FOSSILS = {
     "Faceted Fossil": {"gem": 10},
     "Sanctified Fossil": {},
 }
+_ELEMENTAL = (("elemental",), ("fire",), ("cold",), ("lightning",))
+_DOT_AILMENT = (("physical", "ailment"), ("chaos", "ailment"))
+
+
+def _fossil_rules():
+    """{fossil: [(multiplier, [tags that must all be on the mod, ...any of these sets])]}; () = a tagless mod."""
+    out = {}
+    for name, eff in FOSSILS.items():
+        rules = []
+        for tag, mult in eff.items():
+            if tag == "elemental":
+                sets = _ELEMENTAL
+            elif tag == "physical or chaos ailment":
+                sets = _DOT_AILMENT
+            elif tag == "":
+                sets = ((),)
+            else:
+                sets = ((tag,),)
+            rules.append((mult, sets))
+        out[name] = rules
+    return out
+
+
+FOSSIL_RULES = _fossil_rules()
+
+
+def fossil_factor(name, tags):
+    """One fossil's weight change on a mod with these tags: 0 when a 'no' rule matches; else its 'more' multiplier
+    once (however many of its tags match), times its 'fewer' multiplier when one matches. A mod that one fossil both
+    boosts and lowers (Serrated or Aetheric on a mod tagged attack AND caster) gets both (x1.5); the wiki doesn't say
+    which one the game uses."""
+    tags = set(tags or ())
+    more, fewer = 1.0, 1.0
+    for mult, sets in FOSSIL_RULES.get(name, ()):
+        hit = any((not tags) if s == () else set(s) <= tags for s in sets)
+        if not hit:
+            continue
+        if mult == 0:
+            return 0.0
+        if mult > 1:
+            more = max(more, float(mult))
+        else:
+            fewer = min(fewer, float(mult))
+    return more * fewer
+
+
 RESONATORS = {1: "Primitive Chaotic Resonator", 2: "Potent Chaotic Resonator",
               3: "Powerful Chaotic Resonator", 4: "Prime Chaotic Resonator"}
 
@@ -16111,22 +16344,22 @@ def fossil_pool(pool, fossils):
     """A copy of the pool with the fossils' weight changes applied (mods that end up at weight 0 are removed)."""
     import copy
     sanct = "Sanctified Fossil" in fossils
-    ents = []
-    for e in pool.entries:
+    ents, groups = [], []
+    for i_, e in enumerate(pool.entries):
         f = 1.0
-        for name in fossils:
-            for tag, m_ in FOSSILS[name].items():
-                if (not e[2]) if tag == "" else (tag in e[2]):
-                    f *= m_
+        for name in fossils:                   # fossils multiply together (the wiki says adding is more likely)
+            f *= fossil_factor(name, e[2])
         if f <= 0:
             continue
-        tiers, wt = e[4], e[3]
+        tiers = e[4]
         if sanct:
             tiers = [(lvl, w * max(0.05, 1 + (lvl - 40) / 100.0), tn) for lvl, w, tn in tiers]
-            wt = sum(w for _, w, _ in tiers)
-        ents.append(e[:3] + (wt * f, tiers) + e[5:])
+        tiers = [(lvl, w * f, tn) for lvl, w, tn in tiers]      # every tier scales, so tier odds stay right
+        ents.append(e[:3] + (sum(w for _, w, _ in tiers), tiers) + e[5:])
+        groups.append(pool.data_group[i_])
     new = copy.copy(pool)
     new.entries = ents
+    new.data_group = groups
     new.n = len(ents)
     new.by_group = {x[0]: i for i, x in enumerate(ents)}
     ids = {}
@@ -16196,6 +16429,17 @@ def plan_want_tiers(sets, raws, floors):
     return want
 
 
+ESSENCE_NORMAL_ONLY = ("Whispering", "Muttering", "Weeping", "Wailing")
+GGG_NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
+
+
+def essence_reforges_rare(name):
+    """True for essences that also reforge a Rare item: Screaming, Shrieking, Deafening, the corrupted ones,
+    Desolation and Trickery. Whispering to Wailing only turn a Normal item Rare (game text, poedb, 3.30)."""
+    n = next((ln.strip() for ln in str(name or "").splitlines() if "Essence" in ln), "")   # a copied stack: its name
+    return bool(n) and not n.startswith(ESSENCE_NORMAL_ONLY)
+
+
 def essence_fixed(model, cn, ci, vi):
     """(group, side, tier) the essence guarantees on this item type and base, or None."""
     e = horti_data()["ess"][model[1]]
@@ -16215,6 +16459,26 @@ def essence_fixed(model, cn, ci, vi):
         tiers = [lvl for lvl, ws in pick[1] if ws[vi] > 0]
     tier = 1 + sum(1 for lv in tiers if lv > req) if tiers else 1
     return (g, side, tier)
+
+
+def plan_infl_exalt_p(pool, sets, want, have, avoid, need, ii):
+    """Chance one influence Exalted Orb (influence ii) adds a wanted stat, or None when it can't finish the item:
+    it adds one random modifier of that influence's pool by weight. Only the accepted tiers (want: {group: tier
+    set or None}) of the wanted mods with that influence count, out of every tier of every mod of that influence
+    whose group isn't on the item already (a mod blocks its whole group, influenced copies too)."""
+    hv = set(have or [])
+    unmet = [s_ for s_ in sets if not any(g in hv for g in s_)]
+    if not unmet or len(sets) - len(unmet) + 1 < need or any(g in hv for g in avoid):
+        return None
+    blocked = {pool.excl[pool.by_group[g]] for g in hv if g in pool.by_group}
+    tot = sum(x[3] for i, x in enumerate(pool.entries) if x[5] == ii and pool.excl[i] not in blocked)
+    hit = {g for s_ in unmet for g in s_ if g in pool.by_group and pool.entries[pool.by_group[g]][5] == ii
+           and pool.excl[pool.by_group[g]] not in blocked}
+    win = 0.0
+    for g in hit:
+        ok = (want or {}).get(g)
+        win += sum(w for _lvl, w, tn in pool.entries[pool.by_group[g]][4] if ok is None or tn in ok)
+    return win / tot if tot > 0 and win > 0 else None
 
 
 def run_plan(j, progress=None):
@@ -16372,20 +16636,13 @@ def run_plan(j, progress=None):
     inf_set = list(j.get("infl") or [])
     if len(inf_set) == 1 and inf_set[0] in (3, 4, 5, 6):
         ii = inf_set[0]
-        hv = set(j.get("have") or [])
-        unmet = [s_ for s_ in j["sets"] if not any(g in hv for g in s_)]
-        met = len(j["sets"]) - len(unmet)
-        if len(unmet) >= 1 and met + 1 >= j["need"] and not any(g in hv for g in j["avoid"]):
-            tot = sum(x[3] for x in pool.entries if x[5] == ii and x[0] not in hv)
-            hit = {g for s_ in unmet for g in s_ if g in pool.by_group and pool.entries[pool.by_group[g]][5] == ii}
-            win = sum(pool.entries[pool.by_group[g]][3] for g in hit)
-            if tot > 0 and win > 0:
-                ip = j.get("infl_price")
-                ip = ip.get(ii) if isinstance(ip, dict) else ip
-                p = win / tot
-                add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on an item with an open slot", p, ip,
-                    ["Adds the influence and one random modifier from its pool. Only works while the item has no "
-                     "different influence, and needs an open prefix or suffix."], meta={"infl_ex": HORTI_INFL[ii]})
+        p = plan_infl_exalt_p(pool, j["sets"], j.get("want") or {}, j.get("have"), j["avoid"], j["need"], ii)
+        if p:
+            ip = j.get("infl_price")
+            ip = ip.get(ii) if isinstance(ip, dict) else ip
+            add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on an item with an open slot", p, ip,
+                ["Adds the influence and one random modifier from its pool. Only works while the item has no "
+                 "different influence, and needs an open prefix or suffix."], meta={"infl_ex": HORTI_INFL[ii]})
     # --- essences
     for c, fx, pr in essences:
         p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0}, fx=True)
@@ -16816,28 +17073,56 @@ def recomb_short(text):
 
 
 def recomb_doubling_odds(w=1000, counts=None):
-    """1 wanted + 1 wanted -> 2 on one side with the crafted-doubling trick: each parent also carries the SAME safe crafted
-    mod, so the pool is 4 but the two crafted entries are one modifier. Returns the chance of keeping both wanted mods."""
+    """1 wanted + 1 wanted -> 2 on one side when BOTH parents carry the same crafted mod. Since patch 3.30.0e
+    (November 2026) bench crafts count as exclusive: the two crafted entries take one slot of the pool between them,
+    so the old ~40% trick is gone. This model lets both entries be drawn for that slot (about 13%); the PoE wiki says
+    only one enters the pool (then it equals one craft, about 20%). Either way it is no better than one craft."""
     mods = [{"side": "P", "text": "wanted one", "w": w, "want": True},
             {"side": "P", "text": "wanted two", "w": w, "want": True},
-            {"side": "P", "text": "safe crafted mod", "w": w},
-            {"side": "P", "text": "safe crafted mod", "w": w}]
+            {"side": "P", "text": "crafted mod", "w": w, "excl": True},
+            {"side": "P", "text": "crafted mod", "w": w, "excl": True}]
     return recomb_odds(mods, counts=counts)["p"]
 
 
-RECOMB_CRAFT_W = 1000          # weight assumed for a safe crafted modifier (the testers assume 1000)
+def recomb_one_craft_odds(w1=1000, w2=None, wc=None, counts=None):
+    """1 wanted + 1 wanted -> 2 on one side when ONE parent carries a crafted mod (weight wc, the testers' 1000 when
+    not given). It is exclusive (3.30.0e) and takes one slot of the pool, so the pool is 3 instead of 2: about 20%
+    instead of 4% for two weight-1000 mods, less for rarer mods. Worked out from the community rules, not measured
+    after 3.30.0e."""
+    mods = [{"side": "P", "text": "wanted one", "w": w1, "want": True},
+            {"side": "P", "text": "wanted two", "w": w1 if w2 is None else w2, "want": True},
+            {"side": "P", "text": "crafted mod", "w": RECOMB_CRAFT_W if wc is None else wc, "excl": True}]
+    return recomb_odds(mods, counts=counts)["p"]
+
+
+RECOMB_CRAFT_W = 1000          # weight assumed for a crafted modifier (the testers assume 1000)
 
 
 def _bits(m):
     return [i for i in range(8) if m >> i & 1]
 
 
+def recomb_route_wants(mods):
+    """The route planner's wanted list from the page's mods: each wanted modifier once, with its weight, its
+    Alterations count and whether it is exclusive."""
+    wants, seen = [], set()
+    for m in mods:
+        k = recomb_key(m["text"])
+        if m.get("want") and k not in seen:
+            seen.add(k)
+            wants.append({"side": m["side"], "text": m["text"], "w": m["w"], "alts": m.get("alts"),
+                          "excl": bool(m.get("excl"))})
+    return wants
+
+
 def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
     """Cheapest way to build an item that has every wanted modifier, by combining pieces in the Recombinator.
     wants: [{'side': 'P'|'S', 'text', 'w'}] (distinct modifiers). objective: 'combines' or 'items' (feeder items used).
-    Pieces are items that hold only wanted mods (optionally plus one safe crafted mod on a side). Failed combines
-    destroy both inputs and nothing is salvaged, so costs are slightly pessimistic. Returns
-    {'combines', 'items', 'crafts', 'p', 'steps': [...]} or {'trivial': True}."""
+    Pieces are items that hold only wanted mods (optionally plus one spare crafted mod on a side). A wanted mod with
+    'excl' is exclusive. Failed combines destroy both inputs and nothing is salvaged, so costs are slightly
+    pessimistic. A wanted exclusive mod keeps spare crafts (exclusive too) out of every combine that holds it, and
+    two are refused (the result keeps one exclusive mod, PoE wiki). Returns {'combines', 'items', 'crafts', 'p', 'steps': [...],
+    'removals' (expected Remove Crafted Mods uses)}, {'impossible': True, 'why'?} or {'trivial': True}."""
     cw = RECOMB_CRAFT_W if cw is None else cw
     P = [w for w in wants if w["side"] == "P"]
     S = [w for w in wants if w["side"] == "S"]
@@ -16845,6 +17130,13 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         raise ValueError("A Rare item has at most 3 prefixes and 3 suffixes, so at most 3 wanted on each side.")
     if len(P) + len(S) < 2:
         return {"trivial": True}
+    n_excl = sum(1 for w in wants if w.get("excl"))
+    if n_excl > 1:                  # PoE wiki: the result keeps one exclusive modifier at most
+        return {"impossible": True, "why": "Only one exclusive modifier stays on a Recombinator result (PoE wiki), "
+                                           "so two wanted exclusive modifiers can't both be kept."}
+    # the wanted exclusive mod (if any) as (prefix bits, suffix bits): a spare craft is exclusive too, so it never
+    # goes into a combine that holds it (the wiki's one-exclusive rule covers both sides; this model doesn't)
+    ex_bits = (sum(1 << i for i, w in enumerate(P) if w.get("excl")), sum(1 << i for i, w in enumerate(S) if w.get("excl")))
     sides = {"P": P, "S": S}
     cache = {}
 
@@ -16855,13 +17147,16 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
             return cache[key]
         mods = []
         for i in _bits(mx):
-            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "X"})
+            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "X",
+                         "excl": bool(sides[s][i].get("excl"))})
         for i in _bits(my):
-            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "Y"})
+            mods.append({"side": s, "text": sides[s][i]["text"], "w": sides[s][i]["w"], "want": True, "item": "Y",
+                         "excl": bool(sides[s][i].get("excl"))})
+        # a bench craft counts as exclusive since 3.30.0e: on both parents it is still one slot of the pool
         if cx:
-            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "X"})
+            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "X", "excl": True})
         if cy:
-            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "Y"})
+            mods.append({"side": s, "text": "\0safe", "w": cw, "want": False, "item": "Y", "excl": True})
         if not mods:
             cache[key] = {0: 1.0, 1: 0.0}
             return cache[key]
@@ -16871,13 +17166,15 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         for sel, p in res["sets"].items():
             got = {recomb_key(mods[i]["text"]) for i in sel}
             if need <= got:
-                out[1 if "\0safe" in got else 0] += p
+                out[1 if any(mods[i]["text"] == "\0safe" for i in sel) else 0] += p
         cache[key] = out
         return out
 
     def combine(x, y):
         """{(flagP, flagS): p} for combining pieces x and y, or {} when the combine cannot give every wanted mod."""
         (xp, xs, xcp, xcs), (yp, ys, ycp, ycs) = x, y
+        if (xcp or xcs or ycp or ycs) and ((xp | yp) & ex_bits[0] or (xs | ys) & ex_bits[1]):
+            return {}                   # a spare would compete with the wanted exclusive mod
         # one lone prefix on one item and one lone suffix on the other: measured to keep at most one mod (3.30)
         if (not (xcp or xcs or ycp or ycs) and bin(xp | yp).count("1") == 1 and bin(xs | ys).count("1") == 1
                 and ((xp and not xs and ys and not yp) or (yp and not ys and xs and not xp))):
@@ -16891,15 +17188,20 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
     masks.sort(key=lambda m: (bin(m[0]).count("1") + bin(m[1]).count("1"), m))
 
     def flags_for(m):
+        """Spare crafted mods a piece may carry: none, a spare prefix or a spare suffix. Never both: the bench adds
+        one crafted mod (a second needs the multimod craft)."""
         out = [(0, 0)]
         if allow_craft:
             if m[0] and bin(m[0]).count("1") <= 2:
                 out.append((1, 0))
             if m[1] and bin(m[1]).count("1") <= 2:
                 out.append((0, 1))
-            if m[0] and m[1] and bin(m[0]).count("1") <= 2 and bin(m[1]).count("1") <= 2:
-                out.append((1, 1))
         return out
+
+    def made(pd, f):
+        """Chance a combine makes the piece with spare flags f. A result that kept a spare it shouldn't have still
+        counts for a piece without spares: Remove Crafted Mods at the bench (1 Orb of Scouring) takes it off."""
+        return sum(pd.values()) if f == (0, 0) else pd.get(f, 0.0)
 
     def keyf(c):     # (combines, items, crafts) -> ranking key
         return (c[0], c[1], c[2]) if objective == "combines" else (c[1], c[0], c[2])
@@ -16941,10 +17243,7 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
                                 pd = combine((x[0], x[1], fx[0], fx[1]), (y[0], y[1], fy[0], fy[1]))
                                 if not pd:
                                     continue
-                                if is_final:
-                                    p = sum(pd.values())
-                                else:
-                                    p = pd.get(f, 0.0)
+                                p = made(pd, (0, 0) if is_final else f)
                                 if p <= 0:
                                     continue
                                 c = ((sx[0][0] + sy[0][0] + 1) / p, (sx[0][1] + sy[0][1]) / p, (sx[0][2] + sy[0][2]) / p)
@@ -16959,6 +17258,11 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
             elif cand is not None and is_final and final is None:
                 final = cand
     if final is None:
+        if n_excl:
+            return {"impossible": True, "why": "No plan: every way needs a spare crafted mod in the same combine as "
+                                               "your exclusive mod. The spare is exclusive too, so they would "
+                                               "compete for one slot (PoE wiki), and this app can't work out those "
+                                               "odds. A single combine's odds are above."}
         return {"impossible": True}
     # unfold the chosen route into steps, with how many times each is expected to be done
     steps, need = {}, {}
@@ -16990,7 +17294,7 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         walk(ch, att, best[ch][1])
     order = sorted(steps.items(), key=lambda kv: (bin(kv[0][1][0]).count("1") + bin(kv[0][1][1]).count("1"),
                                                   kv[0][0] == "bench"))
-    out = []
+    out, removals = [], 0.0
     for key, n in order:
         if key[0] == "bench":
             base = best[key[1]][1][1]
@@ -16999,13 +17303,16 @@ def recomb_route(wants, objective="combines", allow_craft=True, cw=None):
         else:
             _k, z, x, y = key
             pd = combine(x, y)
-            p = sum(pd.values()) if z == zfinal else pd.get((z[2], z[3]), 0.0)
+            p = made(pd, (z[2], z[3]))
+            kept = sum(q for o, q in pd.items() if o != (0, 0)) if (z[2], z[3]) == (0, 0) else 0.0
+            removals += n * kept               # attempts x chance the result works and still has a spare on it
             out.append({"kind": "combine", "x": name(x), "y": name(y), "makes": name(z) if z != zfinal else "the finished item",
-                        "p": p, "times": n, "final": z == zfinal})
+                        "p": p, "times": n, "final": z == zfinal, "spare_kept": (kept / p) if p else 0.0})
     c = final[0]
     leaves = [(name(st), n, sides["P"][_bits(st[0])[0]] if st[0] else sides["S"][_bits(st[1])[0]])
               for st, n in need.items()]
-    return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out, "leaves": leaves}
+    return {"combines": c[0], "items": c[1], "crafts": c[2], "p": fp, "steps": out, "leaves": leaves,
+            "removals": removals}
 
 
 def _num_or_none(text):
@@ -17058,9 +17365,9 @@ class RecombTab(ttk.Frame):
             ttk.Label(self.grid_f, text=h, style="Muted.TLabel").grid(row=0, column=c, sticky="w", padx=3)
         ttk.Label(f1, style="Muted.TLabel", wraplength=800, justify="left",
                   text="Weight is the modifier's spawn weight (1000 is typical); the Recombinator picks by its square "
-                       "root. Leave 1000 if you do not know it. Crafted / exclusive: crafted modifiers that count only "
-                       "once between them in the pool (most crafted mods). The safe crafted list in the notes below is "
-                       "Normal.").grid(row=4, column=0, sticky="w", pady=(6, 0))
+                       "root. Leave 1000 if you do not know it. Crafted / exclusive: modifiers that count only once "
+                       "between them in the pool. Since patch 3.30.0e that includes bench crafts.").grid(
+            row=4, column=0, sticky="w", pady=(6, 0))
         c4, f4 = app._card(root, "FIND A MODIFIER")
         c4.grid(row=3, column=0, sticky="ew", pady=(0, 12))
         f4.columnconfigure(1, weight=1)
@@ -17086,7 +17393,7 @@ class RecombTab(ttk.Frame):
         ttk.Radiobutton(rb, text="Fewest combines", value="combines", variable=self.goal_var).pack(side="left")
         ttk.Radiobutton(rb, text="Fewest items used", value="items", variable=self.goal_var).pack(side="left", padx=(12, 0))
         self.craft_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(rb, text="Allow crafted doubling", variable=self.craft_var).pack(side="left", padx=(16, 0))
+        ttk.Checkbutton(rb, text="Allow a spare crafted mod", variable=self.craft_var).pack(side="left", padx=(16, 0))
         self.route_btn = ttk.Button(rb, text="Find a route", command=self._route)
         self.route_btn.pack(side="left", padx=(16, 0))
         self.cmp_btn = ttk.Button(rb, text="Compare routes", command=lambda: self._route(compare=True))
@@ -17499,42 +17806,55 @@ class RecombTab(ttk.Frame):
             pass
 
     def _prices(self):
-        """Prices dict (alt, item, craft, div), or None when none is entered."""
+        """Prices dict (alt, item, craft, div; None where the box is blank), or None when none is entered."""
         v = self.app.vars
-        pr = {"alt": _num(v["c_price_alt"]) or 0.0, "item": _num(v["rc_item_price"]) or 0.0,
-              "craft": _num(v["rc_craft_price"]) or 0.0, "div": _num(v["c_price_div"]) or 0.0}
-        return pr if (pr["alt"] or pr["item"] or pr["craft"]) else None
+        pr = {"alt": _num(v["c_price_alt"]), "item": _num(v["rc_item_price"]), "craft": _num(v["rc_craft_price"]),
+              "div": _num(v["c_price_div"])}
+        return pr if any(pr[k] is not None for k in ("alt", "item", "craft")) else None
 
     @staticmethod
     def _cost(r, pr):
-        """(chaos, Alterations in total) for a route, or None without prices. Each single-modifier item costs its Alts
-        times the Alteration price plus the other cost."""
+        """(chaos of the priced parts, Alterations in total, [what has no price]) for a route, or None without prices.
+        Each single-modifier item costs its Alts times the Alteration price plus the item price. A blank price is
+        unknown: it is listed, never counted as 0."""
         if not pr:
             return None
-        chaos = r["crafts"] * pr["craft"]
-        alts = 0.0
+        chaos, alts, miss = 0.0, 0.0, []
+
+        def add(n, price, label):
+            nonlocal chaos
+            if n <= 0:
+                return
+            if price is None:
+                if label not in miss:
+                    miss.append(label)
+            else:
+                chaos += n * price
         for _nm, n, w in r.get("leaves") or []:
-            a = w.get("alts") or 0.0
-            alts += n * a
-            chaos += n * (a * pr["alt"] + pr["item"])
-        if not r.get("leaves"):
-            chaos += r["items"] * pr["item"]
-        return chaos, alts
+            a = w.get("alts")
+            if a is None:
+                add(n, None, "pieces with no Alts count")
+            else:
+                alts += n * a
+                add(n * a, pr.get("alt"), "Alterations")
+        add(r["items"], pr.get("item"), "items")
+        add(r["crafts"], pr.get("craft"), "bench crafts")
+        return chaos, alts, miss
 
     @staticmethod
     def _cost_text(r, pr):
         c = RecombTab._cost(r, pr)
         if not c:
             return ""
-        return f"{c[0]:,.0f} chaos" + (f" ({c[0] / pr['div']:.1f} Divine)" if pr["div"] else "")
+        chaos, _alts, miss = c
+        if miss and chaos <= 0:
+            return "unknown (no price for " + ", ".join(miss) + ")"
+        div = pr.get("div")
+        txt = f"{chaos:,.0f} chaos" + (f" ({chaos / div:.1f} Divine)" if div else "")
+        return ("at least " + txt + " (no price for " + ", ".join(miss) + ")") if miss else txt
 
     def _route(self, compare=False):
-        wants, seen = [], set()
-        for m in self._mods():
-            k = recomb_key(m["text"])
-            if m["want"] and k not in seen:
-                seen.add(k)
-                wants.append({"side": m["side"], "text": m["text"], "w": m["w"], "alts": m.get("alts")})
+        wants = recomb_route_wants(self._mods())
         if len(wants) < 2:
             self._route_put([("Tick at least two modifiers you want on the finished item (use the search above to "
                               "add them).", "m")])
@@ -17573,7 +17893,7 @@ class RecombTab(ttk.Frame):
             return
         r = box["r"]
         if r.get("impossible"):
-            self._route_put([("No way to build that by combining pairs of these pieces.", "r")])
+            self._route_put([(r.get("why") or "No way to build that by combining pairs of these pieces.", "r")])
             return
         self._route_put(self._route_lines(r, wants, goal, craft, self._prices()))
 
@@ -17581,31 +17901,38 @@ class RecombTab(ttk.Frame):
         """The same target built four ways, side by side."""
         k = lambda x: int(x + 0.5)
         rows, seen = [], set()
+        why = ""
         for g, c, r in results:
             if r.get("trivial"):
                 return [("You only want one modifier, so there is nothing to compare.", "m")]
             if r.get("impossible"):
+                why = why or r.get("why", "")
                 continue
             key = (k(r["combines"]), k(r["items"]), k(r["crafts"]))
             if key in seen:
                 continue
             seen.add(key)
-            label = ("Fewest combines" if g == "combines" else "Fewest items") + (", with spare crafted mods" if c else ", no spare mods")
+            label = ("Fewest combines" if g == "combines" else "Fewest items") + (", with a spare crafted mod"
+                                                                                   if c and r["crafts"] > 0 else ", no spare mods")
             rows.append((label, r))
         if not rows:
-            return [("No way to build that.", "r")]
-        score = (lambda r: RecombTab._cost(r, pr)[0]) if pr else (lambda r: r["combines"])
+            return [(why or "No way to build that.", "r")]
+        priced = bool(pr) and all(not RecombTab._cost(r, pr)[2] for _l, r in rows)
+        score = (lambda r: RecombTab._cost(r, pr)[0]) if priced else (lambda r: r["combines"])
         best = min(rows, key=lambda x: score(x[1]))[0]
         out = [(f"{'Two' if len(rows) == 2 else 'Three' if len(rows) == 3 else 'Four' if len(rows) == 4 else 'The'} "
                 f"way{'s' if len(rows) != 1 else ''} to build it, side by side (averages):", "h"), ("", "")]
         for label, r in rows:
             cost = self._cost_text(r, pr)
+            scour = f", {k(r['removals'])} Orb(s) of Scouring" if r.get("removals", 0) > 0.05 else ""
             out.append((f"{label}:  {k(r['combines'])} combines, {k(r['items'])} items, {k(r['crafts'])} bench crafts"
-                        + (f"  ->  about {cost}" if cost else "") + ("    <- cheapest" if label == best else ""),
-                        "g" if label == best else ""))
-        out += [("", ""), ("Pick one with the radio buttons and Allow crafted doubling, then press Find a route for the "
-                           "steps. " + ("Cheapest is by your prices." if pr else "Cheapest is by fewest combines; enter "
-                                                                              "prices to rank by cost."), "m")]
+                        + scour + (f"  ->  {cost if cost[0].isalpha() else 'about ' + cost}" if cost else "")
+                        + ("    <- cheapest" if label == best else ""), "g" if label == best else ""))
+        how = ("Cheapest is by your prices." if priced else
+               "Some prices are blank, so cheapest is by fewest combines; fill them in to rank by cost." if pr else
+               "Cheapest is by fewest combines; enter prices to rank by cost.")
+        out += [("", ""), ("Pick one with the radio buttons and Allow a spare crafted mod, then press Find a route for the "
+                           "steps. " + how, "m")]
         return out
 
     @staticmethod
@@ -17615,7 +17942,7 @@ class RecombTab(ttk.Frame):
         k = lambda x: max(1, int(x + 0.5))
         cost = RecombTab._cost_text(r, pr)
         out = [(f"Plan: about {k(r['combines'])} combines, using about {k(r['items'])} items in total"
-                + (f"; roughly {cost}." if cost else "."), "h"),
+                + (f"; {cost if cost[0].isalpha() else 'roughly ' + cost}." if cost else "."), "h"),
                ("Follow the steps in order. Where it says \"about N times\", that is how many you will need on average, "
                 "because a combine that fails destroys both items.", "m"), ("", "")]
         leaves = r.get("leaves") or []
@@ -17627,7 +17954,10 @@ class RecombTab(ttk.Frame):
             c = RecombTab._cost(r, pr)
             if c and c[1]:
                 out.append((f"   That is about {c[1]:,.0f} Alterations in total"
-                            + (f", {c[1] * pr['alt']:,.0f} chaos of Alterations" if pr["alt"] else "") + ".", "m"))
+                            + (f", {c[1] * pr['alt']:,.0f} chaos of Alterations" if pr.get("alt") else "")
+                            + (" (not counting pieces with no Alts count)" if any(w.get("alts") is None
+                                                                                 for _n, _c, w in leaves) else "")
+                            + ".", "m"))
             out.append(("", ""))
         n = 0
         for st in r["steps"]:
@@ -17635,7 +17965,7 @@ class RecombTab(ttk.Frame):
             last = st["kind"] == "combine" and st["final"]
             head = "Last step" if last else f"Step {n}"
             if st["kind"] == "bench":
-                out.append((f"{head}: At the crafting bench, add the same spare crafted {st['adds']} to "
+                out.append((f"{head}: At the crafting bench, add a spare crafted {st['adds']} to "
                             f"{k(st['times'])} of your {st['onto']}.", ""))
                 out.append(("   (Result: " + st["piece"] + ")", "m"))
             else:
@@ -17646,14 +17976,23 @@ class RecombTab(ttk.Frame):
                 else:
                     out.append((f"   It works {st['p'] * 100:.0f}% of the time, so do this about {k(st['times'])} times "
                                 f"to get {k(st['times'] * st['p'])} of {st['makes']}.", "m"))
+                if st.get("spare_kept", 0) > 0.005:
+                    out.append((f"   About {st['spare_kept'] * 100:.0f}% of the good results still have the spare "
+                                "crafted mod: take it off at the crafting bench (Remove Crafted Mods, 1 Orb of "
+                                "Scouring).", "m"))
             out.append(("", ""))
         if r["crafts"] > 0:
-            out += [("What is a spare crafted mod? A crafted mod you add at the bench to BOTH items before combining, the "
-                     "same one on each. You do not want it on the result. It only improves the odds.", "m"),
-                    ("For example: to combine two wanted prefixes, craft \"+(15-25) to maximum Life\" (lowest tier) on both "
-                     "items. The chance to keep both wanted prefixes goes from about 4% to about 40%. For suffixes, use the "
-                     "same resistance on both, or \"Cannot be Exerted by Warcries\". Use the values your bench shows.", "g"),
+            out += [("What is a spare crafted mod? A crafted mod you add at the bench to ONE of the two items before "
+                     "combining. You do not want it on the result. It only improves the odds: since patch 3.30.0e bench "
+                     "crafts count as exclusive, so it takes one slot of that side's pool.", "m"),
+                    (f"For example, with two wanted prefixes of weight 1000: craft a cheap prefix on one of the items "
+                     f"and the chance to keep both goes from about 4% to about {recomb_one_craft_odds() * 100:.0f}% "
+                     "(worked out from the community rules, not measured after 3.30.0e; the steps above use your "
+                     "weights). Crafting it on both items is no better than on one, and costs an extra craft.", "g"),
                     ("", "")]
+        if r.get("removals", 0) > 0.05:
+            out.append((f"Taking spare mods off results: about {k(r['removals'])} Orb(s) of Scouring in total, not "
+                        "counted in the cost above.", "m"))
         out.append(("Does not include gold, dust, or getting the single-modifier items.", "m"))
         return out
 
@@ -17699,9 +18038,15 @@ class RecombTab(ttk.Frame):
             parents = {m["item"] for m in want}
             if len(wk) == 2 and pool == 2 and len(parents) == 2:
                 tips.append(("r", f"1 + 1 -> 2 {nm} is now about 4% (it was about 33% before 3.30)."))
-                tips.append(("g", f"  Crafted doubling: put the same safe crafted modifier on both items and the pool "
-                                  f"becomes 4 with one slot wasted, about {recomb_doubling_odds() * 100:.3g}% by this model "
-                                  "(the testers saw about 40% over 73 combines)."))
+                if any(m.get("excl") for m in mods if m["want"]):
+                    tips.append(("m", "  A wanted mod is exclusive, and a spare crafted mod is exclusive too: it "
+                                      "would compete with it, so keep spares out of any combine that holds it."))
+                else:
+                    tips.append(("g", f"  A spare crafted mod on ONE of the two items makes the pool 3: about "
+                                      f"{recomb_one_craft_odds(want[0]['w'], want[1]['w']) * 100:.0f}% with these "
+                                      "weights (worked out from the community rules, not measured after 3.30.0e). "
+                                      "The same crafted mod on BOTH items is no better than on one, and costs an "
+                                      "extra craft."))
             if len(wk) == 3 and pool == 3:
                 tips.append(("r", f"3 total {nm} hoping to keep all 3 is about 6%. Do not combine at 3 total."))
             if pool >= 4 and len(wk) >= 2:
@@ -17719,11 +18064,12 @@ class RecombTab(ttk.Frame):
             out.append(("What to do", "h"))
             out += [(t, tag) for tag, t in tips]
         out.append(("", ""))
-        out.append(("Safe crafted mods to double (they add to the pool). Armour and jewellery: lowest-tier +15-25 maximum "
-                    "life (prefix), one attribute or one resistance doubled (suffix), Warcries cannot be exerted "
-                    "(suffix), and the 3.30 \"1/2 prefix / suffix can't be changed\" metamods. Weapons: only the 3.30 "
-                    "1/2 metamods, which costs more because other crafted weapon mods are exclusive. Expect these "
-                    "tricks to be patched. Source: community testing on 3.30.0e, not confirmed by this app.", "m"))
+        out.append(("Crafted mods: since patch 3.30.0e (November 2026) bench crafts count as exclusive in the "
+                    "Recombinator (the patch fixed the ones that didn't: the lowest life craft, single attribute and "
+                    "resistance crafts, Warcries cannot be exerted and the 1/2-lock metamods used to add to the pool). "
+                    "Doubling a crafted mod on both items is no longer worth it. Sources: patch 3.30.0e notes; "
+                    "r/pathofexile \"3.30 Recombinator Updated Odds/Strategies\" (Sage72 / Prohibited Library data).",
+                    "m"))
         return out
 
 
@@ -18540,9 +18886,10 @@ class TrackerTab(ttk.Frame):
         ttk.Entry(f3, textvariable=self.income, width=10).grid(row=2, column=1, sticky="w", padx=(8, 18), pady=(8, 0))
         ttk.Button(f3, text="Update", command=self._save_strat).grid(row=2, column=2, sticky="w", pady=(8, 0))
         ttk.Label(f3, style="Muted.TLabel", wraplength=900, justify="left",
-                  text="Name what you run (for example 'Harbinger scarabs') and what it costs per map: scarabs, "
+                  text="Name what you run (for example 'Breach Threads') and what it costs per map: Threads, "
                        "the map, anything you put in the device. For income, type the chaos you made with it "
-                       "(the value of your stash now minus before). Maps are counted from the log.").grid(
+                       "(the value of your stash now minus before). Maps are counted from the log. A blank cost "
+                       "or income is unknown, so its profit isn't worked out.").grid(
             row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
         self.report = ttk.Treeview(f3, columns=("s", "maps", "cost", "income", "pm", "ph", "deaths"),
                                    show="headings", height=5)
@@ -18583,15 +18930,15 @@ class TrackerTab(ttk.Frame):
 
     def _pick(self):
         s = self.strats.get(self.app.vars["strategy"].get(), {})
-        self.cost.set(str(s.get("cost", "")))
-        self.income.set(str(s.get("income", "")))
+        self.cost.set("" if s.get("cost") is None else str(s.get("cost")))
+        self.income.set("" if s.get("income") is None else str(s.get("income")))
         self._report()
 
     def _save_strat(self):
         name = str(self.app.vars["strategy"].get()).strip()
         if not name:
             return
-        self.strats[name] = {"cost": _num(self.cost) or 0.0, "income": _num(self.income) or 0.0}
+        self.strats[name] = {"cost": _num(self.cost), "income": _num(self.income)}     # blank = unknown, not 0
         try:
             with open(STRATEGY_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.strats, f)
@@ -18601,16 +18948,25 @@ class TrackerTab(ttk.Frame):
         self._report()
 
     def current_strategy(self):
+        """(name, chaos cost per map or None when no cost was typed)."""
         name = str(self.app.vars["strategy"].get()).strip()
-        return name, float((self.strats.get(name) or {}).get("cost") or 0)
+        c = (self.strats.get(name) or {}).get("cost")
+        try:
+            return name, (None if c is None or str(c).strip() == "" else float(c))
+        except ValueError:
+            return name, None
 
     def _report(self):
         rows = CL.history(DATA_DIR, 5000)
-        rep = CL.strategy_report(rows, {k: v.get("income", 0) for k, v in self.strats.items()})
+        rep = CL.strategy_report(rows, {k: v.get("income") for k, v in self.strats.items()})
         self.report.delete(*self.report.get_children())
-        for name, d in sorted(rep.items(), key=lambda x: -x[1]["per_hour"]):
-            self.report.insert("", "end", values=(name, d["maps"], f"{d['cost']:,.0f}", f"{d['income']:,.0f}",
-                                                  f"{d['per_map']:,.1f}", f"{d['per_hour']:,.0f}", d["deaths"]))
+        unk = "unknown"
+        for name, d in sorted(rep.items(), key=lambda x: (x[1]["per_hour"] is None, -(x[1]["per_hour"] or 0))):
+            cost = f"{d['cost']:,.0f}" + (f" + {d['unpriced']} unpriced" if d["unpriced"] else "")
+            self.report.insert("", "end", values=(
+                name, d["maps"], cost, unk if d["income"] is None else f"{d['income']:,.0f}",
+                unk if d["per_map"] is None else f"{d['per_map']:,.1f}",
+                unk if d["per_hour"] is None else f"{d['per_hour']:,.0f}", d["deaths"]))
 
     def refresh_history(self):
         self.hist.delete(*self.hist.get_children())
@@ -19602,6 +19958,8 @@ class HomeTab(ttk.Frame):
         tk.Label(root, text="Automating the game goes against Grinding Gear Games' rules and can get an account "
                             "banned. Use this at your own risk.", bg=BG, fg=MUTED, font=("Segoe UI", 9),
                  anchor="w").grid(row=3, column=0, sticky="w", pady=(18, 0))
+        tk.Label(root, text=GGG_NOTICE, bg=BG, fg=MUTED, font=("Segoe UI", 8), anchor="w").grid(
+            row=4, column=0, sticky="w", pady=(2, 0))
         self.after(1200, self._tick)
 
     def _maps(self):
@@ -21366,8 +21724,10 @@ class PlannerTab(ttk.Frame):
                       "confirmed. Prices are from 3.30 patch coverage; check them at the bench.", "m"))
         lines.append(("", ""))
         lines.append(("Costs are averages from short simulations, so close options are a tie. Fossil attempts "
-                      "assume the same mod-count odds as other rerolls. Fossils not modelled: Tangled, Hollow, "
-                      "Bloodstained, Glyphic, Gilded and Fractured. Sanctified is an estimate.", "m"))
+                      "assume the same mod-count odds as other rerolls. Two fossils that boost the same mod are "
+                      "multiplied here (x100 for Jagged + Serrated); the PoE wiki says adding them (x20) is the more "
+                      "accepted theory, so such fossil pairs may look better than they are. Fossils not modelled: "
+                      "Tangled, Hollow, Bloodstained, Glyphic, Gilded and Fractured. Sanctified is an estimate.", "m"))
         self._put(lines)
 
 

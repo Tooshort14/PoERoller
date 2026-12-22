@@ -318,6 +318,151 @@ hotkeys_sent.clear()
 ess_run(Game(*NEVER, stack=3, name="Deafening Essence of Greed"), chaos=False, mode="auto")
 check(not hotkeys_sent, f"essence auto mode reads the essence with held keys ({hotkeys_sent[:2]})")
 
+# Screaming, Shrieking and Deafening essences reforge a Rare (poedb 3.30 game text), so Auto mode never Scours for
+# them; Whispering to Wailing only work on Normal items
+def ess_log(name):
+    GAME[0] = Game(*NEVER, stack=2, name=name)
+    m._real_click = GAME[0].click
+    a.stop_event.clear()
+    a.pause_event.clear()
+    a.q.queue.clear() if hasattr(a.q, "queue") else None
+    cfg = {"ess": ORB, "scour": (30, 30), "item": MAP, "max": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
+           "adv": False, "focus": False, "regex": '"pack size"', "settle": 0, "mode": "auto", "chaos": False,
+           "fx_on": False, "budget": None}
+    a.essence._run(m.parse_terms(cfg["regex"])[0], cfg)
+    return " ".join(str(x) for x in drain("log"))
+for nm in ("Screaming Essence of Greed", "Shrieking Essence of Zeal", "Essence of Hysteria"):
+    check("no Scouring" in ess_log(nm), f"{nm}: rerolls the Rare directly")
+check("Scouring between tries" in ess_log("Wailing Essence of Greed"), "Wailing essence: Scoured back to Normal")
+check(m.essence_reforges_rare("Shrieking Essence of Woe") and not m.essence_reforges_rare("Weeping Essence of Woe"),
+      "essence tiers that reforge a Rare")
+
+# essence money checks (numbers review 2026-12-21): the budget stops on time, a Magic item is Scoured even for an
+# essence that reforges Rares, and Orb spam counts orbs as orbs (only Chaos Orbs have a known price: 1 chaos)
+for k_, v_ in (("c_price_mode", "each"), ("e_price_unit", "chaos"), ("e_price_ess", "2"), ("c_price_scour", "0.5")):
+    a.vars[k_].set(v_)
+
+
+def ess_go(name="Shrieking Essence of Greed", text=None, stack=50, **more):
+    g = Game(*NEVER, stack=stack, name=name, text=text)
+    GAME[0] = g
+    m._real_click = g.click
+    a.stop_event.clear()
+    a.pause_event.clear()
+    while not a.q.empty():
+        a.q.get_nowait()
+    cfg = {"ess": ORB, "scour": (30, 30), "item": MAP, "max": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
+           "adv": False, "focus": False, "regex": '"pack size"', "settle": 0, "mode": "auto", "chaos": False,
+           "fx_on": False, "budget": None}
+    cfg.update(more)
+    a.essence._run(m.parse_terms(cfg["regex"])[0], cfg)
+    msgs = []
+    while not a.q.empty():
+        msgs.append(a.q.get_nowait())
+    return g, " | ".join(" ".join(str(x) for x in mm) for mm in msgs)
+
+
+g, txt = ess_go(budget=8.0)
+check(g.orbs == 4 and "Budget reached" in txt, f"essence budget 8 chaos at 2 each: 4 essences, not 5 ({g.orbs})")
+g, txt = ess_go(text="Item Class: Boots\nRarity: Magic\nBoots\n--------\n{}\n", mode="direct")
+check(g.orbs == 0 and "Orb of Scouring" in txt, "a Magic item is Scoured before a Rare-reforging essence")
+g, txt = ess_go(name="Eldritch Exalted Orb", chaos=True, max=8)
+check(g.orbs == 8 and "8 Eldritch Exalted Orbs" in txt and "no price for Eldritch Exalted Orbs" in txt
+      and "Essence" not in txt.split("Session:")[-1].split("|")[0], f"orb spam: counted as orbs, price unknown ({txt[-300:]})")
+check("Matched after" not in txt and "Chaos Orb" not in txt.replace("Chaos Orbs need", ""),
+      f"orb spam with another orb never says Chaos Orb ({txt[-300:]})")
+# a budget can't count an orb with no price, so the run stops before using one (it used to run on to Max)
+g, txt = ess_go(name="Eldritch Exalted Orb", chaos=True, budget=5.0, max=8)
+check(g.orbs == 0 and "can't count Eldritch Exalted Orbs" in txt, f"orb spam: no price, budget on: nothing used ({g.orbs}, {txt[-300:]})")
+a.vars["budget_val"].set("10")
+a.vars["budget_unit"].set("chaos") if "budget_unit" in a.vars else None
+check(a.budget_start(lambda *x: None, [("essences", None)]) is False, "a budget with an unpriced essence is refused")
+check(a.budget_start(lambda *x: None, [("essences", 2.0)]) == 10.0, "a budget with every price known runs")
+a.vars["budget_val"].set("")
+check(a.budget_start(lambda *x: None, [("essences", None)]) is None, "no budget: nothing to refuse")
+g, txt = ess_go(name="Chaos Orb", chaos=True, budget=5.0, max=20)
+check(g.orbs == 5 and "5 Chaos Orbs" in txt and "Cost: 5.0 chaos" in txt, f"Chaos Orb spam: 1 chaos each, budget 5 ({g.orbs})")
+# reading the orb's name before the first orb (budget on) is not a use: 2 orbs in the stack, 2 used
+g, txt = ess_go(name="Chaos Orb", chaos=True, budget=50.0, max=20, stack=2)
+check(g.orbs == 2 and "after 2 use" in txt, f"orb spam: the name read isn't counted as a use ({g.orbs}, {txt[-200:]})")
+# an essence that needs Scouring each try can't run on a budget with no Scouring price (it would count scours as 0)
+a.vars["c_price_scour"].set("")
+g, txt = ess_go(name="Wailing Essence of Greed", budget=8.0)
+check(g.orbs == 0 and "can't count Orbs of Scouring" in txt, f"essence + scours, no Scouring price: nothing used ({g.orbs}, {txt[-200:]})")
+a.vars["c_price_scour"].set("0.5")
+check(m.run_cost(a.vars, "essence", {"orb": 2}, {"orb_name": "Orb of Annulment"})[1] == ["Orbs of Annulment"],
+      "an unpriced orb is named in the plural the right way")
+# a budget in divines with no Divine price can't be counted either: refused, not ignored
+a.vars["budget_val"].set("10")
+a.vars["budget_unit"].set("div")
+for k_ in [k for k in a.vars if k.startswith("c_price_div")]:
+    a.vars[k_].set("")
+check(a.budget_start(lambda *x: None, []) is False, "a budget in divines with no Divine price is refused")
+a.vars["budget_unit"].set("chaos")
+a.vars["budget_val"].set("")
+# the Alteration run asks for prices only of the orbs it will click
+check([n for n, _p in m.craft_budget_main(a.vars, "alt", False, False)] == ["Orbs of Alteration"],
+      "alterations only: the budget needs only their price")
+check([n for n, _p in m.craft_budget_main(a.vars, "augment", True, False)] == ["Orbs of Alteration", "Orbs of Augmentation"],
+      "alt + aug: both prices")
+check("Orbs of Annulment" not in [n for n, _p in m.craft_budget_main(a.vars, "annul", False, False)],
+      "Annulment orbs have no price box: never asked for")
+# Horticrafting: a fix-up that ends right after an orb is followed by a budget check before the next craft, and an
+# item the fix-up couldn't read is never crafted on
+class HortiGame(Game):
+    def __init__(self, *lines, btn=(80, 80), **k):
+        super().__init__(*lines, **k)
+        self.btn, self.crafts = btn, 0
+
+    def click(self, *args, button="left", **k):
+        if button == "left" and self.near(self.btn):
+            self.crafts += 1
+            self.at = min(self.at + 1, len(self.lines) - 1)
+            return
+        super().click(*args, button=button, **k)
+
+
+def horti_go(game, fixup=None, **more):
+    GAME[0] = game
+    m._real_click = game.click
+    a.stop_event.clear()
+    a.pause_event.clear()
+    while not a.q.empty():
+        a.q.get_nowait()
+    cfg = {"item": MAP, "btn": game.btn, "max": 10, "stall": 3, "delay": 0.0, "countdown": 0, "adv": False,
+           "focus": False, "regex": '"pack size"', "settle": 0, "cost": {"W": 100}, "fx_on": fixup is not None,
+           "fx_ann_pos": [(1, 1)], "fx_exa_pos": [(3, 3)], "fx_keep": 0, "fx_pre": 0, "fx_suf": 0, "fx_ann": 5,
+           "fx_exa": 5, "fx_miss": 1, "fx_annx": False, "budget": None}
+    cfg.update(more)
+    real = m.run_fixup
+    if fixup:
+        m.run_fixup = fixup
+    try:
+        a.horti._run(m.parse_terms(cfg["regex"])[0], cfg)
+    finally:
+        m.run_fixup = real
+    msgs = []
+    while not a.q.empty():
+        msgs.append(a.q.get_nowait())
+    return game, " | ".join(" ".join(str(x) for x in mm) for mm in msgs)
+
+
+def one_exalt(result):
+    def fx_(app, cfg, text, pos_t, matches, read, use_orb, log, paused, live=None):
+        live["exalt"] = 1
+        return result, text, 0, 1
+    return fx_
+
+
+for k_, v_ in (("h_price_unit", "chaos"), ("h_price_W", "10"), ("c_price_exalt", "10")):
+    a.vars[k_].set(v_)
+hg, txt = horti_go(HortiGame(*NEVER, item=MAP), one_exalt("unfixable"), budget=10.0)
+check(hg.crafts == 0 and "Budget reached" in txt, f"horti: the fix-up's exalt reaches the budget, no craft after it ({hg.crafts}, {txt[-200:]})")
+hg, txt = horti_go(HortiGame(*NEVER, item=MAP), one_exalt("unread"))
+check(hg.crafts == 0 and "ERROR" in txt, f"horti: an item the fix-up couldn't read is not crafted on ({hg.crafts}, {txt[-200:]})")
+check(not m.essence_reforges_rare("Item Class: Stackable Currency\nRarity: Currency\nWailing Essence of Greed\n"),
+      "a whole copied Wailing stack text is not read as a Rare-reforging essence")
+
 # Alteration crafting: with or without "Check my orbs before starting"
 MAGIC = "Item Class: Boots\nRarity: Magic\nBoots\n--------\n{}\n"
 for check_first in (True, False):
@@ -365,6 +510,29 @@ try:
     check(False, "fix-up: no orb and no backup stack must stop the run")
 except m.NoOrb:
     check(True, "fix-up: no orb and no backup stack stops the run")
+
+# a stop (the budget's) that comes in while the fix-up waits uses no more orbs, and each orb counts as it's used,
+# so a budget can stop partway through a fix-up (numbers review 2026-12-21)
+fx3 = dict(fx, fx_ann_pos=[(2, 2)])
+state["text"] = RING.format(LIFE + STR)
+used_, live_ = [], {}
+res = m.run_fixup(a, fx3, state["text"], want_t, lambda t: False, lambda: state["text"],
+                  lambda p: used_.append(p), state["logs"].append, lambda: a.stop_event.set(), live_)
+a.stop_event.clear()
+check(res[0] == "stop" and not used_, f"fix-up: a stop while waiting uses no orb ({res[0]}, {used_})")
+state["text"] = RING.format(LIFE + STR)
+seen_ = []
+res = m.run_fixup(a, fx, state["text"], want_t, lambda t: all(x.search(t) for x in want_t), lambda: state["text"],
+                  use_orb, state["logs"].append, lambda: seen_.append(dict(live_)), live_)
+check(res[0] == "match" and res[2] == 1 and live_ == {"annul": 1, "exalt": 0},
+      f"fix-up: each orb counted as it's used ({res}, {live_}, {seen_})")
+
+def blank_after(p):
+    state["text"] = ""
+state["text"] = RING.format(LIFE + STR)
+res = m.run_fixup(a, fx, state["text"], want_t, lambda t: all(x.search(t) for x in want_t), lambda: state["text"],
+                  blank_after, state["logs"].append, lambda: None, {})
+check(res[0] == "unread", f"fix-up: an item that can't be read after an orb stops the fix-up as unread ({res[0]})")
 
 # what a copied orb stack says
 check(m.orb_stack(currency("Chaos Orb", "1,234").replace("/20", "/5,000")) == (1234, "Chaos Orb"), "stack size with a comma")
@@ -479,4 +647,14 @@ check(len(bt.build.stages) == 2 and bt._extras() == [], "removing the last one f
 bt.stage_var.set("Maps")
 bt._remove_stage()
 check(len(bt.build.stages) == 2, "the build's own stages can't be removed")
+# orb counts read like English in the session summary and the run history (1 Alteration, 12 Alterations)
+summ = m.session_lines(a.vars, "craft", {"alt": 1, "augment": 2, "regal": 1}, None, 60, None)[0]
+check("1 Alteration, 2 Augments, 1 Regal" in summ, f"session counts singular and plural ({summ})")
+hist = m.HistoryWindow.orbs_text({"counts": {"alt": 12, "regal": 1}})
+check(hist == "12 Alterations, 1 Regal", f"history counts ({hist})")
+check((m.count_text(2, "orb", "Orb of Annulment"), m.count_text(1, "orb", "Orb of Annulment"),
+       m.count_text(3, "orb", "Eldritch Exalted Orb")) == ("2 Orbs of Annulment", "1 Orb of Annulment", "3 Eldritch Exalted Orbs"),
+      "an 'Orb of ...' name puts its plural on Orb")
+check(m.HistoryWindow.orbs_text({"counts": {"crafts": 1}}) == "1 station craft", "one station craft")
+check(m.HistoryWindow.orbs_text({"counts": {"essence": 3, "scour": 1}}) == "3 Essences, 1 Scour", "essence counts")
 print(ok, "checks passed")
