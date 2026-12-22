@@ -12,6 +12,9 @@ PoE2 rules, data and prices don't carry over in either direction.
 - Before a new feature, or a change to how something works: say back what you think they want, ask at least 3
   questions, one at a time, each with your recommendation and a few options, then wait for the OK. If the owner says
   "just do it", stop asking and start.
+- Inside an agreed job, pick the small things yourself (a color, a layout detail, some wording) and say which in the
+  report.
+- On long jobs, message the owner only when it's done or you're stuck.
 - Challenge ideas that look wrong, including the owner's and your own. Say so before building.
 - If notes, code and the owner's words disagree, show the conflict. The owner's latest decision wins.
 
@@ -22,6 +25,9 @@ PoE2 rules, data and prices don't carry over in either direction.
    rolling (it has a pretend game), `tests/test_recomb.py` for the Recombinator and planner numbers.
 3. **Build.** Change only what the task needs. List other problems you find instead of fixing them.
 4. **Prove it.** Run `python tests/run_all.py`. It also runs by itself when you finish (`.claude/hooks/check.py`).
+   For a screen change, use the changed button or feature the way a player would (dry run for anything that clicks),
+   and send the owner a screenshot of it working before saying it's done. If you can't take one, say so. Take as long
+   as this needs.
 5. **Report.** What changed, what was tested and the result, what was NOT tested (say "not tried in the game" when
    true), and any other problems found.
 
