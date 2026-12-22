@@ -250,6 +250,31 @@ CONFIG_FILE = os.path.join(DATA_DIR, "chaos_map_config.json")
 DEBUG_FILE = os.path.join(DATA_DIR, "chaos_map_debug.log")
 CRASH_FILE = os.path.join(DATA_DIR, "chaos_map_crash.log")
 
+
+def log_error(where, exc_type, exc, tb):
+    """Add one error with its traceback to the crash log, kept under about 200 KB (the oldest half goes). Errors in
+    a click loop or a background thread are otherwise lost: the packaged .exe has no console."""
+    import traceback
+    try:
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        if os.path.exists(CRASH_FILE) and os.path.getsize(CRASH_FILE) > 200_000:
+            with open(CRASH_FILE, encoding="utf-8", errors="replace") as f:
+                keep = f.read()[-100_000:]
+            with open(CRASH_FILE, "w", encoding="utf-8") as f:
+                f.write(keep)
+        with open(CRASH_FILE, "a", encoding="utf-8") as f:
+            f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {APP_VERSION} {where}\n{text}\n")
+    except Exception:
+        pass
+
+
+def _thread_error(args):
+    """Any background job (price checks, downloads, stash reads...) that raises ends up in the crash log."""
+    log_error(f"thread {getattr(args.thread, 'name', '?')}", args.exc_type, args.exc_value, args.exc_traceback)
+
+
+threading.excepthook = _thread_error
+
 DEFAULTS = {
     "chaos_x": 200, "chaos_y": 300,
     "map_x": 900, "map_y": 500,
@@ -358,6 +383,16 @@ def fixup_preview(keep, wanted, top=6):
             + ", ".join(parts) + ". If it does, the item is started over.")
 
 
+def fixup_orb(cfg, pos):
+    """(name, accepted names) of the orb a fix-up position holds: an Annulment or an Exalted Orb stack. Eldritch,
+    Foulborn and Veiled versions also contain those words, so they are accepted too."""
+    def stacks(v):
+        return list(v) if isinstance(v, list) else [v]
+    if tuple(pos) in [tuple(p) for p in stacks(cfg.get("fx_ann_pos") or [])]:
+        return "Orb of Annulment", ("Orb of Annulment",)
+    return "Exalted Orb", ("Exalted Orb",)
+
+
 def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
     """Annul / Exalt fix-up for an item that has (nearly) the wanted mods. Returns
     (result, text, annuls, exalts); result is "match", "lost" (an Annul removed a wanted mod),
@@ -426,7 +461,16 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused):
         prev_have, last = have, action
         lst = stacks(cfg["fx_ann_pos"] if action == "annul" else cfg["fx_exa_pos"])
         orb = lst[min(slot[action], len(lst) - 1)]
-        use_orb(orb)
+        try:
+            use_orb(orb)                      # raises NoOrb before any click when the stack is empty or wrong
+        except NoOrb as e:
+            if e.found or slot[action] >= len(lst) - 1:
+                raise                         # the wrong orb, or no backup stack left: the run stops
+            slot[action] += 1
+            prev_have, last = old_have, old_last
+            log(f"No {e.want} left at {action} stack {slot[action]}. Switching to stack {slot[action] + 1} "
+                f"of {len(lst)}.")
+            continue
         new = read()
         if not new:
             return "unfixable", text, ann + (action == "annul"), exa + (action == "exalt")
@@ -639,10 +683,11 @@ def has_adv_text(text):
     return bool(re.search(r"^\{[^}\n]*Modifier", text or "", re.M))
 
 
-def press_copy(adv):
-    """Ctrl+C, or Ctrl+Alt+C when adv. The keys are held one after another with short gaps: the game
-    can miss Alt when a combination is sent in a single instant."""
-    keys = ("ctrl", "alt", "c") if adv else ("ctrl", "c")
+def press_keys(*keys):
+    """Press a key combination: each key down with a short gap, a short hold, then each key up, last first. The keys
+    always go up, even after an error. Sent in one instant (pyautogui.hotkey) the game can miss a key going up: a
+    missed Ctrl turns the next click into a Ctrl-click (moves the item), a missed Alt into an Alt-click (the orb is not
+    used and the next click picks the item up; seen in the PoE2 game 2026-12-21)."""
     try:
         for k in keys:
             pyautogui.keyDown(k)
@@ -655,6 +700,21 @@ def press_copy(adv):
             except Exception:
                 pass
             time.sleep(0.015)
+
+
+def press_copy(adv):
+    """Ctrl+C, or Ctrl+Alt+C when adv, held one key after another (see press_keys)."""
+    press_keys(*(("ctrl", "alt", "c") if adv else ("ctrl", "c")))
+
+
+def release_modifiers():
+    """Let go of Ctrl, Alt and Shift before an orb is clicked. If the game missed one of them going up, the click would
+    be a Ctrl-, Alt- or Shift-click. Letting go of a key that is not down does nothing in the game."""
+    for k in ("ctrl", "alt", "shift"):
+        try:
+            pyautogui.keyUp(k)
+        except Exception:
+            pass
 
 
 def position_read_check(app, adv):
@@ -1655,6 +1715,106 @@ class OutOfOrbs(Exception):
     """An orb you typed under In stash ran out."""
 
 
+def orb_stack(text):
+    """(stack size, name) of a currency's copied text: (0, name) when the text is not a currency, (0, '') when
+    nothing was copied. 'Stack Size: 1,234/5,000' counts 1234; a currency with no readable size line counts 1."""
+    lines = [ln.strip() for ln in (text or "").splitlines()]
+    rarity = next((i for i, ln in enumerate(lines) if ln.startswith("Rarity:")), None)
+    if rarity is None:
+        return 0, ""
+    name = lines[rarity + 1] if rarity + 1 < len(lines) else ""
+    if "Currency" not in lines[rarity] and not any(ln.startswith("Stack Size:") for ln in lines):
+        return 0, name
+    for ln in lines:
+        m = re.match(r"Stack Size:\s*([\d,.\s]+)/", ln)
+        if m:
+            digits = re.sub(r"\D", "", m.group(1))
+            return (int(digits) if digits else 0), name
+    return 1, name
+
+
+class NoOrb(Exception):
+    """No orb (or the wrong one) under an orb position, found before any click. A right-click on an empty cell holds
+    nothing, and the left-click after it picks the ITEM up (a PoE2 player's video and a game test, 2026-12-21), so the
+    run stops first."""
+
+    def __init__(self, want="", found="", used=0):
+        super().__init__(want, found, used)
+        self.want, self.found, self.used = want or "orb", found, used
+
+    def text(self):
+        if self.found:
+            return f"The {self.want} position has {self.found} on it, not a {self.want}. Nothing was clicked."
+        if self.used:
+            return (f"The {self.want} stack ran out after {self.used} use(s). The item is still in place: nothing "
+                    "was clicked on it after the last orb.")
+        return (f"There's no {self.want} under the {self.want} position: you're out of them, or the position is off. "
+                "Nothing was clicked.")
+
+
+class OrbGuard:
+    """Before an orb is right-clicked: is a stack there, and is it the right orb? The stack is copied (hover + Ctrl+C,
+    no click) the first time and counted down, so a full stack costs one extra copy; at zero it is read again.
+    copy(pos) hovers a spot and returns the copied text ('' for nothing). The name is checked only on English text
+    (it has 'Stack Size:'), against any of `names`; no names = any currency (Orb spam takes any reroll orb)."""
+
+    def __init__(self, copy):
+        self.copy, self.left, self.used = copy, {}, {}
+
+    @staticmethod
+    def _key(pos):
+        return int(round(pos[0])), int(round(pos[1]))
+
+    def seed(self, pos, n):
+        """A stack size the run already read (Check my orbs before starting)."""
+        if n:
+            self.left[self._key(pos)] = int(n)
+
+    def ready(self, pos, want="orb", names=()):
+        key = self._key(pos)
+        if self.left.get(key, 0) > 0:
+            self.left[key] -= 1
+            self.used[key] = self.used.get(key, 0) + 1
+            return None
+        text = self.copy(pos)
+        n, name = orb_stack(text)
+        if not n:
+            raise NoOrb(want, "", self.used.get(key, 0))
+        if names and "Stack Size:" in text and not any(w.lower() in name.lower() for w in names):
+            raise NoOrb(want, name)
+        self.left[key] = n - 1
+        self.used[key] = self.used.get(key, 0) + 1
+        return name
+
+    def forget(self):
+        """After a pause the player may have moved or refilled orbs: read every stack again."""
+        self.left.clear()
+
+
+def copy_spot(app, pos, move=None, settle=0.15, wait=0.6):
+    """Hover a spot and copy what is there with Ctrl+C (no click). '' when nothing came back (an empty cell)."""
+    try:
+        pyperclip.copy("")
+    except Exception:
+        return ""                     # can't clear the clipboard: never risk reading an old item
+    if move:
+        move(pos)
+    else:
+        pyautogui.moveTo(pos[0], pos[1])
+    app._sleep(settle)
+    press_copy(False)
+    end = time.time() + wait
+    while time.time() < end and not app.stop_event.is_set():
+        app._sleep(0.03)
+        try:
+            text = pyperclip.paste() or ""
+        except Exception:
+            text = ""
+        if text:
+            return text
+    return ""
+
+
 def craft_positions_needed(action, smart, prep, mode):
     """Position keys a run uses: orb keys (trans, alt, ...), 'item' for single mode, 'grid' for inventory mode."""
     need = craft_orbs_needed(action, smart, prep)
@@ -1872,6 +2032,8 @@ def session_lines(v, mode, counts, cost, secs, fx):
 
 
 def _session_lines(v, mode, counts, cost, secs, fx):
+    if DRY.get("on"):
+        return [f"Dry run: nothing was clicked and no orbs were used ({secs / 60:.1f} min)."]
     names = {"alt": "Alterations", "trans": "Transmutes", "augment": "Augments", "regal": "Regals",
              "annul": "Annuls", "scour": "Scours", "exalt": "Exalts", "crafts": "Crafts",
              "essence": "Essences"}
@@ -1892,7 +2054,9 @@ def _session_lines(v, mode, counts, cost, secs, fx):
 
 
 def history_add(entry):
-    """Append one run to the history file (newest last, capped at 500 runs)."""
+    """Append one run to the history file (newest last, capped at 500 runs). A dry run is a test, not a run."""
+    if DRY.get("on"):
+        return
     try:
         data = history_load()
         data.append(entry)
@@ -2053,8 +2217,8 @@ CRAFT_RESULTS_FILE = os.path.join(DATA_DIR, "craft_results.jsonl")
 
 
 def results_add(tab, key, tries, hits):
-    """Remember one finished crafting run: how many tries it took and how many items matched."""
-    if tries <= 0:
+    """Remember one finished crafting run: how many tries it took and how many items matched (never a dry run)."""
+    if tries <= 0 or DRY.get("on"):
         return
     try:
         with open(CRAFT_RESULTS_FILE, "a", encoding="utf-8") as f:
@@ -3253,13 +3417,17 @@ class CraftTab(ttk.Frame):
         class LimitHit(Exception):
             pass
 
+        guard = OrbGuard(lambda p: copy_spot(app, p, move))
+
         def use(orb):
             wait_game()
             if cur["ic"][orb] >= cfg["max"][orb]:
                 raise LimitHit(orb)
             if orb in cfg.get("have", {}) and counts[orb] >= cfg["have"][orb]:
                 raise OutOfOrbs(orb)
+            guard.ready(cfg["orbs"][orb], CRAFT_ORB_ITEM[orb], (CRAFT_ORB_ITEM[orb],))   # NoOrb before any click
             move(cfg["orbs"][orb]); wait()
+            release_modifiers()
             pyautogui.click(button="right"); wait()
             move(cur["pos"]); wait()
             pyautogui.click(button="left"); wait()
@@ -3282,6 +3450,7 @@ class CraftTab(ttk.Frame):
                 put("cell", cur["cell"], "paused")
             while app.pause_event.is_set() and not app.stop_event.is_set():
                 time.sleep(0.05)
+            guard.forget()                    # orbs may have been moved or refilled by hand: read them again
             if cur["cell"]:
                 put("cell", cur["cell"], "rolling")
 
@@ -3552,6 +3721,7 @@ class CraftTab(ttk.Frame):
                     if n is not None:
                         put("have", orb, n)
                         cfg.setdefault("have", {})[orb] = n
+                        guard.seed(cfg["orbs"][orb], n)       # no second read before the first click
                     if n is None:
                         put("log", f"{CRAFT_ORB_LABEL[orb]}: could not read the stack size.", ACCENT)
                     elif n < cfg["max"][orb]:
@@ -3584,6 +3754,8 @@ class CraftTab(ttk.Frame):
             o = str(e)
             finish("OUT OF ORBS", ACCENT, f"Out of {CRAFT_ORB_LABEL[o]} orbs: the {cfg['have'][o]:,} you entered "
                                           f"under In stash are used up.")
+        except NoOrb as e:
+            finish("OUT OF ORBS" if e.used else "NO ORB", RED, e.text())
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
@@ -5418,14 +5590,19 @@ class HortiTab(ttk.Frame):
             put("status", "PAUSED", ACCENT, f"Paused. Press {HK_DISPLAY['pause']} or Resume to continue.")
             while app.pause_event.is_set() and not app.stop_event.is_set():
                 time.sleep(0.05)
+            guard.forget()                    # orbs may have been moved or refilled by hand: read them again
 
         def move(pos):
             pyautogui.moveTo(pos[0] + random.randint(-3, 3), pos[1] + random.randint(-3, 3),
                              duration=random.uniform(0.05, 0.12))
 
+        guard = OrbGuard(lambda p: copy_spot(app, p, move))
+
         def use_orb(pos):
             wait_game()
+            guard.ready(pos, *fixup_orb(cfg, pos))     # NoOrb before any click: an empty cell would lift the item
             move(pos); app._sleep(0.12)
+            release_modifiers()
             pyautogui.click(button="right"); app._sleep(0.12)
             move(cfg["item"]); app._sleep(0.12)
             pyautogui.click(button="left"); app._sleep(cfg["delay"])
@@ -5503,6 +5680,8 @@ class HortiTab(ttk.Frame):
                 app._sleep(cfg["delay"])
                 state["n"] += 1
                 put("crafts", state["n"], {k: a * state["n"] for k, a in cfg.get("cost", {}).items()})
+        except NoOrb as e:
+            finish("OUT OF ORBS" if e.used else "NO ORB", RED, e.text())
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
@@ -5743,9 +5922,12 @@ class EssenceTab(HortiTab):
             put("status", "PAUSED", ACCENT, f"Paused. Press {HK_DISPLAY['pause']} or Resume to continue.")
             while app.pause_event.is_set() and not app.stop_event.is_set():
                 time.sleep(0.05)
+            guard.forget()                    # orbs may have been moved or refilled by hand: read them again
+
+        guard = OrbGuard(lambda p: copy_spot(app, p, move))
 
         def use_orb(pos):
-            use(pos)
+            use(pos, *fixup_orb(cfg, pos))
 
         def read():
             pyperclip.copy("")
@@ -5753,12 +5935,21 @@ class EssenceTab(HortiTab):
             app._sleep(max(0.1, random.uniform(cfg["dmin"], cfg["dmax"])))
             return read_clip(app, cfg.get("adv"))
 
-        def use(pos):
+        def use(pos, want="orb", names=()):
             wait_game()
+            guard.ready(pos, want, names)          # NoOrb before any click: an empty cell would lift the item
             move(pos); wait()
+            release_modifiers()
             pyautogui.click(button="right"); wait()
             move(cfg["item"]); wait()
             pyautogui.click(button="left"); wait()
+
+        def use_main():
+            """The essence, or in Orb spam any orb that rerolls the item (so any currency name is accepted)."""
+            if chaos:
+                use(cfg["ess"], "orb")
+            else:
+                use(cfg["ess"], "Essence", ("Essence",))
 
         try:
             for s in range(cfg["countdown"], 0, -1):
@@ -5769,13 +5960,7 @@ class EssenceTab(HortiTab):
                 app._sleep(1)
             direct = cfg.get("mode") == "direct"
             if cfg.get("mode", "auto") == "auto":
-                pyperclip.copy("")
-                cur_pos = cfg["item"]
-                move(cfg["ess"])
-                app._sleep(0.15)
-                pyautogui.hotkey("ctrl", "c")
-                app._sleep(0.3)
-                et = pyperclip.paste()
+                et = copy_spot(app, cfg["ess"], move)
                 if "Essence" in et:
                     direct = "Deafening" in et
                     put("log", ("Deafening essence: rerolls the Rare directly, no Scouring." if direct else
@@ -5804,7 +5989,7 @@ class EssenceTab(HortiTab):
                         finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
                         return
                     put("status", "SCOURING", GREEN, "Scouring back to Normal...")
-                    use(cfg["scour"])
+                    use(cfg["scour"], "Orb of Scouring", ("Orb of Scouring",))
                     st["scour"] += 1
                     after = read()
                     if not after:
@@ -5826,7 +6011,7 @@ class EssenceTab(HortiTab):
                     return
                 put("status", "CHAOS ROLL" if chaos else "ESSENCING", GREEN,
                     f"{'Chaos Orb' if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
-                use(cfg["ess"])
+                use_main()
                 st["ess"] += 1
                 put("counts", st["ess"], st["scour"])
                 new = read()
@@ -5872,6 +6057,8 @@ class EssenceTab(HortiTab):
                 else:
                     stalls = 0
                 text = new
+        except NoOrb as e:
+            finish("OUT OF ORBS" if e.used else "NO ORB", RED, e.text())
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
@@ -8867,15 +9054,10 @@ class App(tk.Tk):
 
     def report_callback_exception(self, exc, val, tb):
         """Tk errors would be invisible in a windowed .exe, so write them to a file."""
-        import traceback
+        log_error("window", exc, val, tb)
         try:
-            with open(CRASH_FILE, "a", encoding="utf-8") as f:
-                f.write(time.strftime("%Y-%m-%d %H:%M:%S\n")
-                        + "".join(traceback.format_exception(exc, val, tb)) + "\n")
-        except Exception:
-            pass
-        try:
-            self._log(f"Internal error: {val}  (details saved to {CRASH_FILE})", RED)
+            self._log(f"Something went wrong ({exc.__name__}: {val}). It is saved in {CRASH_FILE}: send that file "
+                      "with a bug report.", RED)
         except Exception:
             pass
 
@@ -9083,7 +9265,7 @@ class App(tk.Tk):
                 pyperclip.copy("")
                 pyautogui.moveTo(pos[0], pos[1], duration=0.4)
                 time.sleep(0.3)
-                pyautogui.hotkey("ctrl", "c")
+                press_copy(False)
                 time.sleep(0.3)
                 text = pyperclip.paste()
                 q.put(("log", f"Test read at slot {r + 1},{c + 1} {pos}:", BLUE))
@@ -9655,6 +9837,8 @@ class App(tk.Tk):
         self.history_win = HistoryWindow(self)
 
     def _map_history(self, result, detail, items=""):
+        if DRY.get("on"):
+            return                            # a dry run used nothing: keep it out of the history
         el = (time.time() - self.started_at - self.paused_total) if self.started_at else 0
         history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "map", "result": result,
                      "detail": detail, "counts": {"chaos": self.rolls}, "secs": round(max(el, 0), 1),
@@ -9780,7 +9964,7 @@ class App(tk.Tk):
                         pyperclip.copy("")
                     except Exception:
                         pass
-                    pyautogui.hotkey("ctrl", "alt", "c")
+                    press_copy(True)
                     for _ in range(12):
                         time.sleep(0.05)
                         try:
@@ -10299,10 +10483,7 @@ class App(tk.Tk):
             # The game needs a moment to register the hover. Copying sooner returns the
             # PREVIOUS slot's item, which showed up as false matches.
             self._sleep(max(0.1, random.uniform(dmin, dmax)))
-            if need_counts:
-                press_copy(True)
-            else:
-                pyautogui.hotkey("ctrl", "c")
+            press_copy(need_counts)
             text = ""
             end = time.time() + (0.9 if need_counts else 0.6)
             while time.time() < end and not self.stop_event.is_set():
@@ -10313,9 +10494,15 @@ class App(tk.Tk):
             dbg(f"READ at {pos}: {len(text)} chars {text[:2500]!r}")
             return text
 
+        # Chaos Orbs and Delirium Orbs (3.30) both reroll a rare map, so either may sit at the Chaos Orb position.
+        guard = OrbGuard(lambda p: copy_spot(self, p, move))
+        noorb = {}
+
         def chaos(pos):
             dbg(f"CHAOS -> target {pos}")
+            guard.ready(cfg["chaos"], "Chaos Orb", ("Chaos Orb", "Delirium Orb"))   # NoOrb before any click
             move(cfg["chaos"]); wait()
+            release_modifiers()
             pyautogui.click(button="right"); wait()
             move(pos); wait()
             pyautogui.click(button="left"); wait()
@@ -10353,6 +10540,7 @@ class App(tk.Tk):
             dbg(f"PAUSED at {current['cell']}")
             while self.pause_event.is_set() and not self.stop_event.is_set():
                 time.sleep(0.05)
+            guard.forget()                    # orbs may have been moved or refilled by hand: read them again
             q.put(("resumed", current["cell"]))
             dbg("RESUMED")
 
@@ -10370,7 +10558,7 @@ class App(tk.Tk):
                 q.put(("status", "ROLLING", GREEN,
                        f"{label}   |   chaos used {total} of {cfg['max_rolls']}"))
                 text = read_item(pos)
-                if used > 0 and text:
+                if used > 0 and text and not DRY["on"]:
                     sample_add(text)
                 if used > 0 and not text:
                     self._sleep(0.3)
@@ -10412,10 +10600,15 @@ class App(tk.Tk):
                 if used >= 6 and len(recent) == 6 and len(set(recent)) <= 2:
                     # Two maps trading places on every click: the cursor is holding a map and swapping it.
                     return "stall", text
-                chaos(pos)
+                try:
+                    chaos(pos)
+                except NoOrb as e:
+                    noorb["err"] = e
+                    return "noorb", text
                 used += 1
                 total += 1
-                q.put(("rolls", total, cfg["max_rolls"]))
+                if not DRY["on"]:
+                    q.put(("rolls", total, cfg["max_rolls"]))
 
         try:
             # countdown so the user can click into the game
@@ -10453,7 +10646,10 @@ class App(tk.Tk):
                         "lost": ("The map disappeared from its slot while rolling. It was probably picked up "
                                  "because the chaos orb stack ran out. Check your cursor and your chaos.", RED),
                         "gaveup": ("Gave up on this map.", ACCENT),
+                        "noorb": (noorb["err"].text() if noorb.get("err") else "", RED),
                     }
+                    if outcome == "stopped" and DRY["on"]:
+                        msgs["stopped"] = ("Dry run finished: nothing was clicked and no orbs were used.", MUTED)
                     m, col = msgs[outcome]
                     q.put(("done", m, col))
                 return
@@ -10504,6 +10700,11 @@ class App(tk.Tk):
                         flush_matches()
                         q.put(("done", f"{label}: item not changing. Out of chaos orbs or "
                                        f"clicks missing. Check your cursor.", RED))
+                        return
+                    if outcome == "noorb":
+                        q.put(("cell", r, c, "pending"))
+                        flush_matches()
+                        q.put(("done", f"{label}: {noorb['err'].text()}", RED))
                         return
                     if outcome == "lost":
                         q.put(("cell", r, c, "gaveup"))
@@ -13448,7 +13649,10 @@ def samples_load():
 
 
 def sample_add(text):
-    """Remember one rerolled map (called after every chaos click). Identical back-to-back reads are skipped."""
+    """Remember one rerolled map (called after every chaos click). Identical back-to-back reads are skipped, and a
+    dry run rerolls nothing, so it adds nothing."""
+    if DRY.get("on"):
+        return
     try:
         rec = map_sample(text)
         if rec is None or text == SAMPLES["last"]:
@@ -17573,10 +17777,11 @@ def send_chat(text):
     except Exception:
         pass
     pyperclip.copy(text)
+    release_modifiers()
     pyautogui.press("enter")
     time.sleep(0.05)
-    pyautogui.hotkey("ctrl", "a")
-    pyautogui.hotkey("ctrl", "v")
+    press_keys("ctrl", "a")
+    press_keys("ctrl", "v")
     time.sleep(0.03)
     pyautogui.press("enter")
     if old is not None:
@@ -18503,10 +18708,11 @@ def paste_search(text):
     except Exception:
         pass
     pyperclip.copy(text)
-    pyautogui.hotkey("ctrl", "f")
+    release_modifiers()
+    press_keys("ctrl", "f")
     time.sleep(0.05)
-    pyautogui.hotkey("ctrl", "a")
-    pyautogui.hotkey("ctrl", "v")
+    press_keys("ctrl", "a")
+    press_keys("ctrl", "v")
     if old is not None:
         time.sleep(0.05)
         try:
@@ -25349,12 +25555,7 @@ if __name__ == "__main__":
     try:
         App().mainloop()
     except Exception:
-        import traceback
-        try:
-            with open(CRASH_FILE, "a", encoding="utf-8") as f:
-                f.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + traceback.format_exc() + "\n")
-        except Exception:
-            pass
+        log_error("startup", *sys.exc_info())
         try:
             _root = tk.Tk()
             _root.withdraw()

@@ -129,34 +129,83 @@ for regex, line, want in (('"pack size"', "12% increased Pack Size", True), ('"!
     check(all(t.search(ITEM.format(line)) for t in terms) == want, f"{regex} on {line!r}")
 
 
-# a run on a pretend map: each Chaos Orb gives the next line
+# a run on a pretend map: each Chaos Orb gives the next line. The mouse position matters, as in the game: a
+# right-click on an empty orb cell holds nothing, and a left-click on the item with nothing held picks the item up.
+ORB, MAP = (10, 10), (50, 50)
+keys_down, events, hotkeys_sent = set(), [], []
+GAME = [None]
+
+
+def currency(name, n):
+    return f"Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: {n}/20\n"
+
+
 class Game:
-    def __init__(self, *lines):
+    def __init__(self, *lines, stack=999, name="Chaos Orb", text=None, item=None, orb=None):
         self.lines, self.at, self.held, self.orbs, self.on_click = lines, 0, False, 0, None
+        self.stack, self.name, self.mouse, self.lifted = stack, name, (0, 0), False
+        self.item_at, self.orb_at, self.item = item or MAP, orb or ORB, text
+
+    def near(self, p):
+        return abs(self.mouse[0] - p[0]) <= 4 and abs(self.mouse[1] - p[1]) <= 4
 
     def click(self, *args, button="left", **k):
         if self.on_click:
             self.on_click()
+        events.append((button, frozenset(keys_down)))
         if button == "right":
-            self.held = True
-        elif self.held:
-            self.held, self.orbs, self.at = False, self.orbs + 1, min(self.at + 1, len(self.lines) - 1)
+            self.held = self.near(self.orb_at) and self.stack > 0
+        elif self.near(self.item_at):
+            if self.held:
+                self.held, self.orbs, self.stack = False, self.orbs + 1, self.stack - 1
+                self.at = min(self.at + 1, len(self.lines) - 1)
+            else:
+                self.lifted = True                       # nothing held: the click picks the item up
 
-    def copy(self, *keys):
-        if keys[-1] == "c":
-            clip["text"] = ITEM.format(self.lines[self.at])
+    def copy(self):
+        if self.near(self.orb_at):
+            if self.stack > 0:
+                clip["text"] = currency(self.name, self.stack)
+        elif self.near(self.item_at) and not self.lifted:
+            clip["text"] = (self.item or ITEM).format(self.lines[self.at])
+        # an empty spot: the game copies nothing
 
 
+def key_down(k):
+    keys_down.add(k)
+    if k == "c" and "ctrl" in keys_down and GAME[0]:
+        GAME[0].copy()
+
+
+pg.keyDown, pg.keyUp = key_down, keys_down.discard
+pg.hotkey = lambda *keys: hotkeys_sent.append(keys)
+pg.moveTo = lambda x=None, y=None, *a, **k: GAME[0] and setattr(GAME[0], "mouse", (x, y))
+pg.press = lambda *a, **k: None
+pg.FailSafeException = type("FailSafeException", (Exception,), {})   # as in the real pyautogui
 clip = {"text": ""}
 pc.copy = lambda t: clip.update(text=t)
 pc.paste = lambda: clip["text"]
 
 
+def drain(kind="done"):
+    """The run's messages of one kind, oldest first."""
+    out = []
+    while True:
+        try:
+            msg = a.q.get_nowait()
+        except Exception:
+            return out
+        if msg[0] == kind or (len(msg) > 1 and msg[1] == kind):
+            out.append(msg)
+
+
 def roll(game, **more):
-    m._real_click, pg.hotkey = game.click, game.copy
+    GAME[0] = game
+    m._real_click = game.click
     a.stop_event.clear()
     a.vars["focus_guard"].set(False)
-    cfg = {"chaos": (10, 10), "map": (50, 50), "max_rolls": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
+    drain()
+    cfg = {"chaos": ORB, "map": MAP, "max_rolls": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
            "mode": "single", "inv1": (0, 0), "inv2": (110, 40), "cols": 12, "rows": 5, "per_map": 20, "slots": set(),
            "debug": False, "pre": "Any", "suf": "Any", "wp": "Off", "ws": "Off", "wmode": "Either", "wpieces": []}
     a._run(m.parse_terms('"pack size"')[0], dict(cfg, **more))
@@ -181,4 +230,166 @@ a.dry_begin()
 g = Game(*[f"bad {i}" for i in range(30)])
 check(roll(g) == 0 and not g.held and m.DRY["clicks"] > 0, "a dry run never clicks")
 m.DRY["on"] = False
+a.vars["dry_run"].set(False)
+NEVER = [f"bad {i}" for i in range(40)]
+
+
+def done_text():
+    d = drain()
+    return str(d[-1][1] if d[-1][0] != "essence" else d[-1][2]) if d else ""
+
+
+# ---- every orb stack is read before its orb is clicked (from the PoE2 app, seen in the game 2026-12-21) ----
+g = Game(*NEVER, stack=2)
+n = roll(g)
+msg = done_text()
+check(n == 2 and not g.lifted, f"map: out of Chaos Orbs after 2, the map stays in its slot ({n} used, lifted={g.lifted})")
+check("still in place" in msg, f"map: the run says the map is still in place ({msg!r})")
+events.clear()
+g = Game(*NEVER, stack=0)
+roll(g)
+msg = done_text()
+check(not events and not g.lifted, "map: no Chaos Orb at the start, so nothing is clicked")
+check("Nothing was clicked" in msg, f"map: ... and the run says so ({msg!r})")
+events.clear()
+g = Game(*NEVER, stack=5, name="Orb of Transmutation")
+roll(g)
+msg = done_text()
+check(not events and not g.lifted and "Orb of Transmutation" in msg, f"map: the wrong orb, nothing is clicked ({msg!r})")
+g = Game(*NEVER, stack=3, name="Fine Delirium Orb")
+check(roll(g) == 3 and not g.lifted, "map: Delirium Orbs reroll rare maps too, so they are accepted")
+# a key the game still thinks is down is let go before every orb click (else a click is an Alt- or Ctrl-click)
+events.clear()
+keys_down.add("alt")
+roll(Game(*NEVER, stack=4))
+check(events and all(not k for b, k in events if b == "right"), "Ctrl, Alt and Shift are let go before each orb click")
+# copying holds the keys one by one; pyautogui.hotkey sends them in one instant and the game can miss one going up
+hotkeys_sent.clear()
+roll(Game(*NEVER, stack=4))
+check(not hotkeys_sent, f"map: no copy keys sent all at once ({hotkeys_sent[:2]})")
+
+# a dry run checks the orb position too, and adds nothing to the history or the map samples
+a.vars["dry_run"].set(True)
+a.dry_begin()
+events.clear()
+g = Game(*NEVER, stack=0)
+roll(g)
+check(not events and "Nothing was clicked" in done_text(), "dry run: the orb position is checked too")
+a.dry_begin()
+g = Game(*NEVER, stack=5)
+roll(g)
+a.q.put(("done", "Stopped by user.", m.MUTED))
+a._poll()
+hist = m.history_load()
+check(not any(h.get("mode") == "map" and (h.get("counts") or {}).get("chaos") for h in hist),
+      f"dry run: no Chaos Orbs written to the history ({[h.get('counts') for h in hist][-2:]})")
+check(not os.path.exists(m.SAMPLES_FILE) or not open(m.SAMPLES_FILE, encoding="utf-8").read().strip(),
+      "dry run: nothing added to the map samples")
+m.DRY["on"] = False
+a.vars["dry_run"].set(False)
+
+# Essence / Orb spam: same checks
+RARE = ITEM
+
+
+def ess_run(game, **more):
+    GAME[0] = game
+    m._real_click = game.click
+    a.stop_event.clear()
+    a.pause_event.clear()
+    drain()
+    cfg = {"ess": ORB, "scour": (30, 30), "item": MAP, "max": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
+           "adv": False, "focus": False, "regex": '"pack size"', "settle": 0, "mode": "direct", "chaos": True,
+           "fx_on": False, "budget": None}
+    cfg.update(more)
+    a.essence._run(m.parse_terms(cfg["regex"])[0], cfg)
+    return game.orbs
+
+
+g = Game(*NEVER, stack=2)
+n = ess_run(g)
+msg = done_text()
+check(n == 2 and not g.lifted and "still in place" in msg, f"orb spam: runs out after 2, item stays ({n}, {msg!r})")
+events.clear()
+g = Game(*NEVER, stack=0)
+ess_run(g)
+check(not events and not g.lifted and "Nothing was clicked" in done_text(), "orb spam: no orb, nothing is clicked")
+hotkeys_sent.clear()
+ess_run(Game(*NEVER, stack=3, name="Deafening Essence of Greed"), chaos=False, mode="auto")
+check(not hotkeys_sent, f"essence auto mode reads the essence with held keys ({hotkeys_sent[:2]})")
+
+# Alteration crafting: with or without "Check my orbs before starting"
+MAGIC = "Item Class: Boots\nRarity: Magic\nBoots\n--------\n{}\n"
+for check_first in (True, False):
+    g = Game(*NEVER, stack=2, name="Orb of Alteration", text=MAGIC)
+    GAME[0] = g
+    m._real_click = g.click
+    a.stop_event.clear()
+    drain()
+    a.craft.counts = {k: 0 for k in m.CRAFT_COUNT_KEYS}
+    orbs = {k: (200 + 10 * i, 200) for i, k in enumerate(("trans", "augment", "regal", "annul", "scour", "exalt"))}
+    orbs["alt"] = ORB
+    cfg = {"slots": [("Item", MAP, None)], "orbs": orbs, "max": {k: 50 for k in m.CRAFT_MAX_VARS}, "action": "stop",
+           "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0, "adv": False, "smart": False, "smart_pair": False,
+           "smart_open": False, "prep": False, "orb_check": check_first, "focus": False, "target_class": "",
+           "regex": '"pack size"', "final_regex": "", "settle": 0, "settle_p": 0, "settle_s": 0, "sides": ""}
+    a.craft._run(m.parse_terms('"pack size"')[0], [], cfg)
+    msg = " ".join(str(x) for x in (drain() or [("", "")])[-1])
+    check(g.orbs == 2 and not g.lifted, f"alteration (check first={check_first}): 2 used, item stays ({g.orbs}, {msg!r})")
+
+# Annul / Exalt fix-up: an empty first stack moves on to the backup stack; with no backup the run stops
+LIFE = '{ Prefix Modifier "Hale" (Tier: 3) }\n+40 to maximum Life\n'
+STR = '{ Suffix Modifier "of the Bear" (Tier: 2) }\n+30 to Strength\n'
+RING = "Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n--------\n{}"
+want_t = m.parse_terms('"maximum life"')[0]
+state = {"text": RING.format(LIFE + STR), "logs": []}
+
+
+def use_orb(pos):
+    if pos == (1, 1):
+        raise m.NoOrb("Orb of Annulment")
+    state["text"] = RING.format(LIFE)
+
+
+fx = {"fx_keep": 1, "fx_pre": 0, "fx_suf": 0, "fx_ann": 5, "fx_exa": 5, "fx_miss": 1, "fx_annx": False,
+      "fx_ann_pos": [(1, 1), (2, 2)], "fx_exa_pos": [(3, 3)]}
+a.stop_event.clear()
+res = m.run_fixup(a, fx, state["text"], want_t, lambda t: all(x.search(t) for x in want_t), lambda: state["text"],
+                  use_orb, state["logs"].append, lambda: None)
+check(res[0] == "match" and any("stack 2" in x for x in state["logs"]), f"fix-up: switches to the backup stack ({res[0]}, {state['logs']})")
+fx2 = dict(fx, fx_ann_pos=[(1, 1)])
+state["text"] = RING.format(LIFE + STR)
+try:
+    m.run_fixup(a, fx2, state["text"], want_t, lambda t: all(x.search(t) for x in want_t), lambda: state["text"],
+                use_orb, state["logs"].append, lambda: None)
+    check(False, "fix-up: no orb and no backup stack must stop the run")
+except m.NoOrb:
+    check(True, "fix-up: no orb and no backup stack stops the run")
+
+# what a copied orb stack says
+check(m.orb_stack(currency("Chaos Orb", "1,234").replace("/20", "/5,000")) == (1234, "Chaos Orb"), "stack size with a comma")
+check(m.orb_stack(ITEM.format("x"))[0] == 0 and m.orb_stack("") == (0, ""), "an item or nothing is not an orb stack")
+check(m.orb_stack("Rarity: Currency\nOrbe du chaos\n--------\n") == (1, "Orbe du chaos"), "no size line counts as 1")
+# an error in a background thread is written to the crash log, which never grows past about 200 KB
+import threading
+t = threading.Thread(target=lambda: 1 / 0, name="price-check")
+t.start()
+t.join()
+log_text = open(m.CRASH_FILE, encoding="utf-8").read() if os.path.exists(m.CRASH_FILE) else ""
+check("ZeroDivisionError" in log_text and "price-check" in log_text, "a background thread's error reaches the crash log")
+with open(m.CRASH_FILE, "w", encoding="utf-8") as f:
+    f.write("x" * 250_000)
+m.log_error("test", ValueError, ValueError("small"), None)
+check(os.path.getsize(m.CRASH_FILE) < 120_000, "the crash log drops its oldest half past 200 KB")
+
+# a dry run's session summary says nothing was used, and it never reaches the history or own hit rates
+m.DRY["on"] = True
+before = len(m.history_load())
+m.history_add({"mode": "craft", "counts": {"alt": 12}})
+m.results_add("alt", "x", 12, 0)
+lines = m.session_lines(a.vars, "craft", {"alt": 12}, None, 30, None)
+m.DRY["on"] = False
+check(len(m.history_load()) == before, "dry run: nothing added to the run history")
+check(m.results_get("alt", "x") == (0, 0), "dry run: nothing added to your own hit rates")
+check(lines and "dry run" in lines[0].lower() and "12" not in lines[0], f"dry run: the summary says no orbs were used ({lines})")
 print(ok, "checks passed")
