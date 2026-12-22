@@ -310,6 +310,89 @@ w_one = ohs.entries[ohs.by_group[want_one]][3]
 check("influence exalt: a group on the item is out of the pool, every copy of it",
       m.plan_infl_exalt_p(ohs, [[want_one]], {}, [hyb], [], 1, 3), w_one / tot_right, 1e-9)
 check("influence exalt: that pool is 9100", float(tot_right), 9100.0, 0)
+# a mod already on the item (fractured, or kept) meets a floor only at an accepted tier. Ring life (3.30.0.6):
+# T4 is +(55-69), so a fractured +60 life is T4 and can't meet "T1 only"; rings have no other life mod
+GAME_RING = ("Item Class: Rings\nRarity: Rare\nX\nTwo-Stone Ring\n--------\nItem Level: 84\n--------\n"
+             "+60 to maximum Life (fractured)\n+40% to Cold Resistance\n")
+ring84 = m.HortiPool(cn_ring, 0, 84)
+check("the tiers of a copied item's mods", 1.0 if m.plan_item_tiers(GAME_RING, ring84, cn_ring, 0) .get("IncreasedLife") == 4
+      else 0.0, 1.0, 0)
+check("weak: a mod on the item below its floor", 1.0 if m.plan_weak({"IncreasedLife": 4, "ColdResistance": 1},
+      {"IncreasedLife": {1}, "ColdResistance": {1, 2}}) == {"IncreasedLife"} else 0.0, 1.0, 0)
+check("weak: a floor on a mod whose tier couldn't be read isn't met", 1.0 if m.plan_weak({}, {"IncreasedLife": {1}},
+      ["IncreasedLife"]) == {"IncreasedLife"} else 0.0, 1.0, 0)
+# the item already has every wanted stat only when each one is at an accepted tier
+two = [["IncreasedLife"], ["ColdResistance"]]
+on_it = ["IncreasedLife", "ColdResistance"]
+check("has it all: below a floor, no", 1.0 if not m.plan_has_all(two, [], 2, on_it, {"IncreasedLife": 4, "ColdResistance": 1},
+      {"IncreasedLife": {1}, "ColdResistance": None}) else 0.0, 1.0, 0)
+check("has it all: no floor, yes", 1.0 if m.plan_has_all(two, [], 2, on_it, {"IncreasedLife": 4},
+      {"IncreasedLife": None, "ColdResistance": None}) else 0.0, 1.0, 0)
+check("has it all: an unread tier under a floor, no", 1.0 if not m.plan_has_all(two, [], 2, on_it, {},
+      {"IncreasedLife": {1, 2}, "ColdResistance": None}) else 0.0, 1.0, 0)
+# an item read in the game is read like a build's item: +300 armour and +90 life are flat armour and flat life, not
+# the armour/life hybrid, so the wanted stats made from it never ask for the hybrid (numbers review 2026-12-21)
+import poe1_pobcraft as PCB_
+GAME_GP = ("Item Class: Body Armours\nRarity: Rare\nX\nGlorious Plate\n--------\nItem Level: 86\n--------\n"
+           "+300 to Armour\n+90 to maximum Life\n+40% to Cold Resistance\n")
+gp_ci, gp_vi, _b = PCB_.find_base(PCB_.game_item(GAME_GP), PCB_.base_index(m.horti_data()))
+gp_pool = m.HortiPool(gp_ci, gp_vi, 86)
+read_gp = m.plan_item_read(GAME_GP, gp_pool, gp_ci, gp_vi)
+check("an item's mods read the build crafter's way", 1.0 if read_gp and sorted(gp_pool.data_group[gp_pool.by_group[g]]
+      for g in read_gp[0]) == ["BaseLocalDefences#3", "ColdResistance", "IncreasedLife"] and read_gp[1] is None else 0.0, 1.0, 0)
+read_ring = m.plan_item_read(GAME_RING, ring84, cn_ring, 0)
+check("... and its fractured mod", 1.0 if read_ring and read_ring[1] == "IncreasedLife" and read_ring[2]["IncreasedLife"] == 4 else 0.0, 1.0, 0)
+check("text that can't be read that way: None", 1.0 if m.plan_item_read("nothing here", ring84, cn_ring, 0) is None else 0.0, 1.0, 0)
+# a bench craft is on the item too (it takes a slot), but it has no rolled tier, so it doesn't meet a floor
+read_cr = m.plan_item_read(GAME_RING + "+28% to Fire Resistance (crafted)\n", ring84, cn_ring, 0)
+check("a bench craft is one of the item's mods", 1.0 if read_cr and "FireResistance" in read_cr[0] and "FireResistance" in read_cr[3]
+      and "FireResistance" not in read_cr[2] else 0.0, 1.0, 0)
+wl3 = m.plan_weak_lines({"have": ["FireResistance"], "frac": None, "want": {"FireResistance": {1}}, "have_tiers": {},
+                         "have_crafted": ["FireResistance"]}, lambda g: "+(46-48)% to Fire Resistance")
+check("why: a bench craft", 1.0 if wl3 and "bench craft" in wl3[0] else 0.0, 1.0, 0)
+# the plan says why a mod on the item doesn't count: its tier, or that its tier couldn't be read
+wl = m.plan_weak_lines({"have": ["IncreasedLife"], "frac": "ColdResistance", "want": {"IncreasedLife": {1}, "ColdResistance": {1, 2}},
+                        "have_tiers": {"IncreasedLife": 4}}, lambda g: {"IncreasedLife": "+(100-114) to maximum Life",
+                                                                         "ColdResistance": "+(46-48)% to Cold Resistance"}[g])
+check("why: below the floor, with its tier", 1.0 if any("T4" in x and "maximum Life" in x for x in wl) else 0.0, 1.0, 0)
+check("why: a kept mod can be rerolled away", 1.0 if any("maximum Life" in x and "reroll" in x and "blocks" not in x
+      for x in wl) else 0.0, 1.0, 0)
+check("why: a fractured mod whose tier couldn't be read stays", 1.0 if any("couldn't be read" in x and "Cold Resistance" in x
+      and "fractured" in x and "can't be changed" in x for x in wl) else 0.0, 1.0, 0)
+wl2 = m.plan_weak_lines({"have": ["H"], "frac": None, "want": {"H": set()}, "have_tiers": {"H": 2}}, lambda g: "the hybrid")
+check("why: a mod whose roll can't reach the wanted value at any tier", 1.0 if wl2 and "any tier" in wl2[0]
+      and "below a tier it can't roll" not in wl2[0] else 0.0, 1.0, 0)
+# weak mods count only in a simulation of the player's own item, never on a fresh base the plan starts from
+check("weak: the player's fractured mod", 1.0 if m.plan_sim_weak(
+      {"IncreasedLife"}, {"have": [], "fracture": "IncreasedLife"}, "IncreasedLife") == ["IncreasedLife"] else 0.0, 1.0, 0)
+check("weak: a fracture the plan makes on a fresh base", 1.0 if m.plan_sim_weak(
+      {"IncreasedLife"}, {"have": [], "fracture": "IncreasedLife"}, None) == [] else 0.0, 1.0, 0)
+check("weak: a kept mod in a craft on the item", 1.0 if m.plan_sim_weak(
+      {"IncreasedLife"}, {"have": ["IncreasedLife"]}, None) == ["IncreasedLife"] else 0.0, 1.0, 0)
+sim_kw = dict(need=1, trials=20000, min_trials=20000, rel_err=0.0001, time_cap=60, fracture="IncreasedLife")
+check("a fractured life at an accepted tier meets the stat", m.horti_simulate(ring84, "chaos", {"IncreasedLife": {1}}, **sim_kw)["p"], 1.0, 0)
+check("a fractured life below the floor never meets it (its group is blocked)",
+      m.horti_simulate(ring84, "chaos", {"IncreasedLife": {1}}, weak=["IncreasedLife"], **sim_kw)["p"], 0.0, 0)
+# "T2 or better" of a stat two mods can give needs the lowest item level either one starts its T2-or-better at
+check("floor item level: the lowest that can roll it", m.plan_floor_level([[80, 75, 68], [86, 84]], 2), 75, 0)
+check("floor item level: a mod with fewer tiers counts all of them", m.plan_floor_level([[86]], 3), 86, 0)
+check("floor item level: no floor needs nothing", m.plan_floor_level([[80, 75]], None), 0, 0)
+# with floors as values: the lowest item level of any accepted tier (body armour T1 life: flat life's 86, the
+# hybrid's T1 at 78 can't meet it)
+check("floor item level from accepted tiers", m.plan_floor_need({"A": [86, 81, 73], "B": [78, 62]}, {"A": {1}, "B": set()}), 86, 0)
+check("floor item level: the lowest accepted tier", m.plan_floor_need({"A": [86, 81], "B": [78, 62]}, {"A": {1, 2}, "B": {1}}), 78, 0)
+# a T1-only floor on the Crusader ring crit counts its T1 only: 500/10400 (4.8%), not 1500/10400
+check("influence exalt: the tier floor counts", m.plan_infl_exalt_p(cru, crit, {crit[0][0]: {1}}, [], [], 1, 3),
+      500 / 10400, 1e-9)
+# two wanted stats, one already on the item but below its floor: one exalt can't finish the item
+cold_g = cru.entries[cru.index_of("ColdResistance", "S", 0)][0]
+check("influence exalt: never on a fractured item (Conqueror's Exalted Orbs can't be used on one)",
+      1.0 if m.plan_infl_exalt_p(cru, crit, {}, [], [], 1, 3, frac="ColdResistance") is None else 0.0, 1.0, 0)
+check("influence exalt: a mod below its floor isn't met", 1.0 if m.plan_infl_exalt_p(
+    cru, [[cold_g], crit[0]], {}, [cold_g], [], 2, 3, weak={cold_g}) is None else 0.0, 1.0, 0)
+check("influence exalt: ... and is met at an accepted tier", m.plan_infl_exalt_p(cru, [[cold_g], crit[0]], {}, [cold_g], [], 2, 3),
+      m.plan_infl_exalt_p(cru, crit, {}, [cold_g], [], 1, 3), 1e-12)
+
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")

@@ -4091,6 +4091,32 @@ def pool_names(class_idx):
     return _pool_names[k]
 
 
+_own_texts = {}
+
+
+def pool_own_texts(class_idx, variant):
+    """{(group, side, influence): (label, [texts], [affix names])} from the game data itself (RePoE 3.30.0.6 tier
+    texts, poe1_tiertext): the label is the best tier this base can roll, hybrids with all their lines."""
+    k = (str(class_idx), variant)
+    if k not in _own_texts:
+        try:
+            import poe1_tiertext as TT
+            rows = TT.tier_text().get(str(class_idx), {})
+        except Exception:
+            rows = {}
+        out = {}
+        for g, side, infl, _tg, tiers, _nm, names, *_x in horti_data()["c"][str(class_idx)]["m"]:
+            texts = [t for _mid, t in (rows.get(f"{g}|{side}|{infl}") or []) if t]
+            if not texts:
+                continue
+            tt = rows.get(f"{g}|{side}|{infl}") or []
+            label = next((t for (lvl, ws), (_mid, t) in zip(tiers, tt) if t and variant < len(ws) and ws[variant] > 0),
+                         texts[0])
+            out[(g, side, infl)] = (label, texts, [n for n in (names or []) if n])
+        _own_texts[k] = out
+    return _own_texts[k]
+
+
 class HortiPool:
     """The modifiers one item (class, base type, item level, influences) can roll."""
 
@@ -4156,7 +4182,7 @@ class _Cum:
 def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_dist=None, fixed=None,
                    max_p=3, max_s=3, mult=HORTI_MORELIKE, infl_item=(), trials=200000,
                    seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None, fracture=None,
-                   want_any=None, fixup=None):
+                   want_any=None, fixup=None, weak=()):
     """Monte Carlo of one station craft. Returns a dict with p (chance one craft gives a result that
     satisfies the wanted stats), se (standard error), trials, and notes.
 
@@ -4170,7 +4196,9 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     want_any: optional list of group lists; each list is one wanted stat that ANY of its groups can satisfy (a regex term
            that matches several modifiers). Put every group of every list in `want` too (tier None); `need` then counts lists.
     fracture: group of a modifier that is fractured on the item: it cannot be rerolled or removed, so it stays through
-           the craft, takes up one prefix or suffix slot, blocks its own group, and counts as a met stat if it is wanted."""
+           the craft, takes up one prefix or suffix slot, blocks its own group, and counts as a met stat if it is wanted.
+    weak:  groups already on the item (fractured or in have) whose tier the wanted stat doesn't accept: they stay
+           and block their group but never meet a stat."""
     import random as _r
     import time as _t
     rng = _r.Random(seed)
@@ -4185,6 +4213,7 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     base_w = [x[3] for x in E]
     have = [g for g in have if g in pool.by_group]
     have_i = [pool.by_group[g] for g in have]
+    weak_i = {pool.by_group[g] for g in (weak or ()) if g in pool.by_group}
     k_dist = k_dist or {4: 1.0}
     ks = sorted(k_dist)
     kc, t = [], 0.0
@@ -4324,6 +4353,9 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 if new in want_i and not tier_ok(new):
                     mods.discard(new)
                     mods.add(-1)            # placeholder keeps the mod count, never matches
+                for b_ in weak_i & mods:     # on the item below its floor: never matches
+                    mods.discard(b_)
+                    mods.add(-1)
                 if evaluate(mods):
                     hits += 1
                 continue
@@ -4335,6 +4367,8 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 mods.add(frac_i)
                 cnt[sides[frac_i]] += 1
                 k -= 1
+                if frac_i in weak_i:
+                    ok_tiers[frac_i] = False      # fractured below its floor: stays, never meets the stat
             elif vside:
                 cnt[vside] += 1
                 k -= 1
@@ -16413,19 +16447,144 @@ def plan_floors(text):
         return {}
 
 
-def plan_want_tiers(sets, raws, floors):
+def plan_item_read(text, pool, ci, vi, infl=()):
+    """([pool entry names], fractured entry name or None, {name: tier}, [bench-crafted names]) of the mods on an item
+    copied in the game, read the way the Build crafter reads a build's item: the fewest mods that explain every line
+    (so +300 armour and +90 life are flat armour and flat life, not the armour/life hybrid), every number of a line,
+    summed lines. A bench craft is one of the mods (it takes a slot) with no tier: it has no rolled tier. None when
+    the text can't be read that way."""
+    import copy as _copy
+    try:
+        it = PCB.game_item(text)
+        fams = PCB.families(horti_data(), ci, vi, set(infl) | it.influences)
+        ms, _left = PCB.match_item(it, fams)
+        cr_it = _copy.copy(it)
+        cr_it.mods = [(t, set(f) - {"crafted"}) for t, f in it.mods if "crafted" in f]
+        cr_it.mod_ids = []
+        ms_cr = PCB.match_item(cr_it, fams)[0] if cr_it.mods else []
+    except Exception:
+        return None
+    names, frac, tiers, crafted = [], None, {}, []
+    for mt, bench in [(x, False) for x in ms] + [(x, True) for x in ms_cr]:
+        i = pool.index_of(mt.fam.group, "P" if mt.side == "prefix" else "S", mt.fam.infl)
+        if i is None:
+            continue
+        g = pool.entries[i][0]
+        if g in names:
+            continue
+        names.append(g)
+        if bench:
+            crafted.append(g)
+            continue
+        tiers[g] = mt.tier
+        if "fractured" in mt.flags:
+            frac = g
+    return (names, frac, tiers, crafted) if names else None
+
+
+def plan_item_tiers(text, pool, ci, vi, infl=()):
+    """{pool entry name: tier} of the mods on an item copied in the game ({} when it can't be read)."""
+    got = plan_item_read(text, pool, ci, vi, infl)
+    return got[2] if got else {}
+
+
+def plan_weak(have_tiers, want, on_item=None):
+    """Mods on the item (fractured or kept; on_item, else every mod in have_tiers) whose tier the wanted stat doesn't
+    accept, or whose tier couldn't be read while the stat has a floor (unknown is never met): they take their slot
+    and block their group, but don't meet the stat."""
+    want, tiers = want or {}, have_tiers or {}
+    return {g for g in (tiers if on_item is None else on_item) if want.get(g) is not None and tiers.get(g) not in want[g]}
+
+
+def plan_weak_lines(job, label_of):
+    """Plain lines saying which mods on the item don't meet their wanted tier and why (a plan job: have, frac,
+    want, have_tiers; label_of(group) -> its text)."""
+    frac = job.get("frac")
+    on = list(job.get("have") or []) + ([frac] if frac and frac not in (job.get("have") or []) else [])
+    tiers = job.get("have_tiers") or {}
+    out = []
+    for g in sorted(plan_weak(tiers, job.get("want"), on)):
+        what = "Your item's fractured" if g == frac else "Your item's"
+        ok = job["want"][g]
+        if g in (job.get("have_crafted") or []):
+            why = "is a bench craft (no rolled tier), so it isn't counted for a tier floor"
+        elif not ok:
+            why = "can't reach the wanted roll of this stat at any tier"
+        else:
+            floor = f"T{max(ok)} or better" if max(ok) > 1 else "T1 only"
+            why = (f"is T{tiers[g]}, below {floor}" if g in tiers else
+                   f"has a tier that couldn't be read, so it isn't counted for {floor}")
+        tail = (" A fractured mod can't be changed: it stays and keeps that mod's better tiers off this item."
+                if g == frac else " It doesn't count for this stat; a reroll can replace it.")
+        out.append(f"{what} {label_of(g)} {why}.{tail}")
+    return out
+
+
+def plan_has_all(sets, avoid, need, on_item, have_tiers, want):
+    """True when the item's own mods already meet `need` of the wanted stats, each at an accepted tier, with no
+    avoided mod: then the plan is for a new copy from scratch."""
+    on = set(on_item or [])
+    weak = plan_weak(have_tiers, want, on)
+    return bool(on) and sum(1 for s_ in sets if any(g in on and g not in weak for g in s_)) >= need \
+        and not any(g in on for g in avoid)
+
+
+def plan_sim_weak(weak, a, fixed_frac):
+    """The weak mods that matter in one simulation (its arguments a): only mods on the player's own item, that is
+    its fractured mod or the kept mods a craft starts from; a fresh base the plan fractures itself has none."""
+    on = set(a.get("have") or [])
+    if fixed_frac and a.get("fracture") == fixed_frac:
+        on.add(fixed_frac)
+    return sorted(g for g in weak if g in on)
+
+
+def plan_floor_level(levels, k):
+    """Lowest item level that can roll a floor of Tk or better of a stat: levels holds each matching mod's tier item
+    levels, best tier first. Any one of the mods is enough, so it's the lowest start of any of them. 0 = no floor."""
+    if not k:
+        return 0
+    return min((min(lv[:k]) for lv in levels if lv), default=0)
+
+
+def plan_terms_from_labels(labs):
+    """Wanted-stats text for the mods an item has, from their planner labels: each label's words without its numbers
+    ("to maximum life"), and for a hybrid its lines' words joined so the term still finds its whole label
+    ("to armour.*to maximum life")."""
+    terms = []
+    for lb in labs:
+        parts = []
+        for part in str(lb).split(" / "):
+            t = re.sub(r"\(-?[\d.]+-?[\d.]*\)|[+\-]?\d+(\.\d+)?", " ", part)
+            t = " ".join(t.replace("%", " ").replace("+", " ").split()).lower()
+            if t:
+                parts.append(t)
+        if parts:
+            terms.append('"' + ".*".join(parts) + '"')
+    return " ".join(terms)
+
+
+def plan_floor_need(levels, accepted):
+    """Lowest item level that rolls any accepted tier: levels {group: tier item levels, best first}, accepted
+    {group: tier numbers}. 0 when nothing is accepted."""
+    return min((lv[t - 1] for g, lv in levels.items() for t in accepted.get(g, ()) if 0 < t <= len(lv)), default=0)
+
+
+def plan_want_tiers(sets, raws, floors, accept=None):
     """{group: accepted tier numbers or None (any tier)} for the planner's wanted stats. A term with a floor of k
-    accepts T1 to Tk of every mod it matches (a floor, never a ceiling). A mod two terms match takes the looser one."""
+    accepts T1 to Tk of every mod it matches (a floor, never a ceiling), or, with accept(groups, k, term) ->
+    {group: tiers}, the tiers whose roll reaches Tk of the stat (PCB.value_floor). A mod two terms match takes the
+    looser one."""
     want = {}
     for i, groups in enumerate(sets):
-        k = floors.get(raws[i]) if i < len(raws) else None
+        raw = raws[i] if i < len(raws) else None
+        k = floors.get(raw) if raw is not None else None
+        acc = accept(groups, k, raw) if (k and accept) else None
         for g in groups:
-            if g in want and (want[g] is None or k is None):
-                want[g] = None
-            elif k:
-                want[g] = set(range(1, max(k, max(want[g]) if want.get(g) else 0) + 1))
+            ts = (set(acc.get(g, range(1, k + 1))) if acc is not None else set(range(1, k + 1))) if k else None
+            if g in want:
+                want[g] = None if (want[g] is None or ts is None) else (want[g] | ts)
             else:
-                want[g] = None
+                want[g] = ts
     return want
 
 
@@ -16461,13 +16620,17 @@ def essence_fixed(model, cn, ci, vi):
     return (g, side, tier)
 
 
-def plan_infl_exalt_p(pool, sets, want, have, avoid, need, ii):
+def plan_infl_exalt_p(pool, sets, want, have, avoid, need, ii, weak=(), frac=None):
     """Chance one influence Exalted Orb (influence ii) adds a wanted stat, or None when it can't finish the item:
     it adds one random modifier of that influence's pool by weight. Only the accepted tiers (want: {group: tier
     set or None}) of the wanted mods with that influence count, out of every tier of every mod of that influence
-    whose group isn't on the item already (a mod blocks its whole group, influenced copies too)."""
+    whose group isn't on the item already (a mod blocks its whole group, influenced copies too). weak: mods on the
+    item below their floor: they block their group but don't meet their stat. A fractured item (frac) can't take a
+    Conqueror's Exalted Orb at all (PoE wiki, Hunter's Exalted Orb and Fracturing pages, 3.30, read 2026-12-21)."""
+    if frac:
+        return None
     hv = set(have or [])
-    unmet = [s_ for s_ in sets if not any(g in hv for g in s_)]
+    unmet = [s_ for s_ in sets if not any(g in hv and g not in weak for g in s_)]
     if not unmet or len(sets) - len(unmet) + 1 < need or any(g in hv for g in avoid):
         return None
     blocked = {pool.excl[pool.by_group[g]] for g in hv if g in pool.by_group}
@@ -16483,7 +16646,8 @@ def plan_infl_exalt_p(pool, sets, want, have, avoid, need, ii):
 
 def run_plan(j, progress=None):
     """Works out the cost of landing the wanted stats by every method and returns the options, cheapest first.
-    j: pool, ci, vi, cn, sets, want, avoid, need, have, frac (an existing fractured group or None), kd, mp, ms,
+    j: pool, ci, vi, cn, sets, want, avoid, need, have, frac (an existing fractured group or None), have_tiers
+    ({group: tier} of the mods already on the item: one below its floor doesn't meet its stat), kd, mp, ms,
     fossil_price {name: chaos}, reson_price {sockets: chaos}, horti_unit {craft index: chaos per craft or None},
     ess_price {essence name: chaos}, frac_price, base, use {fossil, horti, essence, fracture}."""
     pool, kd = j["pool"], j["kd"]
@@ -16492,6 +16656,8 @@ def run_plan(j, progress=None):
     F = j.get("frac_price")
     use = j.get("use", {})
     fixed_frac = j.get("frac")
+    weak = plan_weak(j.get("have_tiers"), j.get("want"),        # mods on the item below their floor or unread
+                     list(j.get("have") or []) + ([fixed_frac] if fixed_frac else []))
     opts, steps = [], [0]
 
     def tick(msg):
@@ -16513,6 +16679,7 @@ def run_plan(j, progress=None):
         a.update(kw)
         if fixed_frac and "fracture" not in a:
             a["fracture"] = fixed_frac
+        a.setdefault("weak", plan_sim_weak(weak, a, fixed_frac))
         if fx and S is None and j.get("fix"):
             a["fixup"] = j["fix"]
         r_ = horti_simulate(pl, **a)
@@ -16636,7 +16803,8 @@ def run_plan(j, progress=None):
     inf_set = list(j.get("infl") or [])
     if len(inf_set) == 1 and inf_set[0] in (3, 4, 5, 6):
         ii = inf_set[0]
-        p = plan_infl_exalt_p(pool, j["sets"], j.get("want") or {}, j.get("have"), j["avoid"], j["need"], ii)
+        p = plan_infl_exalt_p(pool, j["sets"], j.get("want") or {}, j.get("have"), j["avoid"], j["need"], ii,
+                              plan_sim_weak(weak, {"have": j.get("have")}, fixed_frac), frac=fixed_frac)
         if p:
             ip = j.get("infl_price")
             ip = ip.get(ii) if isinstance(ip, dict) else ip
@@ -20665,7 +20833,7 @@ class BuildTab(ttk.Frame):
                 (" (fractured)" if "fractured" in mt.flags else "")
             ttk.Label(self.mods_f, text=text, wraplength=330, justify="left").grid(row=r, column=2, sticky="w",
                                                                                    padx=(0, 10))
-            ttk.Label(self.mods_f, text=f"T{mt.tier}" + (" (above)" if mt.above else "")).grid(
+            ttk.Label(self.mods_f, text=PCB.tier_label(mt)).grid(
                 row=r, column=3, sticky="w", padx=(0, 10))
             cb = ttk.Combobox(self.mods_f, values=[PCB.floor_label(k) for k in range(1, n + 1)], textvariable=floor,
                               state="readonly", width=13)
@@ -20733,7 +20901,7 @@ class BuildTab(ttk.Frame):
         if view == "build":
             out.append((f"Item level: {it.ilvl or '?'} (the build's item)", "m"))
         else:
-            out.append((f"Item level: {lvl}" + (f" (for {PCB.short_name(why.fam)} "
+            out.append((f"Item level: {lvl} or more" + (f" (for {PCB.short_name(why.fam)} "
                                                 f"{PCB.floor_label(floors.get(why.key, why.tier))})" if why else
                                                 " (the base's own level)"), "m"))
         out.append(("--------", "m"))
@@ -20790,13 +20958,15 @@ class BuildTab(ttk.Frame):
 
     # ---------- to the planner ----------
     def plan_fill(self):
-        """What Plan this item puts in the Craft planner: {class, base, base index, ilvl, influences, regex, floors,
-        missing (mods the planner can't find at that item level)}. None without an item."""
+        """What Plan this item puts in the Craft planner: {class, base, base index, ilvl, need_ilvl, note, influences,
+        regex, floors, missing (mods the planner can't find at that item level)}. None without an item. The item level
+        is 84 (most endgame bases) unless the floors need more: odds on the player's real base, not the lowest one."""
         if self.item is None or not self.found or not self.matches:
             return None
         ci, vi, base = self.found
         floors = self._floors()
-        lvl, _why = self._ilvl()
+        need, _why = self._ilvl()
+        lvl = max(need, 84)
         pl = self.app.planner
         pl.cls_var.set(self.pools["names"].get(str(ci), ""))
         self.vars["pl_class"].set(pl.cls_var.get())
@@ -20811,26 +20981,36 @@ class BuildTab(ttk.Frame):
         pool, label, _cn, _vi = pl._state()
 
         def hits(term):
+            """The pool entries (indices) the planner's own matching finds for a term."""
             sets_, _a, _d, _u = plan_wants(f'"{term}"', pool, label)
-            return set(sets_[0]) if sets_ else set()
-        terms, tfloors, missing = [], {}, []
+            return {pool.by_group[g] for g in sets_[0] if g in pool.by_group} if sets_ else set()
+        terms, tfloors, missing, loose = [], {}, [], []
         for mt in self.matches:
             if mt.key not in floors:
                 continue
-            i = pool.by_group.get(mt.fam.group)
+            # the copy the item has: a Shaper mod, not the normal mod of the same group
+            i = pool.index_of(mt.fam.group, "P" if mt.side == "prefix" else "S", mt.fam.infl)
             if i is None:
                 missing.append(" / ".join(mt.lines))
                 continue
-            term = PCB.pick_term(label(i), {mt.fam.group}, hits)
-            if term is None:
-                term = re.escape(label(i))
+            term = PCB.pick_term(label(i), {i}, hits)
+            if term is None:                       # the planner shows it like other mods: the closest term
+                term, got = PCB.closest_term(label(i), {i}, hits)
+                if term is None:
+                    missing.append(" / ".join(mt.lines))
+                    continue
+                others = [label(j) for j in sorted(got - {i})]
+                loose.append(" / ".join(mt.lines) + " (also counts " + ", ".join(others) + ")")
             if term in terms:
                 continue
             terms.append(term)
             if floors[mt.key] < len(mt.fam.tiers):
                 tfloors[term] = floors[mt.key]
-        return {"class": pl.cls_var.get(), "base": base, "vi": vi, "ilvl": lvl, "influences": sorted(self.item.influences),
-                "regex": " ".join(f'"{t}"' for t in terms), "floors": tfloors, "missing": missing}
+        note = (f"Item level 84 (most endgame bases); these tiers roll from item level {need}: set your base's item "
+                "level in the planner." if need < lvl else "")
+        return {"class": pl.cls_var.get(), "base": base, "vi": vi, "ilvl": lvl, "need_ilvl": need, "note": note,
+                "influences": sorted(self.item.influences),
+                "regex": " ".join(f'"{t}"' for t in terms), "floors": tfloors, "missing": missing, "loose": loose}
 
     def _to_planner(self):
         fill = self.plan_fill()
@@ -20841,14 +21021,17 @@ class BuildTab(ttk.Frame):
         v["pl_need"].set(0)
         v["pl_regex"].set(fill["regex"])
         pl = self.app.planner
-        pl.have, pl.frac_group = [], None
+        pl.have, pl.frac_group, pl.have_tiers, pl.have_crafted = [], None, {}, []
         try:
             pl._clear_item()
         except Exception:
             pass
         pl._reparse()
-        self.status.config(text=("Filled the Craft planner." + (" Not found at that item level: "
-                                                                 + "; ".join(fill["missing"]) if fill["missing"] else "")))
+        self.status.config(text=("Filled the Craft planner." + (" " + fill["note"] if fill["note"] else "")
+                                 + (" Not found at that item level: " + "; ".join(fill["missing"])
+                                    if fill["missing"] else "")
+                                 + (" The planner shows these like other mods, so it counts those too: "
+                                    + "; ".join(fill["loose"]) if fill.get("loose") else "")))
         try:
             self.app.tabs.select(pl)
         except Exception:
@@ -20870,6 +21053,8 @@ class PlannerTab(ttk.Frame):
         self.cidx = {n: i for i, n in self.names.items()}
         self.by_class, self.ench = craft_data()
         self.have, self.frac_group, self._img_ref, self._busy = [], None, None, False
+        self.have_tiers = {}             # {pool name: tier} of the mods on the item read in
+        self.have_crafted = []           # its bench crafts (on the item, no rolled tier)
         self._res = None
         scroll = ScrollFrame(self)
         scroll.pack(fill="both", expand=True)
@@ -21077,17 +21262,61 @@ class PlannerTab(ttk.Frame):
                 key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
                 for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
                     stub._text.setdefault(k_, r[6][0])
+        # each mod's affix names and texts, keyed like its label: mods that share an affix name (influence mods:
+        # every Shaper suffix is "of Shaping") are told apart by their text, so a term can't reach the others
         names = {}
         for r in self.by_class.get(self.cls_var.get(), []):
             if r[6] and len(r[6]) > 2:
-                lst = names.setdefault((r[6][2], r[3]), [])
+                vals = []
                 for t_ in craft_all(r):
                     for v_ in (craft_term_of(t_), t_[0]):
-                        if v_ and v_ not in lst:
-                            lst.append(v_)
-        lab = lambda i: HortiOddsWindow._label(stub, i)
-        lab.extra = lambda i: names.get((pool.entries[i][6], pool.entries[i][1]), [])
+                        if v_ and v_ not in vals:
+                            vals.append(v_)
+                key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
+                for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
+                    lst = names.setdefault(k_, [])
+                    lst += [v_ for v_ in vals if v_ not in lst]
+        # labels and search words come from each mod's own game text: the craft list's text is found by affix name,
+        # which influence mods share ("of Shaping"), and it leaves out a hybrid's other line
+        own = pool_own_texts(self._ci(), vi)
+
+        def lab(i):
+            """A mod's label: its best tier on this base, every line of a hybrid (game data), else the craft list's."""
+            e = pool.entries[i]
+            mine = own.get((pool.data_group[i], e[1], e[5]))
+            return re.sub(r"\s+", " ", mine[0]) if mine else HortiOddsWindow._label(stub, i)
+
+        def extra(i):
+            """The words a search also finds a mod by: its own affix names and tier texts (game data)."""
+            e = pool.entries[i]
+            mine = own.get((pool.data_group[i], e[1], e[5]))
+            return (mine[2] + mine[1]) if mine else names.get(HortiOddsWindow._key(e), [])
+        lab.extra = extra
         return pool, lab, self.cls_var.get(), vi
+
+    def _floor_accept(self, pool, vi):
+        """accept(groups, k, term) for plan_want_tiers: Tk of a stat is a roll (PCB.value_floor), so a hybrid's small
+        share of it can't meet a high floor. Groups without game text keep tier numbers."""
+        try:
+            fams = {f.key: f for f in PCB.families(horti_data(), self._ci(), vi, self._infl())}
+        except Exception:
+            return None
+
+        def accept(groups, k, raw):
+            try:
+                rx = parse_terms(f'"{raw}"', craft_match_text)[0][0].rx
+            except Exception:
+                return {g: set(range(1, k + 1)) for g in groups}
+            fm = {}
+            for g in groups:
+                i = pool.by_group.get(g)
+                if i is not None:
+                    f = fams.get(f"{pool.data_group[i]}|{pool.entries[i][1]}|{pool.entries[i][5]}")
+                    if f is not None:
+                        fm[g] = f
+            got = PCB.value_floor(fm, k, rx)
+            return {g: got.get(g, set(range(1, k + 1))) for g in groups}
+        return accept
 
     def _take(self, var):
         self.vars["pl_regex"].set(self.vars[var].get())
@@ -21220,9 +21449,12 @@ class PlannerTab(ttk.Frame):
 
     # ---------- tier floors ----------
     def _tier_levels(self, group, vi):
-        """Item level of each tier of one modifier on this base type, best tier first ([] when unknown)."""
-        for g, _side, _infl, _tg, tiers, *_x in horti_data()["c"][str(self._ci())]["m"]:
-            if g == group:
+        """Item level of each tier of one modifier (its pool name, e.g. "IncreasedAttackSpeed (Shaper)") on this
+        base type, best tier first ([] when unknown)."""
+        ci = self._ci()
+        key = next((k for k, nm_ in pool_names(ci).items() if nm_ == group), None)
+        for g, side, infl, _tg, tiers, *_x in horti_data()["c"][str(ci)]["m"]:
+            if (g, side, infl) == key if key else g == group:
                 return [lvl for lvl, ws in tiers if vi < len(ws) and ws[vi] > 0]
         return []
 
@@ -21230,11 +21462,16 @@ class PlannerTab(ttk.Frame):
         """One drop-down per wanted stat: Any tier, T1 only, T2 or better... (a floor: better tiers always count)."""
         floors = plan_floors(self.vars["pl_floors"].get())
         try:
+            accept = self._floor_accept(self._state()[0], vi)
+        except Exception:
+            accept = None
+        try:
             ilvl = int(self.vars["pl_ilvl"].get())
         except (ValueError, tk.TclError):
             ilvl = 84
-        rows = []
+        rows, groups_of = [], {}
         for groups, raw in zip(sets, raws):
+            groups_of[raw] = groups
             levels = [self._tier_levels(g, vi) for g in groups]
             n = max((len(lv) for lv in levels), default=0)
             rows.append((raw, n, levels))
@@ -21256,7 +21493,9 @@ class PlannerTab(ttk.Frame):
             cb = ttk.Combobox(self.floor_f, values=opts, textvariable=var, state="readonly", width=14)
             cb.grid(row=i, column=1, sticky="w", pady=1)
             cb.bind("<<ComboboxSelected>>", lambda e, r=raw, vv=var, o=opts: self._set_floor(r, o.index(vv.get())))
-            need = max((lv[k - 1] for lv in levels if k and len(lv) >= k), default=0) if k else 0
+            acc = accept(groups_of[raw], k, raw) if (k and accept) else None
+            need = (plan_floor_need(dict(zip(groups_of[raw], levels)), acc) if acc is not None
+                    else plan_floor_level(levels, k))
             if need > ilvl:
                 ttk.Label(self.floor_f, text=f"needs item level {need} (yours is {ilvl})", foreground=RED,
                           style="Muted.TLabel").grid(row=i, column=2, sticky="w", padx=(8, 0))
@@ -21360,7 +21599,7 @@ class PlannerTab(ttk.Frame):
         self._read_box()
 
     def _clear_item(self):
-        self.have, self.frac_group = [], None
+        self.have, self.frac_group, self.have_tiers, self.have_crafted = [], None, {}, []
         self.item_box.delete("1.0", "end")
         self.img_lbl.config(image="")
         self._img_ref = None
@@ -21377,7 +21616,8 @@ class PlannerTab(ttk.Frame):
             self.vars["pl_ilvl"].set(res["ilvl"])
         pool, label, _cn, _vi = self._state()
         have, labs, frac, frac_label = [], [], None, ""
-        for r in res["rows"]:
+        got = plan_item_read(text, pool, self._ci(), _vi, self._infl())
+        for r in ([] if got else res["rows"]):
             nm = r[6][2] if r[6] and len(r[6]) > 2 else ""
             for e in pool.entries:
                 if e[6] == nm and e[1] == r[3]:
@@ -21386,7 +21626,13 @@ class PlannerTab(ttk.Frame):
                     if r in res["fractured_rows"]:
                         frac, frac_label = e[0], label(pool.by_group[e[0]])
                     break
+        if got:                                   # the fewest mods that explain every line, with their tiers
+            have, frac = got[0], got[1]
+            labs = [label(pool.by_group[g]) for g in have]
+            frac_label = label(pool.by_group[frac]) if frac else ""
         self.have, self.frac_group = have, (frac or self.frac_group)
+        self.have_tiers = got[2] if got else {}
+        self.have_crafted = got[3] if got else []
         if not have:
             hint = (" Pictures read best when only the item box is in the screenshot and it is not blurry."
                     if from_picture else "")
@@ -21402,13 +21648,7 @@ class PlannerTab(ttk.Frame):
             except Exception:
                 stale = False
         if stale or not self.vars["pl_regex"].get().strip():   # nothing usable typed: want the mods the item has
-            terms = []
-            for lb in labs:
-                t = re.sub(r"\(-?[\d.]+-?[\d.]*\)|[+\-]?\d+(\.\d+)?", " ", lb)
-                t = " ".join(t.replace("%", " ").replace("+", " ").split()).lower()
-                if t:
-                    terms.append(f'"{t}"')
-            self.vars["pl_regex"].set(" ".join(terms))
+            self.vars["pl_regex"].set(plan_terms_from_labels(labs))
         self._reparse()
 
     # ---------- the plan ----------
@@ -21447,9 +21687,10 @@ class PlannerTab(ttk.Frame):
         except (ValueError, tk.TclError):
             need = 0
         need = len(sets) if need <= 0 else min(need, len(sets))
-        hv = {g for g in self.have if g in pool.by_group}
-        self._scratch = bool(hv and sum(1 for s_ in sets if any(g in hv for g in s_)) >= need
-                             and not any(g in hv for g in avoid))
+        hv = [g for g in self.have if g in pool.by_group]
+        self._scratch = plan_has_all(sets, avoid, need, hv, getattr(self, "have_tiers", None),
+                                     plan_want_tiers(sets, raws, plan_floors(self.vars["pl_floors"].get()),
+                                                     self._floor_accept(pool, vi)))
         self._busy = True
         self.go.config(state="disabled")
         self.status.config(text="Fetching prices from poe.ninja...")
@@ -21490,9 +21731,13 @@ class PlannerTab(ttk.Frame):
         d = horti_data()["c"][str(self._ci())]
         have = [] if getattr(self, "_scratch", False) else [g for g in self.have if g in pool.by_group]
         floors = plan_floors(v["pl_floors"].get())
-        want = plan_want_tiers(sets, getattr(self, "_set_raws", []), floors)
+        want = plan_want_tiers(sets, getattr(self, "_set_raws", []), floors, self._floor_accept(pool, vi))
+        frac_ = (None if getattr(self, "_scratch", False) else self.frac_group)
         job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need,
                    floors={r: floors[r] for r in getattr(self, "_set_raws", []) if r in floors},
+                   have_tiers={g: t for g, t in (getattr(self, "have_tiers", None) or {}).items()
+                               if g in have or g == frac_},
+                   have_crafted=[g for g in (getattr(self, "have_crafted", None) or []) if g in have],
                    have=have, frac=(None if getattr(self, "_scratch", False) else
                                     (self.frac_group if (self.frac_group in pool.by_group or str(self.frac_group).startswith("VEILED:")) else None)),
                    kd=horti_k_dist(cn), mp=horti_max_affixes(cn)[0], ms=horti_max_affixes(cn)[1],
@@ -21613,6 +21858,8 @@ class PlannerTab(ttk.Frame):
     def _render(self, opts, job):
         pr = self._prices
         lines = []
+        weak_lines = [(ln, "r") for ln in plan_weak_lines(job, lambda g: (job.get("labels") or {}).get(g) or g)]
+        lines += weak_lines
         if getattr(self, "_scratch", False):
             lines.append(("Your item already has these stats, so this is how to craft a new copy of it from scratch "
                           "(starting from a fresh rare base, not from your item).", "m"))
@@ -21620,7 +21867,7 @@ class PlannerTab(ttk.Frame):
         if not opts:
             self.big.config(text="No method can make this")
             self._put([("None of the methods can make that result with these stats and this item level. Try "
-                        "fewer stats, a lower 'Need at least', or a different base.", "h")])
+                        "fewer stats, a lower 'Need at least', or a different base.", "h")] + weak_lines)
             return
         priced = [o for o in opts if o["exp"] is not None]
         best = priced[0] if priced else opts[0]

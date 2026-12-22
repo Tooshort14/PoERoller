@@ -587,10 +587,58 @@ job_ = seen_jobs[0] if seen_jobs else {}
 check(job_.get("want", {}).get("IncreasedLife") == {1} and all(v == {1} for v in job_["want"].values()),
       f"the plan wants T1 life only ({job_.get('want')})")
 check(job_.get("floors") == {"maximum life": 1}, "the plan knows the floor by its term")
+# the tiers of the mods on the player's item go with the plan, so one below its floor isn't counted as met
+seen_jobs.clear()
+m.run_plan = lambda job, prog=None: seen_jobs.append(job) or []
+pl.have, pl.frac_group, pl.have_tiers = ["IncreasedLife"], "IncreasedLife", {"IncreasedLife": 4, "Gone": 1}
+pl._busy = False
+pl._prices_done({"err": OSError("offline")}, sets_, avoid_, 1, details_)
+for _i in range(100):
+    if seen_jobs:
+        break
+    time.sleep(0.05)
+m.run_plan = real_run_plan
+check(seen_jobs and seen_jobs[0].get("have_tiers") == {"IncreasedLife": 4},
+      f"the plan gets the item's mod tiers ({seen_jobs[0].get('have_tiers') if seen_jobs else None})")
+pl.have, pl.frac_group, pl.have_tiers = [], None, {}
+# a floor is a value: "maximum life" T1 only on body armour means flat life's T1, which no defence/life hybrid's
+# small life can meet (numbers review 2026-12-21: it counted the hybrid's T1)
+pl.cls_var.set("Body Armours")
+pl._load_class()
+a.vars["pl_regex"].set('"maximum life"')
+pl._set_floor("maximum life", 1)
+seen_jobs.clear()
+m.run_plan = lambda job, prog=None: seen_jobs.append(job) or []
+pl._busy = False
+pl._plan()
+pool_b2, label_b2, _cn, _vi = pl._state()
+raws_b2 = []
+sets_b2, avoid_b2, details_b2, _un = m.plan_wants(a.vars["pl_regex"].get(), pool_b2, label_b2, raws_b2)
+pl._busy = False
+pl._prices_done({"err": OSError("offline")}, sets_b2, avoid_b2, 1, details_b2)
+for _i in range(100):
+    if seen_jobs:
+        break
+    time.sleep(0.05)
+m.run_plan = real_run_plan
+w_b2 = seen_jobs[0]["want"] if seen_jobs else {}
+hyb_b2 = [g for g in w_b2 if pool_b2.data_group[pool_b2.by_group[g]].startswith("BaseLocalDefencesAndLife")]
+check(w_b2.get("IncreasedLife") == {1} and hyb_b2 and all(w_b2[g] == set() for g in hyb_b2),
+      f"T1 life is flat life's T1; the hybrids' life can't meet it ({w_b2})")
+# an item read into an empty wanted-stats box wants its own mods: a hybrid's two-line label still makes a term
+# that finds it (numbers review 2026-12-21: "to armour / to maximum life" found nothing)
+i_h2 = next(i for i in range(pool_b2.n) if " / " in label_b2(i))
+rx_h2 = m.plan_terms_from_labels([label_b2(i_h2), "+(100-114) to maximum Life"])
+sets_h2 = m.plan_wants(rx_h2, pool_b2, label_b2)[0]
+check(len(sets_h2) == 2 and pool_b2.entries[i_h2][0] in sets_h2[0], f"a hybrid's label makes a term ({rx_h2}, {sets_h2})")
+pl.cls_var.set("Rings")
+pl._load_class()
+a.vars["pl_regex"].set('"maximum life"')
 pl._set_floor("maximum life", 0)
 check(m.plan_floors(a.vars["pl_floors"].get()) == {}, "Any tier clears the floor")
 # the Build crafter: a PoB build's item, its mods' tiers, and Plan this item filling the Craft planner
 import poe1_build as PB_
+import poe1_pobcraft as PCB_
 BODY_ = """Rarity: RARE
 Carrion Shell
 Glorious Plate
@@ -624,10 +672,64 @@ bt._to_planner()
 check(a.vars["pl_regex"].get() == fill["regex"] and m.plan_floors(a.vars["pl_floors"].get()) == fill["floors"],
       "Plan this item fills the planner's stats and floors")
 check(int(a.vars["pl_ilvl"].get()) == fill["ilvl"] >= 68, "the planner's item level is set (never under the base's 68)")
+# low floors: the planner gets item level 84 (most endgame bases) and is told the tiers roll from a lower level
+for mt_ in bt.matches:
+    bt.floor_vars[mt_.key].set(PCB_.floor_label(len(mt_.fam.tiers)))
+fill_low = bt.plan_fill()
+check(fill_low["ilvl"] == 84 and 68 <= fill_low["need_ilvl"] < 84, f"low floors fill item level 84 ({fill_low['ilvl']}, {fill_low.get('need_ilvl')})")
+check(any("or more" in t for t, _tag in bt.box_lines()), "the item box says the level is a minimum")
+check("84" in fill_low.get("note", "") and f"from item level {fill_low.get('need_ilvl')}" in fill_low.get("note", ""),
+      f"the planner fill says why 84 ({fill_low.get('note')})")
 bt.stage_var.set("Bossing")
 bt._stage_picked()
 check(bt.item is not None and bt.item.rarity == "unique" and not bt.matches and bt.plan_fill() is None,
       "a unique has nothing to plan")
+# an influenced copy of a normal mod: Plan this item targets the copy the item has (the Shaper sword's Faster
+# Attacks / attack speed hybrid, not the normal attack speed), and its tier drop-down knows its tiers
+SWORD_ = """Rarity: RARE
+Doom Edge
+Jewelled Foil
+Shaper Item
+Item Level: 86
+Implicits: 0
+Socketed Gems are Supported by Level 20 Faster Attacks Support
+21% increased Attack Speed"""
+XML2_ = ('<PathOfBuilding><Build level="90" className="Duelist" ascendClassName="Slayer"/><Items activeItemSet="1">'
+         '<Item id="1">' + SWORD_ + '</Item><ItemSet id="1" title="Maps"><Slot name="Weapon 1" itemId="1"/></ItemSet>'
+         '</Items></PathOfBuilding>')
+check(bt._use(PB_.encode(XML2_), save=False) and [mt.key for mt in bt.matches] == ["IncreasedAttackSpeed|S|1"],
+      f"the Shaper hybrid is matched ({[mt.key for mt in bt.matches]}, {bt.left})")
+fill2 = bt.plan_fill()
+pool_s, label_s, _c, vi_s = a.planner._state()
+terms2 = [x for x in fill2["regex"].split('"') if x.strip()]
+got2 = [m.plan_wants(f'"{t}"', pool_s, label_s)[0] for t in terms2]
+# the planner's words also search a mod's affix names, but Shaper suffixes all share "of Shaping": a term must
+# not reach other mods through that shared name
+hit_as = {g for st_ in m.plan_wants('"attack speed"', pool_s, label_s)[0] for g in st_}
+check({"IncreasedAttackSpeed", "IncreasedAttackSpeed (Shaper)"} <= hit_as and "AccuracyRatingPerFrenzyCharge" not in hit_as,
+      f"'attack speed' finds the attack speed mods, not every 'of Shaping' suffix ({sorted(hit_as)})")
+# a mod that shares its affix name ("of Shaping") is labelled with its own text, so the Faster Attacks hybrid has a
+# term of its own; it never falls back to the normal attack speed mod (numbers review 2026-12-21)
+check(len(terms2) == 1 and got2 == [[["IncreasedAttackSpeed (Shaper)"]]] and not fill2["loose"],
+      f"Plan this item targets the Shaper copy alone ({terms2}, {got2}, {fill2})")
+lab_fa = label_s(pool_s.by_group["IncreasedAttackSpeed (Shaper)"])
+check("Faster Attacks" in lab_fa and "Attack Speed" in lab_fa, f"the Shaper hybrid's label shows both its lines ({lab_fa!r})")
+hit_sh = {g for st_ in m.plan_wants('"of shaping"', pool_s, label_s)[0] for g in st_}
+check("AccuracyRatingPerFrenzyCharge" in hit_sh, f"a Shaper mod is still found by its affix name ({sorted(hit_sh)[:6]})")
+check(len(a.planner._tier_levels("IncreasedAttackSpeed (Shaper)", vi_s)) == 2,
+      f"the planner knows the Shaper copy's two tiers ({a.planner._tier_levels('IncreasedAttackSpeed (Shaper)', vi_s)})")
+# Shaper ring: "critical" finds the crit mods only, not other "of Shaping" suffixes such as the Heralds
+a.planner.cls_var.set("Rings")
+a.planner._load_class()
+for k_ in range(1, 7):
+    a.vars[f"h_o_inf{k_}"].set(k_ == 1)
+pool_r, label_r, _c, _v = a.planner._state()
+hit_cr = {g for st_ in m.plan_wants('"critical"', pool_r, label_r)[0] for g in st_}
+bad_cr = [g for g in hit_cr if "critical" not in label_r(pool_r.by_group[g]).lower()]
+check(hit_cr and not bad_cr, f"'critical' on a Shaper ring finds only crit mods ({sorted(hit_cr)}, not {bad_cr})")
+for k_ in range(1, 7):
+    a.vars[f"h_o_inf{k_}"].set(False)
+bt._use(PB_.encode(XML_), save=False)
 # Add as another stage: a second code's item sets become more stages, come back next time, and can be removed
 bt._use(PB_.encode(XML_), save=True)
 check(bt._extras() == [], "a new build starts with no added stages")
