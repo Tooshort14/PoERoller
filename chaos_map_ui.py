@@ -286,7 +286,7 @@ DEFAULTS = {
     "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_chaos": False, "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
-    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_floors": "{}", "bc_floors": "{}", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
+    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_floors": "{}", "bc_floors": "{}", "bc_extra": "[]", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
     "pl_ann_price": "", "pl_exa_price": "", "pl_inf_price": "",
     "pl_use_fossil": True, "pl_use_horti": True, "pl_use_essence": True, "pl_use_fracture": True,
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
@@ -20040,10 +20040,13 @@ class BuildTab(ttk.Frame):
         self.code = tk.StringVar()
         ttk.Entry(f1, textvariable=self.code).grid(row=1, column=0, sticky="ew")
         ttk.Button(f1, text="Load", command=self._load).grid(row=1, column=1, padx=(6, 0))
+        tipped(f1, ttk.Button, "Some guides give one code per stage: this adds the code's item sets after the ones "
+               "you have, under a name you choose.", text="Add as another stage",
+               command=lambda: self._load(add=True)).grid(row=1, column=2, padx=(6, 0))
         self.build_lbl = ttk.Label(f1, style="Muted.TLabel", wraplength=760, justify="left",
                                    text="Paste a Path of Building code, or a pobb.in or pastebin link (read when you "
                                         "press Load). Price check uses the same build.")
-        self.build_lbl.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.build_lbl.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
         c2, f2 = app._card(root, "STAGE AND ITEM")
         c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
         self.stage_var, self.item_var = tk.StringVar(), tk.StringVar()
@@ -20051,6 +20054,8 @@ class BuildTab(ttk.Frame):
         self.stage_cb = ttk.Combobox(f2, textvariable=self.stage_var, state="readonly", width=34)
         self.stage_cb.grid(row=1, column=1, sticky="w", padx=(8, 0))
         self.stage_cb.bind("<<ComboboxSelected>>", lambda e: self._stage_picked())
+        self.remove_btn = ttk.Button(f2, text="Remove this stage", command=self._remove_stage, state="disabled")
+        self.remove_btn.grid(row=1, column=2, sticky="w", padx=(8, 0))
         ttk.Label(f2, text="Item").grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.item_cb = ttk.Combobox(f2, textvariable=self.item_var, state="readonly", width=70)
         self.item_cb.grid(row=2, column=1, sticky="w", padx=(8, 0), pady=(8, 0))
@@ -20099,12 +20104,21 @@ class BuildTab(ttk.Frame):
         if code and self.build is None:
             self._use(code, save=False)
 
-    def _load(self):
+    def _extras(self):
+        try:
+            d = json.loads(self.vars["bc_extra"].get() or "[]")
+            return [x for x in d if isinstance(x, dict) and x.get("code")] if isinstance(d, list) else []
+        except (ValueError, TypeError):
+            return []
+
+    def _load(self, add=False):
         raw = self.code.get().strip()
         if not raw:
             self.build_lbl.config(text="Paste a Path of Building code or a pobb.in / pastebin link first.",
                                   foreground=RED)
             return
+        if add and self.build is None:
+            add = False                                  # nothing to add to yet: it becomes the build
         self.build_lbl.config(text="Reading the build...", foreground=MUTED)
 
         def work():
@@ -20114,8 +20128,60 @@ class BuildTab(ttk.Frame):
                 msg = f"Could not download it: {e}"
                 self.after(0, lambda m_=msg: self.build_lbl.config(text=m_, foreground=RED))
                 return
-            self.after(0, lambda: self._use(code, save=True))
+            self.after(0, lambda: self._ask_add(code) if add else self._use(code, save=True))
         threading.Thread(target=work, daemon=True).start()
+
+    def _ask_add(self, code):
+        try:
+            other = PCB.PobBuild(code)
+        except Exception as e:
+            self.build_lbl.config(text=f"Could not read that build: {e}", foreground=RED)
+            return
+        suggest = other.stages[0].title if len(other.stages) == 1 and other.stages[0].title != "Default" \
+            else f"Level {other.level}" if other.level else ""
+        title = simpledialog.askstring("Add a stage", "Name for this stage:", initialvalue=suggest, parent=self)
+        if title is None:
+            return
+        self._add_code(code, title.strip(), save=True)
+
+    def _add_code(self, code, title, save=True):
+        """Add a code's item sets as more stages. save: remember it (bc_extra) so it comes back next time."""
+        try:
+            other = PCB.PobBuild(code)
+        except Exception as e:
+            self.build_lbl.config(text=f"Could not read that build: {e}", foreground=RED)
+            return []
+        if self.build is None or not other.stages:
+            return []
+        added = self.build.add(other, title)
+        self._added = getattr(self, "_added", {})
+        for t in added:
+            self._added[t] = code
+        if save:
+            ex = self._extras()
+            ex.append({"title": title, "code": code})
+            self.vars["bc_extra"].set(json.dumps(ex))
+            self.code.set("")
+        self.stage_cb.config(values=[st.title for st in self.build.stages])
+        if added:
+            self.stage_var.set(added[0])
+            self._stage_picked()
+        self.build_lbl.config(text=f"{self.build.cls or 'Build'}, level {self.build.level}: "
+                                   f"{len(self.build.stages)} stages, added: {', '.join(added)}.", foreground=MUTED)
+        return added
+
+    def _remove_stage(self):
+        t = self.stage_var.get()
+        code = getattr(self, "_added", {}).pop(t, None)
+        if self.build is None or code is None:
+            return
+        self.build.stages = [st for st in self.build.stages if st.title != t]
+        still = set(getattr(self, "_added", {}).values())
+        self.vars["bc_extra"].set(json.dumps([x for x in self._extras() if x["code"] in still]))
+        self.build.active = 0
+        self.stage_cb.config(values=[st.title for st in self.build.stages])
+        self.stage_var.set(self.build.stages[0].title if self.build.stages else "")
+        self._stage_picked()
 
     def _use(self, code, save=True):
         try:
@@ -20126,11 +20192,12 @@ class BuildTab(ttk.Frame):
         if not b.stages:
             self.build_lbl.config(text="That build has no items.", foreground=RED)
             return False
-        self.build = b
+        self.build, self._added = b, {}
         n = len(b.stages)
         self.build_lbl.config(text=f"{b.cls or 'Build'}, level {b.level}: {n} stage{'s' if n != 1 else ''} "
                                    f"({', '.join(st.title for st in b.stages)}).", foreground=MUTED)
         if save:
+            self.vars["bc_extra"].set("[]")            # a new build starts without the old one's added stages
             try:
                 with open(BUILD_FILE, "w", encoding="utf-8") as f:
                     f.write(code)
@@ -20141,6 +20208,12 @@ class BuildTab(ttk.Frame):
             if price is not None:
                 try:
                     price._use_build(code)
+                except Exception:
+                    pass
+        if not save:                                   # coming back: the stages added last time
+            for x in self._extras():
+                try:
+                    self._add_code(x["code"], x.get("title", ""), save=False)
                 except Exception:
                     pass
         self.stage_cb.config(values=[st.title for st in b.stages])
@@ -20158,6 +20231,10 @@ class BuildTab(ttk.Frame):
         return f"{it.label}: {name}{kind}"
 
     def _stage_picked(self):
+        try:
+            self.remove_btn.config(state="normal" if self.stage_var.get() in getattr(self, "_added", {}) else "disabled")
+        except Exception:
+            pass
         st = self._stage()
         self.items = list(st.items) if st else []
         labels = []

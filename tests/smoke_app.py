@@ -460,4 +460,23 @@ bt.stage_var.set("Bossing")
 bt._stage_picked()
 check(bt.item is not None and bt.item.rarity == "unique" and not bt.matches and bt.plan_fill() is None,
       "a unique has nothing to plan")
+# Add as another stage: a second code's item sets become more stages, come back next time, and can be removed
+bt._use(PB_.encode(XML_), save=True)
+check(bt._extras() == [], "a new build starts with no added stages")
+added_ = bt._add_code(PB_.encode(XML_), "Extra", save=True)
+check(added_ == ["Extra \u00b7 Maps", "Extra \u00b7 Bossing"] and len(bt.build.stages) == 4, f"stages added ({added_})")
+check(len(bt._extras()) == 1, "the added code is remembered")
+bt.build = None
+bt._use(PB_.encode(XML_), save=False)                 # coming back to the page later
+check([st.title for st in bt.build.stages] == ["Maps", "Bossing", "Extra \u00b7 Maps", "Extra \u00b7 Bossing"],
+      f"added stages come back ({[st.title for st in bt.build.stages]})")
+bt.stage_var.set("Extra \u00b7 Maps")
+bt._remove_stage()
+check(len(bt.build.stages) == 3 and len(bt._extras()) == 1, "removing one stage keeps the code for the other")
+bt.stage_var.set("Extra \u00b7 Bossing")
+bt._remove_stage()
+check(len(bt.build.stages) == 2 and bt._extras() == [], "removing the last one forgets the code")
+bt.stage_var.set("Maps")
+bt._remove_stage()
+check(len(bt.build.stages) == 2, "the build's own stages can't be removed")
 print(ok, "checks passed")

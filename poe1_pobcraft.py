@@ -242,6 +242,23 @@ class PobBuild:
                 out[""] = js
         return out
 
+    def add(self, other, title=""):
+        """Add another build's stages after these (some guides export one stage per code). A one-stage build takes
+        the title; several keep theirs after it ("Bossing \u00b7 Set 2"). A title already used gets a number.
+        Returns the added titles."""
+        names = {st.title for st in self.stages}
+        added = []
+        for st in other.stages:
+            t = (title if len(other.stages) == 1 else f"{title} \u00b7 {st.title}" if title else st.title).strip()
+            t = t or f"Stage {len(self.stages) + 1}"
+            base, n = t, 2
+            while t in names:
+                t, n = f"{base} ({n})", n + 1
+            names.add(t)
+            self.stages.append(Stage(t, st.items))
+            added.append(t)
+        return added
+
     def stage(self, title):
         return next((s for s in self.stages if s.title == title), self.stages[self.active] if self.stages else None)
 
