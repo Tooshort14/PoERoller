@@ -18594,9 +18594,10 @@ class TrackerTab(ttk.Frame):
         ttk.Entry(f3, textvariable=self.income, width=10).grid(row=2, column=1, sticky="w", padx=(8, 18), pady=(8, 0))
         ttk.Button(f3, text="Update", command=self._save_strat).grid(row=2, column=2, sticky="w", pady=(8, 0))
         ttk.Label(f3, style="Muted.TLabel", wraplength=900, justify="left",
-                  text="Name what you run (for example 'Harbinger scarabs') and what it costs per map: scarabs, "
+                  text="Name what you run (for example 'Breach Threads') and what it costs per map: Threads, "
                        "the map, anything you put in the device. For income, type the chaos you made with it "
-                       "(the value of your stash now minus before). Maps are counted from the log.").grid(
+                       "(the value of your stash now minus before). Maps are counted from the log. A blank cost "
+                       "or income is unknown, so its profit isn't worked out.").grid(
             row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
         self.report = ttk.Treeview(f3, columns=("s", "maps", "cost", "income", "pm", "ph", "deaths"),
                                    show="headings", height=5)
@@ -18637,15 +18638,15 @@ class TrackerTab(ttk.Frame):
 
     def _pick(self):
         s = self.strats.get(self.app.vars["strategy"].get(), {})
-        self.cost.set(str(s.get("cost", "")))
-        self.income.set(str(s.get("income", "")))
+        self.cost.set("" if s.get("cost") is None else str(s.get("cost")))
+        self.income.set("" if s.get("income") is None else str(s.get("income")))
         self._report()
 
     def _save_strat(self):
         name = str(self.app.vars["strategy"].get()).strip()
         if not name:
             return
-        self.strats[name] = {"cost": _num(self.cost) or 0.0, "income": _num(self.income) or 0.0}
+        self.strats[name] = {"cost": _num(self.cost), "income": _num(self.income)}     # blank = unknown, not 0
         try:
             with open(STRATEGY_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.strats, f)
@@ -18655,16 +18656,25 @@ class TrackerTab(ttk.Frame):
         self._report()
 
     def current_strategy(self):
+        """(name, chaos cost per map or None when no cost was typed)."""
         name = str(self.app.vars["strategy"].get()).strip()
-        return name, float((self.strats.get(name) or {}).get("cost") or 0)
+        c = (self.strats.get(name) or {}).get("cost")
+        try:
+            return name, (None if c is None or str(c).strip() == "" else float(c))
+        except ValueError:
+            return name, None
 
     def _report(self):
         rows = CL.history(DATA_DIR, 5000)
-        rep = CL.strategy_report(rows, {k: v.get("income", 0) for k, v in self.strats.items()})
+        rep = CL.strategy_report(rows, {k: v.get("income") for k, v in self.strats.items()})
         self.report.delete(*self.report.get_children())
-        for name, d in sorted(rep.items(), key=lambda x: -x[1]["per_hour"]):
-            self.report.insert("", "end", values=(name, d["maps"], f"{d['cost']:,.0f}", f"{d['income']:,.0f}",
-                                                  f"{d['per_map']:,.1f}", f"{d['per_hour']:,.0f}", d["deaths"]))
+        unk = "unknown"
+        for name, d in sorted(rep.items(), key=lambda x: (x[1]["per_hour"] is None, -(x[1]["per_hour"] or 0))):
+            cost = f"{d['cost']:,.0f}" + (f" + {d['unpriced']} unpriced" if d["unpriced"] else "")
+            self.report.insert("", "end", values=(
+                name, d["maps"], cost, unk if d["income"] is None else f"{d['income']:,.0f}",
+                unk if d["per_map"] is None else f"{d['per_map']:,.1f}",
+                unk if d["per_hour"] is None else f"{d['per_hour']:,.0f}", d["deaths"]))
 
     def refresh_history(self):
         self.hist.delete(*self.hist.get_children())

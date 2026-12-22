@@ -34,6 +34,12 @@ check(len(rows) == 1 and rows[0]["strategy"] == "Harbinger" and rows[0]["cost"] 
 rep = L.strategy_report(rows + [{"strategy": "Harbinger", "cost": "25", "minutes": "4.5", "deaths": "0"}], {"Harbinger": 200})
 h = rep["Harbinger"]
 check(h["maps"] == 2 and h["cost"] == 50 and h["profit"] == 150 and h["per_map"] == 75, f"report {h}")
+# a blank cost per map or no income is unknown, never free (numbers review 2026-12-21)
+rep = L.strategy_report([{"strategy": "S", "cost": "", "minutes": "5", "deaths": "0"},
+                         {"strategy": "S", "cost": "10", "minutes": "5", "deaths": "0"}], {"S": 100})
+check(rep["S"]["unpriced"] == 1 and rep["S"]["profit"] is None and rep["S"]["per_hour"] is None, f"blank cost {rep['S']}")
+rep = L.strategy_report([{"strategy": "T", "cost": "10", "minutes": "5", "deaths": "0"}], {})
+check(rep["T"]["profit"] is None and rep["T"]["cost"] == 10, f"no income {rep['T']}")
 check(L.nice_area("MapWorldsStrand") == "Strand", "nice")
 check(L.is_safe("HideoutTwilightStrand") and not L.is_map("HideoutTwilightStrand"), "safe")
 print("ALL PASSED")
