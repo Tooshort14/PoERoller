@@ -245,6 +245,10 @@ def _data_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+# a plan or odds sum runs beside the window: let the window in 10x more often than Python's default, or it freezes for
+# seconds while it draws (seen on the owner's PC 2026-12-21)
+sys.setswitchinterval(0.0005)
+
 DATA_DIR = _data_dir()
 CONFIG_FILE = os.path.join(DATA_DIR, "chaos_map_config.json")
 DEBUG_FILE = os.path.join(DATA_DIR, "chaos_map_debug.log")
@@ -10404,6 +10408,10 @@ class App(tk.Tk):
                                                           self._stat_index, status, spec.get("ilvl") or 0)
                     row["link"] = TR.search_page(q, league)
                     row["missing"] = missing
+                    if missing:                    # a search without a wanted stat prices another item: no price
+                        row["value"] = row["listed"] = None
+                        self.after(0, lambda: done(row))
+                        return
                     total, prices, _sid = self.trade.search(q, league)
                 s_ = TR.price_summary([TR.to_chaos(p, rates) for p in prices])
                 row["listed"] = total
@@ -10412,7 +10420,7 @@ class App(tk.Tk):
             except TR.RateLimited as e:
                 row["error"] = f"Trade site: {e}"
             except Exception as e:
-                row["error"] = f"Price check failed: {e}"
+                row["error"] = f"Price check failed: {str(e)[:120]}"
             self.after(0, lambda: done(row))
         threading.Thread(target=work, daemon=True).start()
 
@@ -16563,6 +16571,55 @@ def plan_terms_from_labels(labs):
     return " ".join(terms)
 
 
+def plan_sell_lines(text, term):
+    """Only the lines of a hybrid's text that the wanted term matches (all of them when none does): a body armour
+    with flat armour and no life is not a "maximum life" armour."""
+    parts = [x for x in str(text).split(" / ") if x.strip()]
+    if len(parts) < 2 or not term:
+        return text
+    try:
+        rxs = parse_terms(f'"{term.strip(chr(34))}"', craft_match_text)[0]
+        keep = [x for x in parts if any(t.rx.search(v) for t in rxs for v in
+                                        (x, re.sub(r"\((-?[\d.]+)-(-?[\d.]+)\)", r"\1", x)))]
+    except Exception:
+        keep = []
+    return " / ".join(keep or parts)
+
+
+def plan_sell_labels(pool, ci, vi, sets, want, terms=(), labels=(), frac=None, have_tiers=None):
+    """[[mod text, ...] per wanted stat] at the worst tier the plan accepts, for the trade search: the price then
+    fits the cost, which counts every accepted tier. want: {group: accepted tiers or None}. A fractured mod is
+    searched at its own tier (it is on every finished item). terms / labels: each stat's term and planner labels,
+    which name a stat whose tiers have no text in the game data (cluster jewels): the search can't find that name, so
+    the craft gets no price instead of a wrong one."""
+    fams = {f.key: f for f in PCB.families(horti_data(), ci, vi, {x[5] for x in pool.entries if x[5]})}
+    out = []
+    for k, groups in enumerate(sets):
+        term = terms[k] if k < len(terms) else ""
+
+        def text(g, tier=None):
+            i = pool.by_group.get(g)
+            f = fams.get(f"{pool.data_group[i]}|{pool.entries[i][1]}|{pool.entries[i][5]}") if i is not None else None
+            if f is None:
+                return ""
+            ok = (want or {}).get(g)
+            tns = [tier] if tier else [tn for _l, _w, tn in pool.entries[i][4] if ok is None or tn in ok]
+            if not tns:                      # above the item level's rolls: only an essence gives it
+                tns = [tn for tn in ok or () if 0 < tn <= len(f.tiers)]
+            return f.text(max(tns)) if tns else ""
+        ft = (have_tiers or {}).get(frac) if frac in groups else None
+        ok = (want or {}).get(frac)
+        full = [text(frac, ft)] if ft and (ok is None or ft in ok) else []
+        full = [t for t in full if t] or [t for t in (text(g) for g in groups) if t]
+        labs = [plan_sell_lines(t, term) for t in full]      # a hybrid's lower roll counts: the cost counts it
+        labs.sort(key=lambda t: " / " in t)
+        if not labs:
+            name = (list(labels[k]) if k < len(labels) else [])[:1] or [term or "?"]
+            labs = [str(name[0]).replace(" / ", " and ") + " (its tiers' rolls are not known)"]
+        out.append(labs)
+    return out
+
+
 def plan_floor_need(levels, accepted):
     """Lowest item level that rolls any accepted tier: levels {group: tier item levels, best first}, accepted
     {group: tier numbers}. 0 when nothing is accepted."""
@@ -18766,7 +18823,9 @@ class ProfitTab(ttk.Frame):
 
     @staticmethod
     def profit(r):
-        if r.get("value") is None or r.get("cost") is None:
+        """None when it isn't known: no price, a stat the site can't search, or a row from before v 2, which was
+        priced at top rolls while its cost was for every accepted tier."""
+        if r.get("value") is None or r.get("cost") is None or r.get("missing") or r.get("v", 1) < 2:
             return None
         return r["value"] - r["cost"]
 
@@ -18780,10 +18839,13 @@ class ProfitTab(ttk.Frame):
             self.tree.insert("", "end", iid=str(i), tags=(("win" if pf >= 0 else "loss"),) if pf is not None else (),
                              values=(f"{r.get('base', '')}  ({r.get('cls', '')})",
                                      f"{r.get('need', 0)} of {len(r.get('wanted', []))}", money(r.get("cost")),
-                                     money(r.get("value")), money(pf), r.get("listed", ""), r.get("t", "")))
+                                     money(r.get("value")), money(pf), r.get("listed") or "", r.get("t", "")))
         best = [r for r in self.rows if (self.profit(r) or 0) > 0]
+        old = sum(r.get("v", 1) < 2 for r in self.rows)
         self.note.config(text=(f"{len(best)} of {len(self.rows)} crafts make a profit at today's prices."
-                               if self.rows else "Nothing here yet. Price a craft in the Craft planner."))
+                               if self.rows else "Nothing here yet. Price a craft in the Craft planner.")
+                         + (f" {old} from an older version were priced at top rolls, so they show no profit: "
+                            f"use them in the Craft planner and price them again." if old else ""))
 
     def _sel(self):
         s = self.tree.selection()
@@ -18876,19 +18938,25 @@ class FlipTab(ttk.Frame):
         self.kind = tk.StringVar(value="Currency")
         self.n = tk.StringVar(value="12")
         self.min_val = tk.StringVar(value="2")
+        self.max_val = tk.StringVar(value="500")
+        self._stop = False
         ttk.Label(f1, text="Kind").grid(row=1, column=0, sticky="w")
         ttk.Combobox(f1, textvariable=self.kind, values=FLIP_KINDS, state="readonly", width=14).grid(
             row=1, column=1, sticky="w", padx=(8, 18))
         ttk.Label(f1, text="Check the top").grid(row=1, column=2, sticky="w")
         ttk.Spinbox(f1, textvariable=self.n, from_=3, to=40, increment=1, width=5).grid(row=1, column=3, padx=(8, 4))
-        ttk.Label(f1, text="items worth at least").grid(row=1, column=4, sticky="w")
+        ttk.Label(f1, text="items worth").grid(row=1, column=4, sticky="w")
         ttk.Entry(f1, textvariable=self.min_val, width=6).grid(row=1, column=5, padx=(8, 4))
-        ttk.Label(f1, text="chaos").grid(row=1, column=6, sticky="w")
+        ttk.Label(f1, text="to").grid(row=1, column=6, sticky="w")
+        ttk.Entry(f1, textvariable=self.max_val, width=6).grid(row=1, column=7, padx=(4, 4))
+        ttk.Label(f1, text="chaos").grid(row=1, column=8, sticky="w")
         self.go = ttk.Button(f1, text="Scan", style="Accent.TButton", command=self.scan)
-        self.go.grid(row=1, column=7, padx=(18, 0))
-        self.note = ttk.Label(f1, text="Each item takes two trade-site look-ups, about 3 seconds.",
+        self.go.grid(row=1, column=9, padx=(18, 0))
+        self.note = ttk.Label(f1, text="Each item takes two trade-site look-ups. The site only allows a few at a "
+                                       "time, so a scan waits in between: 12 items take a few minutes. Very dear "
+                                       "items are listed for Divines, not Chaos.",
                               style="Muted.TLabel", wraplength=900, justify="left")
-        self.note.grid(row=2, column=0, columnspan=8, sticky="w", pady=(8, 0))
+        self.note.grid(row=2, column=0, columnspan=10, sticky="w", pady=(8, 0))
         c2, f2 = app._card(root, "FLIPS")
         c2.grid(row=2, column=0, sticky="ew")
         f2.columnconfigure(0, weight=1)
@@ -18911,19 +18979,27 @@ class FlipTab(ttk.Frame):
         self._busy = False
 
     def scan(self):
-        if self._busy:
+        if self._busy:                  # the button says Stop while a scan runs
+            self._stop = True
+            self.note.config(text="Stopping...")
             return
-        self._busy = True
-        self.go.config(state="disabled")
+        self._busy, self._stop = True, False
+        self.go.config(text="Stop")
         self.tree.delete(*self.tree.get_children())
         self.rows = []
         kind = self.kind.get()
         try:
             n = max(1, min(40, int(self.n.get())))
-            mv = float(self.min_val.get() or 0)
+            mv = float(self.min_val.get().replace(",", "") or 0)
+            hv = float(self.max_val.get().replace(",", "")) if self.max_val.get().strip() else None
         except ValueError:
-            n, mv = 12, 2
+            self.note.config(text="Type plain numbers in the boxes above, for example 2 and 500.")
+            self._done()
+            return
         app = self.app
+
+        def say(t):
+            self.after(0, lambda: self.note.config(text=t))
 
         def work():
             try:
@@ -18931,21 +19007,35 @@ class FlipTab(ttk.Frame):
                     league = app._league()
                     values = _ninja_exchange(league, kind)
                     static = TR.load_static(TRADE_STATIC_FILE, version=APP_VERSION).get("ids", {})
-                    cands = sorted(((nm, v) for nm, v in values.items() if v >= mv and nm in static
-                                    and nm != "Chaos Orb"), key=lambda x: -x[1])[:n]
-                    if not cands:
-                        self.after(0, lambda: self.note.config(text=f"Nothing in {kind} worth {mv} chaos or more "
-                                                                    f"was found on both poe.ninja and the trade site."))
-                    for k, (nm, v) in enumerate(cands, 1):
-                        self.after(0, lambda k=k, nm=nm: self.note.config(
-                            text=f"Checking {k} of {len(cands)}: {nm}..."))
-                        iid = static[nm]
-                        buy = app.trade.exchange("chaos", iid, league)
-                        sell = app.trade.exchange(iid, "chaos", league)
-                        fq = TR.flip_quote(buy, sell)
-                        row = {"name": nm, "id": iid, "ninja": v, "league": league, "q": fq}
-                        self.after(0, lambda row=row: self._add(row))
-                self.after(0, lambda: self.note.config(text=f"Done: {len(cands)} checked in {league}."))
+                cands = TR.flip_candidates(values, static, mv, hv, n)
+                if not cands:
+                    say(f"Nothing in {kind} in that value range was found on both poe.ninja and the trade site.")
+                    self.after(0, self._done)
+                    return
+
+                def look(have, want, at):
+                    def one():
+                        with app._trade_lock:          # let go between look-ups so F7 price checks get a turn
+                            return app.trade.exchange(have, want, league)
+                    return TR.patient(app.trade, one, lambda left: say(
+                        f"{at} The trade site asks to wait: carrying on in {left} s."), lambda: self._stop)
+                done = both = 0
+                for k, (nm, v) in enumerate(cands, 1):
+                    at = f"Checking {k} of {len(cands)}: {nm}..."
+                    say(at)
+                    iid = static[nm]
+                    buy = look("chaos", iid, at)
+                    sell = look(iid, "chaos", at) if buy is not None else None
+                    if buy is None or sell is None:
+                        break
+                    row = {"name": nm, "id": iid, "ninja": v, "league": league, "q": TR.flip_quote(buy, sell, fair=v)}
+                    self.after(0, lambda row=row: self._add(row))
+                    done += 1
+                    both += row["q"] is not None
+                say(f"{'Stopped' if self._stop else 'Done'}: {done} of {len(cands)} checked in {league}, {both} with "
+                    f"offers both ways."
+                    + (" Most of these are traded on the in-game Currency Exchange now, not on the trade site."
+                       if done and both * 2 < done else ""))
             except TR.RateLimited as e:
                 msg = f"The trade site says slow down: {e}."
                 self.after(0, lambda m=msg: self.note.config(text=m))
@@ -18957,7 +19047,7 @@ class FlipTab(ttk.Frame):
 
     def _done(self):
         self._busy = False
-        self.go.config(state="normal")
+        self.go.config(text="Scan")
 
     def _add(self, row):
         self.rows.append(row)
@@ -19177,20 +19267,20 @@ REGEX_LIBRARY = (
     ("Sockets", "Two blue linked", "b-b"),
     ("Sockets", "Two red linked", "r-r"),
     ("Sockets", "Two green linked", "g-g"),
-    ("Items", "Movement speed", "movement speed"),
+    ("Items", "Movement speed", '"movement speed"'),
     ("Items", "Unidentified", "unidentified"),
     ("Items", "Corrupted", "corrupted"),
     ("Items", "Fractured", "fractured"),
     ("Items", "Synthesised", "synthesised"),
     ("Items", "Influenced (any)", "shaper|elder|crusader|redeemer|hunter|warlord"),
-    ("Items", "Item level 86 or more", "item level: (8[6-9]|9\\d|100)"),
-    ("Items", "Item level 84 or more", "item level: (8[4-9]|9\\d|100)"),
-    ("Items", "Quality 20%", "quality: \\+20%"),
-    ("Maps", "Tier 16 maps", "tier: 16"),
-    ("Maps", "Rare maps", "rarity: rare"),
+    ("Items", "Item level 86 or more", '"item level: (8[6-9]|9\\d|100)"'),
+    ("Items", "Item level 84 or more", '"item level: (8[4-9]|9\\d|100)"'),
+    ("Items", "Quality 20%", '"quality: \\+20%"'),
+    ("Maps", "Tier 16 maps", '"tier: 16"'),
+    ("Maps", "Rare maps", '"rarity: rare"'),
     ("Maps", "Corrupted maps", "corrupted"),
     ("Gems", "Awakened gems", "awakened"),
-    ("Gems", "Level 20 or more gems", "level: (2\\d)"),
+    ("Gems", "Level 20 or more gems", '"level: (2\\d)"'),
 )
 
 
@@ -20082,6 +20172,7 @@ class HomeTab(ttk.Frame):
              ("Alteration crafting", "Alteration spam on magic items, then finish them"),
              ("Horticrafting", "Repeat a Horticrafting Station craft"),
              ("Essence / Chaos", "Essences or Chaos Orbs until the item matches"),
+             ("Build crafter", "Craft the gear of a Path of Building build"),
              ("Craft planner", "The cheapest way to the stats you want"),
              ("Recombinator", "Odds of combining two items"),
              ("Price check", "What an item sells for, over the game"),
@@ -21361,7 +21452,8 @@ class PlannerTab(ttk.Frame):
         v = self.vars
         return (v["pl_regex"].get(), self.cls_var.get(), self.base_cb.current(), str(v["pl_ilvl"].get()),
                 str(v["pl_need"].get()), tuple(self.have), self.frac_group, tuple(sorted(self._infl())),
-                v["pl_floors"].get())
+                v["pl_floors"].get(), tuple(sorted((getattr(self, "have_tiers", None) or {}).items())),
+                tuple(getattr(self, "have_crafted", None) or ()))
 
     def _auto_plan_later(self, ms=1500):
         if not self.vars["auto_plan"].get():
@@ -21606,6 +21698,26 @@ class PlannerTab(ttk.Frame):
         self.item_lbl.config(text="")
         self._fill_frac()
 
+    def _item_base(self, text):
+        """Pick the read item's own type, base and influences (its pool depends on them). Left as they are when the
+        text names no known base."""
+        try:
+            it = PCB.game_item(text)
+            found = PCB.find_base(it, PCB.base_index(horti_data()))
+        except Exception:
+            found = None
+        if not found:
+            return
+        ci, vi, base = found
+        if self.cidx.get(self.cls_var.get()) != ci:
+            self.cls_var.set(self.names[ci])
+            self._class_changed()
+        if self.base_cb.choose(base) is None:
+            self.base_cb.current(vi)
+        self.vars["pl_base"].set(str(vi))
+        for k in range(1, 7):
+            self.vars[f"h_o_inf{k}"].set(k in it.influences)
+
     def _read_box(self, from_picture=False):
         text = self.item_box.get("1.0", "end")
         res = item_from_text(text, self.by_class, self.ench, self.cls_var.get())
@@ -21614,6 +21726,7 @@ class PlannerTab(ttk.Frame):
             self._class_changed()
         if res["ilvl"]:
             self.vars["pl_ilvl"].set(res["ilvl"])
+        self._item_base(text)
         pool, label, _cn, _vi = self._state()
         have, labs, frac, frac_label = [], [], None, ""
         got = plan_item_read(text, pool, self._ci(), _vi, self._infl())
@@ -21630,7 +21743,8 @@ class PlannerTab(ttk.Frame):
             have, frac = got[0], got[1]
             labs = [label(pool.by_group[g]) for g in have]
             frac_label = label(pool.by_group[frac]) if frac else ""
-        self.have, self.frac_group = have, (frac or self.frac_group)
+        # text copied in the game says which mod is fractured: an earlier item's fracture is not this one's
+        self.have, self.frac_group = have, ((frac or self.frac_group) if from_picture else frac)
         self.have_tiers = got[2] if got else {}
         self.have_crafted = got[3] if got else []
         if not have:
@@ -21659,7 +21773,12 @@ class PlannerTab(ttk.Frame):
         raws = []
         sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label, raws)
         self._details, self._set_raws = details, raws
-        self._best_exp = None
+        self._best_exp = self._spec = self._priced = None      # the old plan's sell price is not this plan's
+        try:
+            self.worth_btn.config(state="disabled")
+            self.worth_lbl.config(text="")
+        except Exception:
+            pass
         if not self.vars["pl_regex"].get().strip():
             self.big.config(text="Type the stats you want")
             have_txt = "; ".join(label(pool.by_group[g]) for g in self.have if g in pool.by_group)
@@ -21692,6 +21811,7 @@ class PlannerTab(ttk.Frame):
                                      plan_want_tiers(sets, raws, plan_floors(self.vars["pl_floors"].get()),
                                                      self._floor_accept(pool, vi)))
         self._busy = True
+        self._run_sig = self._plan_sig()
         self.go.config(state="disabled")
         self.status.config(text="Fetching prices from poe.ninja...")
         self.big.config(text="Working it out...")
@@ -21714,6 +21834,11 @@ class PlannerTab(ttk.Frame):
             except tk.TclError:
                 pass
             return
+        if self._run_sig != self._plan_sig():              # another item or stats since: plan those instead
+            self._busy = False
+            self.go.config(state="normal")
+            self._plan()
+            return
         pr = box.get("prices") or {"errors": [str(box.get("err"))], "fossil": {}, "reson": {}, "ess": {},
                                   "frac": None, "life": None, "league": ""}
         v = self.vars
@@ -21733,6 +21858,19 @@ class PlannerTab(ttk.Frame):
         floors = plan_floors(v["pl_floors"].get())
         want = plan_want_tiers(sets, getattr(self, "_set_raws", []), floors, self._floor_accept(pool, vi))
         frac_ = (None if getattr(self, "_scratch", False) else self.frac_group)
+        try:
+            sell = plan_sell_labels(pool, self._ci(), vi, sets, want, getattr(self, "_set_raws", []),
+                                    [labs for term, labs in details if labs and not term.startswith("!")],
+                                    frac_, getattr(self, "have_tiers", None))
+        except Exception:
+            sell = []
+        try:
+            ilvl_ = int(v["pl_ilvl"].get())
+        except Exception:
+            ilvl_ = 0
+        # everything the sell price needs, as it was when this plan was worked out
+        self._spec = {"cls": self.cls_var.get(), "base": str(self.base_var.get()).split("  (")[0].strip(),
+                      "ilvl": ilvl_, "wanted": sell, "need": need, "regex": v["pl_regex"].get(), "v": 2}
         job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need,
                    floors={r: floors[r] for r in getattr(self, "_set_raws", []) if r in floors},
                    have_tiers={g: t for g, t in (getattr(self, "have_tiers", None) or {}).items()
@@ -21790,6 +21928,17 @@ class PlannerTab(ttk.Frame):
             self._put([(self._res["error"], "r")])
             return
         self._render(self._res["opts"], self._res["job"])
+        if self._run_sig != self._plan_sig():              # this plan is for what was here when it started
+            self._priced = None
+            try:
+                self.worth_btn.config(state="disabled")
+            except Exception:
+                pass
+            self.status.config(text="The item or stats changed while this was worked out, so this is the old plan. "
+                                    + ("Working out the new one..." if self.vars["auto_plan"].get() else
+                                       "Press Find the best way again."))
+            self._last_sig = None
+            self._auto_plan_later(100)
 
     def _money(self, ch):
         return f"{ch:,.1f} chaos" + with_divine(self.vars, ch)
@@ -21819,15 +21968,7 @@ class PlannerTab(ttk.Frame):
 
     def craft_spec(self):
         """What the Profit finder needs to price this craft again later."""
-        base = str(self.base_var.get()).split("  (")[0].strip()
-        wanted = [labs for term, labs in (getattr(self, "_details", None) or []) if labs and not term.startswith("!")]
-        try:
-            ilvl = int(self.vars["pl_ilvl"].get())
-        except Exception:
-            ilvl = 0
-        return {"cls": self.cls_var.get(), "base": base, "ilvl": ilvl, "wanted": wanted,
-                "need": getattr(self, "_need", None) or len(wanted), "cost": getattr(self, "_best_exp", None),
-                "how": getattr(self, "_best_title", ""), "regex": self.vars["pl_regex"].get()}
+        return dict(getattr(self, "_priced", None) or {"wanted": []})
 
     def _worth(self):
         spec = self.craft_spec()
@@ -21843,14 +21984,18 @@ class PlannerTab(ttk.Frame):
                 self.worth_lbl.config(text=row["error"], fg=RED)
                 return
             val, cost = row.get("value"), row.get("cost")
-            if val is None:
+            if row.get("missing"):
+                self.worth_lbl.config(text="Can't price it: no trade search for "
+                                           + "; ".join(row["missing"])[:120], fg=RED)
+            elif val is None:
                 self.worth_lbl.config(text="None listed like it.", fg=MUTED)
             elif cost is None:
-                self.worth_lbl.config(text=f"Sells for about {val:,.0f} chaos.", fg=GREEN)
+                self.worth_lbl.config(text=f"Sells for about {val:,.0f} chaos (lowest accepted rolls).", fg=GREEN)
             else:
                 pf = val - cost
                 self.worth_lbl.config(text=f"Sells for ~{val:,.0f}c, costs ~{cost:,.0f}c: "
-                                           f"{'profit' if pf >= 0 else 'loss'} ~{abs(pf):,.0f}c",
+                                           f"{'profit' if pf >= 0 else 'loss'} ~{abs(pf):,.0f}c "
+                                           f"(lowest accepted rolls)",
                                       fg=GREEN if pf >= 0 else RED)
             self.app.profit.add(row)
         self.app.craft_value(spec, done)
@@ -21880,6 +22025,7 @@ class PlannerTab(ttk.Frame):
         self._best_exp = best["exp"]
         self._best_title = f"{best['cat']}: {best['title']}"
         self._need = job.get("need")
+        self._priced = dict(self._spec, cost=self._best_exp, how=self._best_title) if getattr(self, "_spec", None) else None
         try:
             self.worth_btn.config(state="normal")
             self.worth_lbl.config(text="")

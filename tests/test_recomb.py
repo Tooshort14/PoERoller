@@ -373,6 +373,38 @@ sim_kw = dict(need=1, trials=20000, min_trials=20000, rel_err=0.0001, time_cap=6
 check("a fractured life at an accepted tier meets the stat", m.horti_simulate(ring84, "chaos", {"IncreasedLife": {1}}, **sim_kw)["p"], 1.0, 0)
 check("a fractured life below the floor never meets it (its group is blocked)",
       m.horti_simulate(ring84, "chaos", {"IncreasedLife": {1}}, weak=["IncreasedLife"], **sim_kw)["p"], 0.0, 0)
+# what a planned craft sells for is searched at the worst tier the plan accepts (it searched T1 rolls for an
+# "any tier" plan, live 2026-12-21). Ring life at item level 84 (3.30.0.6): any tier starts at +3, T2 at +85
+rg_ = m.HortiPool(cn_ring, 0, 84)
+check("sell price: any tier = the lowest roll", 1.0 if m.plan_sell_labels(rg_, cn_ring, 0, [["IncreasedLife"]], {"IncreasedLife": None})
+      == [["+(3-9) to maximum Life"]] else 0.0, 1.0, 0)
+check("sell price: T2 or better = T2", 1.0 if m.plan_sell_labels(rg_, cn_ring, 0, [["IncreasedLife"]], {"IncreasedLife": {1, 2}})
+      == [["+(85-99) to maximum Life"]] else 0.0, 1.0, 0)
+def ck_(name, good):
+    check("sell price: " + name, 1.0 if good else 0.0, 1.0, 0)
+# a tier only an essence reaches (above the item level's rolls) stays in the search (numbers review 2026-12-21)
+rg80 = m.HortiPool(cn_ring, 0, 80)
+top_ = next(e for e in rg80.entries if not e[5] and min(t[2] for t in e[4]) > 1)
+got_ = m.plan_sell_labels(rg80, cn_ring, 0, [[top_[0]]], {top_[0]: {1}})
+ck_("a tier above the item level is kept", got_ and got_[0] and got_[0][0])
+# a stat with no game text (cluster jewels) uses the planner's own label; it never drops out silently
+ck_("no game text = the planner's label", m.plan_sell_labels(rg_, cn_ring, 0, [["NotAMod"]], {}, labels=[["+(9-10) Some / stat"]])
+    == [["+(9-10) Some and stat (its tiers' rolls are not known)"]])       # never searched: the label is T1
+ck_("no text at all = the term itself", m.plan_sell_labels(rg_, cn_ring, 0, [["NotAMod"]], {}, terms=["some stat"])
+    == [["some stat (its tiers' rolls are not known)"]])
+# "any tier" of a stat a hybrid also gives, lower than the plain mod: the cost counts the hybrid, so the search must
+sw_ = next(int(k) for k in m.horti_data()["c"] if m.HortiPool(int(k), 0, 84).by_group.get("LocalPhysicalDamagePercent") is not None
+           and any(e[0].startswith("LocalIncreasedPhysicalDamagePercentAndAccuracyRating") for e in m.HortiPool(int(k), 0, 84).entries))
+ps_ = m.HortiPool(sw_, 0, 84)
+hy_ = next(e[0] for e in ps_.entries if e[0].startswith("LocalIncreasedPhysicalDamagePercentAndAccuracyRating"))
+got_ = m.plan_sell_labels(ps_, sw_, 0, [["LocalPhysicalDamagePercent", hy_]], {}, terms=["increased physical damage"])[0]
+ck_("a hybrid's lower roll counts too", len(got_) == 2 and all("Physical" in t and "Accuracy" not in t for t in got_))
+# a fractured T1 is on every finished item, so it is searched at T1
+ck_("a fractured mod at its own tier", m.plan_sell_labels(rg_, cn_ring, 0, [["IncreasedLife"]], {"IncreasedLife": None},
+                                                         frac="IncreasedLife", have_tiers={"IncreasedLife": 1}) == [["+(100-114) to maximum Life"]])
+# only a hybrid's wanted line: a chest with armour and no life is not a life chest
+ck_("only the wanted line of a hybrid", m.plan_sell_lines("+(20-32) to Armour / +(18-23) to maximum Life", "maximum life")
+    == "+(18-23) to maximum Life")
 # "T2 or better" of a stat two mods can give needs the lowest item level either one starts its T2-or-better at
 check("floor item level: the lowest that can roll it", m.plan_floor_level([[80, 75, 68], [86, 84]], 2), 75, 0)
 check("floor item level: a mod with fewer tiers counts all of them", m.plan_floor_level([[86]], 3), 86, 0)

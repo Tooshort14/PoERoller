@@ -155,15 +155,78 @@ q, found, missing = T.finished_query("Amethyst Ring", "Rings", [["+(70-79) to ma
                                                                ["+(42-45)% to Fire Resistance"], ["Nonsense stat (1-2)"]], 2, idx)
 check(missing == ["Nonsense stat (1-2)"] and len(found) == 2, f"finished found {found} {missing}")
 grp = q["query"]["stats"]
-check(len(grp) == 2 and grp[0]["filters"][0]["value"]["min"] == 70, f"finished groups {grp}")
+# plain stats go in one "and" group: one "count" group per stat was refused as a bad request (live 2026-12-21)
+check(len(grp) == 1 and grp[0]["type"] == "and" and len(grp[0]["filters"]) == 2
+      and grp[0]["filters"][0]["value"]["min"] == 70, f"finished groups {grp}")
+import io, urllib.error
+def bad_(req, timeout=0):
+    raise urllib.error.HTTPError("https://x", 400, "Bad Request", {}, io.BytesIO(b'{"error":{"code":3,"message":"Query is too complex"}}'))
+try:
+    T.TradeClient("t", opener=bad_, sleep=lambda s_: None)._req("https://x", {})
+    check(False, "a refused search raises")
+except T.TradeError as e:
+    check("Query is too complex" in str(e) and "400" in str(e), f"the site's own reason is shown ({e})")
 check(q["query"]["type"] == "Amethyst Ring" and q["query"]["filters"]["type_filters"]["filters"]["category"]["option"] == "accessory.ring", "finished base")
 q2, _f, _m = T.finished_query("Amethyst Ring", "Rings", [["+(70-79) to maximum Life"], ["+(42-45)% to Fire Resistance"]], 1, idx)
 check(q2["query"]["stats"][0]["value"]["min"] == 1 and len(q2["query"]["stats"][0]["filters"]) == 2, "need 1 of 2")
 q3, _f, _m = T.finished_query("X", "Rings", [["+(80-89) to maximum Life", "+(10-19) to maximum Life / +(5-9)% to Fire Resistance"]], 1, idx)
 check(q3["query"]["stats"][0]["filters"][0]["value"]["min"] == 80, f"hybrid must not lower {q3['query']['stats']}")
+# a scan waits out the trade site's limit with a countdown and carries on (it quit after 4 items, live 2026-12-21)
+now_ = [1000.0]
+class Lim:
+    clock = staticmethod(lambda: now_[0])
+    wait_until = 0.0
+lim, calls_, ticks_ = Lim(), [], []
+def look_():
+    calls_.append(now_[0])
+    if len(calls_) == 1:
+        lim.wait_until = now_[0] + 89
+        raise T.RateLimited("the trade site asks to wait 89 s")
+    return "offers"
+def sleep_(s_):
+    now_[0] += s_
+check(T.patient(lim, look_, ticks_.append, lambda: False, sleep=sleep_) == "offers" and len(calls_) == 2
+      and calls_[1] >= 1089 and ticks_[0] == 89, f"patient waits and retries ({calls_}, {ticks_[:2]})")
+calls_.clear()
+check(T.patient(lim, look_, ticks_.append, lambda: True, sleep=sleep_) is None, "patient: Stop ends the wait")
+calls_.clear()
+def long_():
+    lim.wait_until = now_[0] + 3000
+    raise T.RateLimited("the trade site asks to wait 3000 s")
+try:
+    T.patient(lim, long_, ticks_.append, lambda: False, sleep=sleep_)
+    check(False, "patient: a very long wait gives up")
+except T.RateLimited:
+    check(True, "patient: a very long wait gives up")
+vals_ = {"Mirror of Kalandra": 303582, "Divine Orb": 236, "Orb of Fusing": 0.5, "Exalted Orb": 12, "Chaos Orb": 1, "Odd": 9}
+check(T.flip_candidates(vals_, {k: k for k in vals_ if k != "Odd"}, 2, 500, 12) == [("Divine Orb", 236), ("Exalted Orb", 12)],
+      "flip candidates: between the two values, on the trade site, not Chaos itself")
+check(T.flip_candidates(vals_, {k: k for k in vals_}, 2, None, 1) == [("Mirror of Kalandra", 303582)], "flip candidates: no maximum")
+
 # flips: buying costs 10 chaos per item (2nd best), selling gets 12 (2nd best)
 fq = T.flip_quote([(90, 10, 50), (100, 10, 40), (200, 10, 5)], [(10, 130, 30), (10, 120, 20), (10, 100, 5)])
 check(abs(fq["buy"] - 10) < 1e-9 and abs(fq["sell"] - 12) < 1e-9 and abs(fq["margin"] - 0.2) < 1e-9, f"flip {fq}")
 check(T.flip_quote([], [(1, 2, 3)]) is None, "flip empty")
+# a mod wanted for both its lines needs both: armour without life is not the armour and life hybrid
+ix_h = T.StatIndex({"entries": [{"id": "explicit.arm", "text": "+# to Armour (Local)", "type": "explicit"},
+                                {"id": "explicit.life", "text": "+# to maximum Life", "type": "explicit"}]})
+q_h = T.finished_query("Vaal Regalia", "Body Armours", [["+(20-32) to Armour / +(18-23) to maximum Life"]], 1, ix_h)[0]
+check([(s["type"], len(s["filters"])) for s in q_h["query"]["stats"]] == [("and", 2)], f"both lines of a hybrid ({q_h['query']['stats']})")
+m_h = T.finished_query("Vaal Regalia", "Body Armours", [["+(20-32) to Armour / 5% increased Oddness"]], 1, ix_h)[2]
+check(m_h == ["5% increased Oddness"], f"a line the site can't search is named ({m_h})")
+# "need 1 of 2" can't be asked when one stat has two filters: both could come from the same stat
+ix_n = T.StatIndex({"entries": [{"id": "explicit." + k, "text": t, "type": "explicit"} for k, t in
+                                (("a", "+# to Armour"), ("l", "+# to maximum Life"), ("c", "+#% to Cold Resistance"))]})
+m_n = T.finished_query("X", "Rings", [["+(1-2) to Armour", "+(1-2) to maximum Life"], ["+(6-9)% to Cold Resistance"]], 1, ix_n)[2]
+check(m_n == ["1 of 2 stats when one of them can come from several mods"], f"no price for an unclear count ({m_n})")
+check(not T.finished_query("X", "Rings", [["+(1-2) to Armour"], ["+(6-9)% to Cold Resistance"]], 1, ix_n)[2], "single filters can be counted")
+# a joke listing is not a price: one offer of 1 chaos for 100 Divines showed "sell at 0.01, -100%" (live 2026-12-21)
+check(T.flip_quote([(200, 1, 4)], [(100, 1, 9)], fair=232) is None, "flip: an offer far from the poe.ninja value is ignored")
+fq2 = T.flip_quote([(200, 1, 4), (1, 1, 1), (210, 1, 2)], [(100, 1, 9), (1, 220, 9), (1, 215, 9)], fair=232)
+check(fq2["buy"] == 210 and fq2["sell"] == 215 and fq2["stock"] == 6, f"flip: only fair offers count ({fq2})")
+# the lowest tier of some mods says "an additional Arrow"; the site lists "# additional Arrows"
+ix_a = T.StatIndex({"entries": [{"id": "explicit.arrows", "text": "Bow Attacks fire # additional Arrows", "type": "explicit"}]})
+q_a, f_a, m_a = T.finished_query("Spine Bow", "Bows", [["Bow Attacks fire an additional Arrow"]], 1, ix_a)
+check(not m_a and q_a["query"]["stats"][0]["filters"][0].get("value") == {"min": 1}, f"an additional = 1 additional ({q_a['query']['stats']}, {m_a})")
 check(T.parse_static({"result": [{"id": "Currency", "entries": [{"id": "divine", "text": "Divine Orb"}]}]}) == {"Divine Orb": "divine"}, "static")
 print("ALL PASSED")

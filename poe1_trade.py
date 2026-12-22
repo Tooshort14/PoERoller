@@ -240,7 +240,13 @@ class StatIndex:
                 glob = [i for i, l in cands if not l]
                 pick = (loc or glob) if local else (glob or loc)
                 return list(dict.fromkeys(pick))
-        return []
+        one = plural_one(line)
+        return self.find(one, kind, local) if one != line else []
+
+
+def plural_one(line):
+    """'fire an additional Arrow' as '1 additional Arrows', the way the trade site lists it."""
+    return re.sub(r"\ban additional (\w+)", r"1 additional \1s", line)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -403,6 +409,10 @@ def merchant_price(summary):
     return max(1.0, round(p)) if p >= 1 else round(p, 1)
 
 
+class TradeError(Exception):
+    """The trade site refused a request, with its own reason."""
+
+
 class RateLimited(Exception):
     pass
 
@@ -460,7 +470,11 @@ class TradeClient:
                 except ValueError:
                     self.wait_until = self.clock() + 60
                 raise RateLimited("too many price checks: try again in a minute")
-            raise
+            try:
+                why = (json.loads(e.read().decode("utf-8")).get("error") or {}).get("message") or ""
+            except Exception:
+                why = ""
+            raise TradeError(f"the trade site refused it (error {e.code}{': ' + why if why else ''})") from e
 
     def search(self, query, league, n=10):
         """(total listings, [listing price dicts of the cheapest n], search id)."""
@@ -494,6 +508,27 @@ class TradeClient:
         return out
 
 
+def patient(client, look, tick, stopped, sleep=None, max_wait=600, tries=4):
+    """look() with the trade site's limits waited out: tick(seconds left) each second, None when stopped() says so.
+    RateLimited again when the site asks for more than max_wait seconds or keeps refusing."""
+    sleep = sleep or time.sleep
+    for k in range(tries):
+        if stopped():
+            return None
+        try:
+            return look()
+        except RateLimited:
+            left = client.wait_until - client.clock()
+            if k == tries - 1 or left > max_wait:
+                raise
+            while left > 0:
+                if stopped():
+                    return None
+                tick(int(left + 0.999))
+                sleep(min(1.0, left))
+                left = client.wait_until - client.clock()
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # finished-craft value (Craft planner / Profit finder)
 # ---------------------------------------------------------------------------------------------------------------
@@ -508,12 +543,18 @@ def label_lines(label):
     return out
 
 
+def _min_filter(stat_id, v):
+    """One stat of a trade search, at least v (no minimum when the line has no number)."""
+    return dict({"id": stat_id, "disabled": False}, **({"value": {"min": int(v) if v >= 1 else v}} if v and v > 0 else {}))
+
+
 def finished_query(base, cls, wanted, need, index, status="securable", ilvl=0):
     """Trade query for a finished rare: the base, and `need` of the wanted stats. wanted = [[mod label, ...] per
     wanted stat]; each stat is searched at the lowest roll of the lowest matching tier. Returns
     (query, stats found, stats missing)."""
     local = cls in ARMOUR_CLASSES or is_weapon(cls or "")
     groups, found, missing = [], [], []
+    every = int(need or len(wanted)) >= len(wanted)
     for labels in wanted:
         best = {}
         plain = [l for l in labels if " / " not in l and "\n" not in l]
@@ -524,6 +565,8 @@ def finished_query(base, cls, wanted, need, index, status="securable", ilvl=0):
                 for line in label_lines(lab):
                     ids = index.find(line, "explicit", local)
                     v = line_value(line)
+                    if v is None:
+                        v = line_value(plural_one(line))
                     for i in ids:
                         if only_new and i in seen_now:
                             continue          # a hybrid's smaller roll must not lower a plain mod's minimum
@@ -533,14 +576,24 @@ def finished_query(base, cls, wanted, need, index, status="securable", ilvl=0):
             missing.append(labels[0] if labels else "?")
             continue
         found.append(labels[0])
-        groups.append([dict({"id": i, "disabled": False},
-                            **({"value": {"min": int(v) if v >= 1 else v}} if v and v > 0 else {}))
-                       for i, v in best.items()])
+        if hybrid and len(labels) == 1 and every:          # one mod wanted for all its lines: each is needed
+            for line in label_lines(labels[0]):
+                ids = index.find(line, "explicit", local)
+                if ids:
+                    groups.append([_min_filter(i, best[i]) for i in ids])
+                else:
+                    missing.append(line)
+            continue
+        groups.append([_min_filter(i, v) for i, v in best.items()])
     stats = []
-    need = max(1, min(int(need or len(groups)), len(groups))) if groups else 0
+    need = len(groups) if every else max(1, min(int(need), len(groups))) if groups else 0
     if groups and need >= len(groups):
-        stats = [{"type": "count", "value": {"min": 1}, "filters": g} for g in groups]
+        plain = [g[0] for g in groups if len(g) == 1]       # one "and" group: a group per stat is refused (400)
+        stats = ([{"type": "and", "filters": plain}] if plain else []) + \
+            [{"type": "count", "value": {"min": 1}, "filters": g} for g in groups if len(g) > 1]
     elif groups:
+        if any(len(g) > 1 for g in groups):                 # one stat could count twice
+            missing.append(f"{need} of {len(wanted)} stats when one of them can come from several mods")
         stats = [{"type": "count", "value": {"min": need}, "filters": [f for g in groups for f in g]}]
     q = {"query": {"status": {"option": status}, "stats": stats,
                    "filters": {"type_filters": {"filters": {"rarity": {"option": "nonunique"}}},
@@ -596,11 +649,24 @@ def parse_static(raw):
     return out
 
 
-def flip_quote(buy_offers, sell_offers, min_stock=1):
+def flip_candidates(values, ids, low, high, n):
+    """[(name, chaos value)] to check for flips, dearest first: values from poe.ninja between low and high (None = no
+    maximum), known to the trade site. Very dear items (Mirrors) are listed for Divines, not Chaos Orbs."""
+    got = [(nm, v) for nm, v in values.items() if v >= low and (high is None or v <= high) and nm in ids
+           and nm != "Chaos Orb"]
+    return sorted(got, key=lambda x: -x[1])[:n]
+
+
+def flip_quote(buy_offers, sell_offers, min_stock=1, fair=None):
     """From bulk offers, the flip for one item against Chaos Orbs.
     buy_offers: (chaos paid, items got, stock) from 'have chaos, want item'; sell_offers: (items paid, chaos got,
     stock) from 'have item, want chaos'. Returns {buy, sell, margin, stock} per item in chaos, or None.
-    The 2nd cheapest offer on each side is used, so one odd listing does not make a fake flip."""
+    The 2nd cheapest offer on each side is used, so one odd listing does not make a fake flip. fair: the item's
+    poe.ninja value; offers under a third or over three times it are joke listings and are left out."""
+    if fair:
+        near = lambda each: fair / 3 <= each <= fair * 3
+        buy_offers = [o for o in buy_offers if o[0] > 0 and o[1] > 0 and near(o[0] / o[1])]
+        sell_offers = [o for o in sell_offers if o[0] > 0 and o[1] > 0 and near(o[1] / o[0])]
     buys = sorted(c / n for c, n, st in buy_offers if n > 0 and c > 0 and st >= min_stock)
     sells = sorted((c / n for n, c, st in sell_offers if n > 0 and c > 0 and st >= min_stock), reverse=True)
     if not buys or not sells:

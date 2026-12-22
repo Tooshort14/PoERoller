@@ -591,6 +591,11 @@ check(job_.get("floors") == {"maximum life": 1}, "the plan knows the floor by it
 seen_jobs.clear()
 m.run_plan = lambda job, prog=None: seen_jobs.append(job) or []
 pl.have, pl.frac_group, pl.have_tiers = ["IncreasedLife"], "IncreasedLife", {"IncreasedLife": 4, "Gone": 1}
+sig_ = pl._plan_sig()
+pl.have_tiers["IncreasedLife"] = 3
+check(pl._plan_sig() != sig_, "an item with other tiers is another item")
+pl.have_tiers["IncreasedLife"] = 4
+pl._run_sig = sig_
 pl._busy = False
 pl._prices_done({"err": OSError("offline")}, sets_, avoid_, 1, details_)
 for _i in range(100):
@@ -631,6 +636,71 @@ i_h2 = next(i for i in range(pool_b2.n) if " / " in label_b2(i))
 rx_h2 = m.plan_terms_from_labels([label_b2(i_h2), "+(100-114) to maximum Life"])
 sets_h2 = m.plan_wants(rx_h2, pool_b2, label_b2)[0]
 check(len(sets_h2) == 2 and pool_b2.entries[i_h2][0] in sets_h2[0], f"a hybrid's label makes a term ({rx_h2}, {sets_h2})")
+# every page in the side menu has its card on the Home page (Build crafter had none, live 2026-12-21)
+pages_ = set(m.NAV_PAGES) - {"Home"}
+check(pages_ == {n for n, _d in m.HomeTab.TILES}, f"Home cards match the pages ({pages_ ^ {n for n, _d in m.HomeTab.TILES}})")
+# the sell price belongs to the plan on screen: nothing to price before a plan or while a new one runs, and editing
+# the boxes afterwards doesn't change what is priced (numbers review 2026-12-21)
+pl._priced = None
+check(pl.craft_spec()["wanted"] == [], "no plan, nothing to price")
+pl._priced = {"cls": "Rings", "base": "Ruby Ring", "ilvl": 84, "wanted": [["x"]], "need": 1, "cost": 5, "how": "h", "regex": "r", "v": 2}
+a.vars["pl_ilvl"].set(86)
+check(pl.craft_spec()["ilvl"] == 84, "the priced craft is the planned one")
+# a stat the trade site can't search gives no sell price, and rows priced at top rolls (older versions) no profit
+check(a.profit.profit({"v": 2, "value": 50, "cost": 5}) == 45 and a.profit.profit({"value": 50, "cost": 5}) is None
+      and a.profit.profit({"v": 2, "value": 50, "cost": 5, "missing": ["x"]}) is None, "no profit figure from a wrong search")
+# copied text decides the fracture: a plain item read after a fractured one has none
+sv_get = pl.item_box.get
+pl.item_box.get = lambda *x: "Item Class: Rings\nRarity: Normal\nTwo-Stone Ring\n--------\nItem Level: 84\n"
+pl.frac_group = "IncreasedLife"
+pl._read_box()
+check(pl.frac_group is None, f"the last item's fracture is gone ({pl.frac_group})")
+pl.item_box.get = sv_get
+# an item pasted while a plan runs gets its own plan; the old one is not left on screen as its answer (live
+# 2026-12-21: a Two-Stone Ring showed, and priced, the Opal Ring's plan)
+sv_ = pl._plan, pl._render, pl._auto_plan_later
+calls_ = []
+pl._plan, pl._render = (lambda: calls_.append("plan")), (lambda *x: calls_.append("render"))
+pl._auto_plan_later = lambda ms=0: calls_.append("later")
+pl._run_sig, pl._busy = ("another item",), True
+pl._prices_done({"prices": {}}, [], [], 1, [])
+check(calls_ == ["plan"], f"changed while the prices load: planned again ({calls_})")
+calls_.clear()
+pl._busy, pl._res, pl._priced = True, {"opts": [], "job": {}}, {"wanted": [["x"]]}
+pl._poll()
+check(calls_ == ["render", "later"] and pl.craft_spec()["wanted"] == [], f"changed while it was worked out ({calls_})")
+calls_.clear()
+pl._run_sig, pl._busy, pl._res, pl._priced = pl._plan_sig(), True, {"opts": [], "job": {}}, {"wanted": [["x"]]}
+pl._poll()
+check(calls_ == ["render"] and pl.craft_spec()["wanted"] == [["x"]], f"nothing changed: the plan stays ({calls_})")
+pl._plan, pl._render, pl._auto_plan_later = sv_
+# a wrong number in the flip boxes says so and leaves the page ready for another scan
+fl_ = next(w for w in vars(a).values() if isinstance(w, m.FlipTab))
+real_mv = fl_.min_val.get()
+fl_.min_val.set("two")
+fl_.scan()
+check(not fl_._busy, "flip finder: a wrong number does not leave it scanning")
+fl_.min_val.set(real_mv)
+# a search with a space needs quotes, or the game looks for each word on its own
+bad_rx = [r[1] for r in m.REGEX_LIBRARY if " " in r[2] and not r[2].startswith('"')]
+check(not bad_rx, f"library searches with spaces are quoted ({bad_rx})")
+# reading an item sets its own base and influences, not the ones left from the last plan (live test 2026-12-21: a
+# pasted Two-Stone Ring was planned as an Opal Ring)
+picked_ = []
+real_choose = pl.base_cb.choose
+pl.base_cb.choose = lambda nm: picked_.append(nm) or real_choose(nm)
+real_get = pl.item_box.get
+pl.item_box.get = lambda *x: ("Item Class: Body Armours\nRarity: Rare\nX\nVaal Regalia\n--------\nItem Level: 86\n--------\n"
+                             "+90 to maximum Life\n+40% to Cold Resistance\n--------\nShaper Item\n")
+a.vars["h_o_inf2"].set(True)
+pl.cls_var.set("Rings")
+pl._load_class()
+pl._read_box()
+check(pl.cls_var.get() == "Body Armours" and picked_[-1:] == ["Vaal Regalia"], f"read item: its type and base ({pl.cls_var.get()}, {picked_})")
+check(a.vars["h_o_inf1"].get() and not a.vars["h_o_inf2"].get(), "read item: its influences")
+pl.base_cb.choose, pl.item_box.get = real_choose, real_get
+a.vars["h_o_inf1"].set(False)
+pl._clear_item()
 pl.cls_var.set("Rings")
 pl._load_class()
 a.vars["pl_regex"].set('"maximum life"')

@@ -48,11 +48,11 @@ samples = {"Any 3 linked sockets": "Sockets: R-G-B B", "Any 4 linked sockets": "
            "Item level 86 or more": "Item Level: 86", "Item level 84 or more": "Item Level: 100",
            "Tier 16 maps": "Map Tier: 16", "Level 20 or more gems": "Level: 21"}
 for g, n, rx in m.REGEX_LIBRARY:
-    r = re.compile(rx, re.I)
+    r = re.compile(rx.strip('"'), re.I)       # the outer quotes are the game's own: they keep a phrase together
     if n in samples:
         check(r.search(samples[n]), f"{n} should match {samples[n]}")
 check(not re.search(m.REGEX_LIBRARY[1][2], "Sockets: R-G-B B", re.I), "4-link must not match a 3-link")
-check(not re.search(dict((n, rx) for _g, n, rx in m.REGEX_LIBRARY)["Item level 86 or more"], "Item Level: 85", re.I), "ilvl 85")
+check(not re.search(dict((n, rx) for _g, n, rx in m.REGEX_LIBRARY)["Item level 86 or more"].strip('"'), "Item Level: 85", re.I), "ilvl 85")
 import tempfile
 m.CRAFT_RESULTS_FILE = os.path.join(tempfile.mkdtemp(), "r.jsonl")
 m.results_add("alt", '"life"', 400, 1)
