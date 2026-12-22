@@ -20,8 +20,10 @@ PoE2 rules, data and prices don't carry over in either direction.
 1. **Understand.** Read the code involved. For a bug, reproduce it and name the cause.
 2. **Test first.** Add a check that fails now and passes after: `tests/smoke_app.py` for the window, settings and
    rolling (it has a pretend game), `tests/test_recomb.py` for the Recombinator and planner numbers.
-3. **Build.** Change only what the task needs. List other problems you find instead of fixing them.
+3. **Build.** Change what the task needs. Any bug you find while testing gets reproduced, fixed and tested too, and
+   the report says so (owner, 2026-12-21). Bigger changes to how something works still get asked first.
 4. **Prove it.** Run `python tests/run_all.py`. It also runs by itself when you finish (`.claude/hooks/check.py`).
+   If a cost, chance, price or profit changed, have the `numbers-checker` agent review the diff before committing.
 5. **Report.** What changed, what was tested and the result, what was NOT tested (say "not tried in the game" when
    true), and any other problems found.
 
@@ -32,19 +34,33 @@ PoE2 rules, data and prices don't carry over in either direction.
   needs the new `APP_VERSION`, a `CHANGELOG.md` entry, and `WHATS_NEW` with a new `WHATS_NEW_ID`.
 - Adding any website the app contacts.
 - Deleting or changing players' saved settings, history or map samples. A renamed setting must still load the old name.
+- Taking over the owner's PC while they may be playing.
 
 ## Hard limits
 
 - Nothing that evades detection. Keep the at-your-own-risk notice.
 - Everything that clicks obeys the stop key, pause, the screen-corner abort (`pyautogui.FAILSAFE`), dry run (`DRY`)
   and the orb limit. A new run loop gets its own checks for these in `tests/smoke_app.py`.
-- When the item can't be read, stop. Never spend an orb on an unknown item.
+- When the item can't be read, stop. Never spend an orb on an unknown item. Read an orb stack before clicking it
+  (`OrbGuard`): an empty cell makes the next click lift the item.
+- The random 0-3 pixel aim and random waits between clicks stay as they are (owner, 2026-12-21).
 
 ## Numbers players rely on
 
 - Every cost, chance and price is an estimate and is labelled as one, with its source (game version, community test).
 - A missing price shows as unknown. It never counts as 0 or free.
 - Check game facts against poedb.tw, the PoE wiki or the game text, and note the source and patch beside the data.
+
+## On the owner's PC (rules from both apps)
+
+- Chrome stays open and untouched: view-only, never click, type in, minimise or close it.
+- Full-screen control hides every app that isn't granted, Discord included: grant Discord first (second monitor) and
+  never click, type in or close it. Prefer background control.
+- Keys go to the app in front: check with a screenshot that the game is in front before pressing any. To put the
+  game in front, click an empty inventory cell, never the bottom edge (that's the taskbar when the game isn't in front).
+- Never touch password prompts. In-game tests: dry run first; real orbs only with the owner's OK and a junk item.
+  Test runs write to the owner's own history: say so, and ask before removing anything.
+- Ask which launcher PoE1 uses before starting the game.
 
 ## Where things are
 
