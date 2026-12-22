@@ -1953,6 +1953,14 @@ def wait_for_game(app, say, secs=None):
     return False
 
 
+def is_gear(text):
+    """An equippable item (or jewel, or flask), from its "Item Class:" line. Maps, logbooks, contracts and texts in
+    another language are not."""
+    m = re.match(r"\s*Item Class:\s*(.+)", str(text or ""))
+    c = m.group(1).strip() if m else ""
+    return c in TRADE_CATEGORY or c.endswith(("Flasks", "Jewels", "Tinctures", "Quivers"))
+
+
 def game_in_focus():
     """True when the active window is Path of Exile (or when this can't be checked)."""
     if sys.platform != "win32":
@@ -8855,7 +8863,7 @@ class App(tk.Tk):
         self.status_lbl = tk.Label(f4, text="IDLE", bg=CARD, fg=MUTED,
                                    font=("Segoe UI Semibold", 20), anchor="w")
         self.status_lbl.grid(row=1, column=0, columnspan=3, sticky="w")
-        self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel")
+        self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=480, justify="left")
         self.detail_lbl.grid(row=2, column=0, columnspan=3, sticky="w", pady=(0, 8))
         self.stat_rolls = self._stat(f4, 3, 0, "Chaos used")
         self.stat_rate = self._stat(f4, 3, 1, "Rolls / min")
@@ -10844,6 +10852,8 @@ class App(tk.Tk):
                 if not text:
                     return "empty", None
                 q.put(("item", text))
+                if is_gear(text):
+                    return "notmap", text              # never spend an orb on gear left in a map slot
                 if matches(text):
                     return "match", text
                 if "Rarity: Rare" not in text:
@@ -10900,6 +10910,8 @@ class App(tk.Tk):
                         "empty": ("Clipboard empty. Is the game focused and the map under "
                                   "the Map position?", RED),
                         "notrare": ("Map is not rare. Alch it first.", RED),
+                        "notmap": ("That is not a map, so no orb was used. Gear is rerolled on the Essence / Chaos "
+                                   "page.", RED),
                         "corrupted": ("Map is corrupted and cannot be rerolled.", RED),
                         "stall": ("Item not changing. Out of chaos orbs or clicks missing. "
                                   "Check your cursor.", RED),
@@ -10993,7 +11005,8 @@ class App(tk.Tk):
                     else:
                         skipped += 1
                         state, color = "skipped", MUTED
-                        note = "not rare, skipped" if outcome == "notrare" else "corrupted, skipped"
+                        note = {"notrare": "not rare, skipped", "notmap": "not a map, skipped"}.get(
+                            outcome, "corrupted, skipped")
 
                     q.put(("cell", r, c, state))
                     if note:
@@ -19789,7 +19802,7 @@ class StashTab(ttk.Frame):
             league = a._league()
         except Exception:
             league = ""
-        prices = {}
+        prices = {"Chaos Orb": 1.0}                      # poe.ninja prices everything in it, so it isn't listed
         for kind in NINJA_KINDS:
             try:
                 prices.update(_ninja_exchange(league, kind))

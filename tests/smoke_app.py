@@ -217,6 +217,12 @@ check(roll(Game("bad 1", "bad 2", "bad 3", HIT, "ruined")) == 3, "stops on the m
 check(roll(Game(HIT, "ruined")) == 0, "a map that already matches costs nothing")
 check(roll(Game(*[f"bad {i}" for i in range(30)]), max_rolls=5) == 5, "the orb limit is kept")
 
+# gear left in a selected slot is not a map: no orb is spent on it (live 2026-12-21: a rare jewel in the first slot
+# would have been rerolled). Logbooks and heist contracts are rolled like maps, so they stay allowed
+RARE_ = "Item Class: {}\nRarity: Rare\nX\nY\n--------\n{{}}\n"
+for cls_, spent in (("Jewels", 0), ("Rings", 0), ("Body Armours", 0), ("Utility Flasks", 0), ("Expedition Logbooks", 5), ("Contracts", 5)):
+    check(roll(Game(*[f"bad {i}" for i in range(30)], text=RARE_.format(cls_)), max_rolls=5) == spent, f"Map chaos on {cls_}")
+
 # the stop key ends the run at once
 a.hk_capture = None
 g = Game(*[f"bad {i}" for i in range(30)])
