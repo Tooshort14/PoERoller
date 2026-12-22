@@ -8277,6 +8277,14 @@ class CompactView(tk.Toplevel):
             pass
 
 
+def price_key_hint(key):
+    """Why a price check over a real item can come back empty: the game may use the same key. F7 opened the Pantheon,
+    which closed the stash before the item was copied (live 2026-12-21)."""
+    k = str(key or "").upper()
+    return (f"If {k} also opens a window in your game, that closes the stash first: pick another key on the "
+            f"Hotkeys page.") if k else ""
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -10202,10 +10210,11 @@ class App(tk.Tk):
                 item = TR.parse_item(txt or "")
                 if not item:
                     res = {"name": "No item", "error": "No item text came back. Hover an item in the game and try "
-                                                       "again (it uses Ctrl+Alt+C)."}
+                                                       "again (it uses Ctrl+Alt+C). " + price_key_hint(
+                                                           self.vars["xkey_price"].get())}
                     raise StopIteration
                 res["vs"] = self.price.compare(item)
-                name = item["name"] if item["rarity"] in ("Rare", "Unique") else item["base"]
+                name = item["name"] if item["rarity"] in ("Rare", "Unique", "Magic") else item["base"]
                 res["name"] = name if item["rarity"] != "Rare" else f"{item['name']} ({item['base']})"
                 with self._trade_lock:
                     if self._stat_index is None:

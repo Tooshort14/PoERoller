@@ -674,6 +674,8 @@ pl._run_sig, pl._busy, pl._res, pl._priced = pl._plan_sig(), True, {"opts": [], 
 pl._poll()
 check(calls_ == ["render"] and pl.craft_spec()["wanted"] == [["x"]], f"nothing changed: the plan stays ({calls_})")
 pl._plan, pl._render, pl._auto_plan_later = sv_
+# a price check that finds nothing names its key: the game may use it too
+check("F7" in m.price_key_hint("f7") and "Hotkeys" in m.price_key_hint("f7") and m.price_key_hint("") == "", "price key hint")
 # a wrong number in the flip boxes says so and leaves the page ready for another scan
 fl_ = next(w for w in vars(a).values() if isinstance(w, m.FlipTab))
 real_mv = fl_.min_val.get()

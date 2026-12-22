@@ -220,6 +220,34 @@ ix_n = T.StatIndex({"entries": [{"id": "explicit." + k, "text": t, "type": "expl
 m_n = T.finished_query("X", "Rings", [["+(1-2) to Armour", "+(1-2) to maximum Life"], ["+(6-9)% to Cold Resistance"]], 1, ix_n)[2]
 check(m_n == ["1 of 2 stats when one of them can come from several mods"], f"no price for an unclear count ({m_n})")
 check(not T.finished_query("X", "Rings", [["+(1-2) to Armour"], ["+(6-9)% to Cold Resistance"]], 1, ix_n)[2], "single filters can be counted")
+# a gem's level is its own, not the "Requirements: Level: 70" below it (real text from the game, live 2026-12-21:
+# every 20/20 gem was searched at level 70 and had "no listings")
+GEM = ("Item Class: Skill Gems\r\nRarity: Gem\r\nPurity of Elements\r\n--------\r\nAura, Spell, AoE\r\nLevel: 20 (Max)\r\n"
+       "Reservation: 50% Mana\r\nQuality: +20% (augmented)\r\n--------\r\nRequirements:\r\nLevel: 70\r\nStr: 68 (unmet)\r\n"
+       "Int: 98\r\n--------\r\nCasts an aura.\r\n--------\r\nPlace into an item socket to gain this skill.\r\n--------\r\nCorrupted\r\n")
+g_ = T.parse_item(GEM)
+check(g_["gem_level"] == 20 and g_["quality"] == 20, f"gem level {g_['gem_level']}")
+check(T.build_query(g_, ix_n)[0]["query"]["filters"]["misc_filters"]["filters"]["gem_level"] == {"min": 20}, "gem level in the search")
+# a gem that can still level lists the next level's needs too (real text, live 2026-12-21)
+COD = ("Item Class: Support Gems\r\nRarity: Gem\r\nCast on Death Support\r\n--------\r\nSupport, Spell, Trigger\r\nLevel: 1\r\n"
+       "Cost & Reservation Multiplier: 0%\r\n--------\r\nRequirements:\r\nLevel: 38\r\nDex: 39 (unmet)\r\nInt: 27\r\n--------\r\n"
+       "Experience: 388,734/388,734\r\n--------\r\nNext-level requirements:\r\nLevel: 40\r\nDex: 41 (unmet)\r\nInt: 29\r\n")
+check(T.parse_item(COD)["gem_level"] == 1, f"next-level requirements aren't the level ({T.parse_item(COD)['gem_level']})")
+# a Vaal gem has the normal gem's name on top and its own on a line by itself (layout from memory, not seen live)
+VAAL = GEM.replace("Casts an aura.\r\n--------\r\n", "Casts an aura.\r\n--------\r\nVaal Impurity of Fire\r\n--------\r\nSouls Per Use: 50\r\n--------\r\n")
+v_ = T.build_query(T.parse_item(VAAL), ix_n)[0]["query"]
+check(v_["type"] == "Vaal Impurity of Fire", f"a Vaal gem is searched as one ({v_['type']})")
+# a magic item is searched on its own base: the game names its prefix and suffix (real flask, live 2026-12-21)
+FLASK = ("Item Class: Utility Flasks\r\nRarity: Magic\r\nAlchemist's Quartz Flask of the Cheetah\r\n--------\r\n"
+         "Item Level: 85\r\n--------\r\n{ Prefix Modifier \"Alchemist's\" (Tier: 1) }\n25% increased effect\r\n"
+         "{ Suffix Modifier \"of the Cheetah\" (Tier: 1) \u2014 Speed }\n14(12-14)% increased Movement Speed during Effect\r\n")
+f_ = T.parse_item(FLASK)
+check(f_["base"] == "Quartz Flask" and f_["name"] == "Alchemist's Quartz Flask of the Cheetah", f"magic base {f_['base']!r}")
+check(T.build_query(f_, ix_n)[0]["query"].get("type") == "Quartz Flask", "a magic item is searched on its base")
+half_ = T.parse_item(FLASK.replace('"of the Cheetah"', '"of the Owl"'))
+check("type" not in T.build_query(half_, ix_n)[0]["query"], "an affix that isn't in the name: no guess at the base")
+f2_ = T.parse_item(FLASK.replace('{ Prefix Modifier "Alchemist\'s" (Tier: 1) }\n', "").replace(" \u2014 Speed }", "}").replace("{ Suffix", "( Suffix").replace("1)}", "1))"))
+check("type" not in T.build_query(f2_, ix_n)[0]["query"], "without the names the base stays out of the search")
 # a joke listing is not a price: one offer of 1 chaos for 100 Divines showed "sell at 0.01, -100%" (live 2026-12-21)
 check(T.flip_quote([(200, 1, 4)], [(100, 1, 9)], fair=232) is None, "flip: an offer far from the poe.ninja value is ignored")
 fq2 = T.flip_quote([(200, 1, 4), (1, 1, 1), (210, 1, 2)], [(100, 1, 9), (1, 220, 9), (1, 215, 9)], fair=232)

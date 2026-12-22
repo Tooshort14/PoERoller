@@ -117,7 +117,20 @@ def parse_item(text):
     elif names:
         out["base"] = names[-1]
         out["name"] = names[0]
+    if out["rarity"] == "Magic" and out["advanced"]:      # the text names the affixes around the base
+        nm = re.sub(r"^(?:Superior |Synthesised )+", "", out["name"])
+        affs = re.findall(r'\{[^}"]*?(Prefix|Suffix) Modifier "([^"]+)"', text)
+        hit = 0
+        for side, aff in affs:
+            if side == "Prefix" and nm.startswith(aff + " "):
+                nm, hit = nm[len(aff) + 1:], hit + 1
+            elif side == "Suffix" and nm.endswith(" " + aff):
+                nm, hit = nm[:-len(aff) - 1], hit + 1
+        if affs and hit == len(affs):                     # every affix found, so what is left is the base
+            out["base"], out["magic_base"] = re.sub(r"^(?:Superior |Synthesised )+", "", nm), True
     for sec in sections[1:]:
+        if out["cls"].endswith("Gems") and len(sec) == 1 and sec[0].startswith("Vaal "):
+            out["base"] = sec[0]                          # the top line is the normal gem's name
         for l in sec:
             if l.startswith("Item Level:"):
                 out["ilvl"] = int(re.sub(r"\D", "", l) or 0)
@@ -141,7 +154,8 @@ def parse_item(text):
                 out["stack"] = int(m.group(1).replace(",", "")) if m else 0
             elif l.startswith("Map Tier:"):
                 out["map_tier"] = int(re.sub(r"\D", "", l) or 0)
-            elif l.startswith("Level:") and out["cls"].endswith("Gems"):
+            elif l.startswith("Level:") and out["cls"].endswith("Gems") and not out["gem_level"]:
+                # the first one: "Requirements:" and "Next-level requirements:" have a Level too
                 out["gem_level"] = int(re.sub(r"\D", "", l.split("(")[0]) or 0)
     # modifier lines
     if out["advanced"]:
@@ -300,7 +314,7 @@ def build_query(item, index, pct=90, use_pseudo=True, status="securable", ilvl_m
         cat = CATEGORY.get(item.get("cls", ""))
         if cat:
             tf["type_filters"] = {"filters": {"category": {"option": cat}, "rarity": {"option": "nonunique"}}}
-        if rarity == "Rare" and item.get("base"):
+        if item.get("base") and (rarity == "Rare" or item.get("magic_base")):
             q["query"]["type"] = item["base"]
         local = item.get("cls") in ARMOUR_CLASSES or is_weapon(item.get("cls", ""))
         mods = [m for m in item.get("mods", []) if m[1] != "enchant"]
