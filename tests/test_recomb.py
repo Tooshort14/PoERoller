@@ -200,6 +200,98 @@ st3 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "p": 0.08, "exp": 1
 check("steps: influence note first", 1.0 if len(st3) == 3 and st3[0].startswith("Your item is Shaper and Elder influenced") else 0.0, 1.0, 0)
 st4 = m.plan_next_steps({"cat": "Influence Exalt", "title": "T", "p": 0.2, "exp": 100.0, "infl_ex": "Hunter", "extra": []}, "", mn)
 check("steps: influence exalt named", 1.0 if "Hunter's Exalted Orb" in st4[0] and "5 tries" in st4[0] else 0.0, 1.0, 0)
+# --- fossils, by the PoE wiki's table (Fossil page, read 2026-12-21): each fossil changes a mod once
+check("Prismatic: x6 on elemental, fire, cold or lightning", m.fossil_factor("Prismatic Fossil", {"fire", "resistance"}), 6.0, 0)
+check("Prismatic: no physical ailment mods", m.fossil_factor("Prismatic Fossil", {"physical", "ailment", "bleed"}), 0.0, 0)
+check("Prismatic: physical without ailment untouched", m.fossil_factor("Prismatic Fossil", {"physical", "damage"}), 1.0, 0)
+check("Corroded: x10 on chaos ailment", m.fossil_factor("Corroded Fossil", {"chaos", "ailment", "poison"}), 10.0, 0)
+check("Corroded: once, not x100, with bleed and poison", m.fossil_factor("Corroded Fossil", {"physical", "chaos", "ailment", "bleed", "poison"}), 10.0, 0)
+check("Corroded: no lightning mods (even without the elemental tag)", m.fossil_factor("Corroded Fossil", {"lightning", "damage"}), 0.0, 0)
+check("Bound: once for a minion aura mod", m.fossil_factor("Bound Fossil", {"minion", "aura"}), 10.0, 0)
+
+check("Aetheric: x0.15 on attack mods", m.fossil_factor("Aetheric Fossil", {"attack", "damage"}), 0.15, 0)
+check("Opulent: no tagless mods", m.fossil_factor("Opulent Fossil", set()), 0.0, 0)
+rings_i = {n: int(k) for k, n in m.horti_data()["names"].items()}["Rings"]
+fpool = m.HortiPool(rings_i, 0, 84)
+fp = m.fossil_pool(fpool, ["Prismatic Fossil"])
+cold_i, cold_f = fpool.by_group["ColdResistance"], fp.by_group["ColdResistance"]
+check("Prismatic on rings: cold resistance weight x6", fp.entries[cold_f][3] / fpool.entries[cold_i][3], 6.0, 0.0001)
+# a fossil scales every tier of a mod, so "T1 only" keeps its share of the mod (1 in 8 for ring cold res: 8 equal tiers)
+fpp = m.fossil_pool(fpool, ["Prismatic Fossil"])
+pa = m.horti_simulate(fpp, "chaos", {"ColdResistance": None}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
+p1 = m.horti_simulate(fpp, "chaos", {"ColdResistance": {1}}, need=1, trials=120000, min_trials=120000, rel_err=0.0001, time_cap=60)["p"]
+check("Prismatic: T1 cold res is still 1 in 8 of any cold res", p1 / pa, 1 / 8, 0.012)
+# --- a pool entry is found by its own name: an influenced copy of a normal group gets its influence in the name, so
+# the planner can tell "attack speed" from the Shaper one (both were looked up as the last entry before)
+p_sh = m.HortiPool(cls_g := {n: int(k) for k, n in m.horti_data()["names"].items()}["One Hand Swords"], 0, 86, {1, 2})
+check("every entry is found by its own name", 1.0 if all(p_sh.by_group[e[0]] == i for i, e in enumerate(p_sh.entries)) else 0.0, 1.0, 0)
+check("the normal entry keeps its group name", 1.0 if any(e[0] == "IncreasedAttackSpeed" and e[5] == 0 for e in p_sh.entries)
+      and any(e[0] == "IncreasedAttackSpeed (Shaper)" and e[5] == 1 for e in p_sh.entries) else 0.0, 1.0, 0)
+check("index_of finds an influenced entry by group, side and influence",
+      1.0 if p_sh.entries[p_sh.index_of("IncreasedAttackSpeed", "S", 2)][5] == 2 else 0.0, 1.0, 0)
+# every item type, base and influence: no two entries share a name (a prefix and a suffix of one group too, e.g.
+# abyss jewels' minion regeneration, or gloves' two Crusader leech-rate mods), and index_of finds each one
+dup_pools, miss_idx = [], 0
+hd = m.horti_data()
+for k_, nm_ in hd["names"].items():
+    nv_ = max((len(ws) for e in hd["c"][k_]["m"] for _l, ws in e[4]), default=1)
+    for vi_ in range(nv_):
+        for inf_ in ((), (1,), (2,), (3,), (1, 2, 3)):
+            p_ = m.HortiPool(int(k_), vi_, 100, set(inf_))
+            if len(p_.by_group) != p_.n:
+                dup_pools.append((nm_, vi_, inf_))
+            miss_idx += sum(1 for i, e in enumerate(p_.entries) if p_.index_of(p_.data_group[i], e[1], e[5]) != i)
+check("no two pool entries share a name, any item type, base or influence", float(len(dup_pools)), 0.0, 0)
+check("index_of finds every entry by its data group, side and influence", float(miss_idx), 0.0, 0)
+# a mod has one name in every pool of its item type (any base, influence or item level): "Find the best base"
+# and saved rows carry names from one base to another (jewels' DamageForm#0 is a suffix on Crimson, a prefix on
+# Viridian)
+two_names = []
+for k_, nm_ in hd["names"].items():
+    nv_ = max((len(ws) for e in hd["c"][k_]["m"] for _l, ws in e[4]), default=1)
+    seen_ = {}
+    for vi_ in range(nv_):
+        for inf_ in ((), (1,), (2,), (3,), (1, 2, 3)):
+            for lv_ in (40, 84, 100):
+                p_ = m.HortiPool(int(k_), vi_, lv_, set(inf_))
+                for i, e in enumerate(p_.entries):
+                    seen_.setdefault((p_.data_group[i], e[1], e[5]), set()).add(e[0])
+    two_names += [(nm_, key, sorted(v)) for key, v in seen_.items() if len(v) > 1]
+check("one name per mod in every pool of its item type", float(len(two_names)), 0.0, 0)
+fp_ = m.fossil_pool(m.HortiPool({n: int(k) for k, n in hd["names"].items()}["Rings"], 0, 84), ["Scorched Fossil"])
+i_fr = fp_.index_of("FireResistance", "S", 0)
+check("a fossil pool finds its mods by data group too", 1.0 if i_fr is not None and fp_.entries[i_fr][0] == "FireResistance" else 0.0, 1.0, 0)
+cls_aj = {n: int(k) for k, n in hd["names"].items()}["Abyss Jewels"]
+aj = m.HortiPool(cls_aj, 3, 84)
+import poe1_tiertext as TT_
+tt_aj = TT_.tier_text()[str(cls_aj)]
+sets_aj, _a, _d, _u = m.plan_wants('"minions regenerate"', aj, lambda i: (tt_aj.get(
+    f"{aj.data_group[i]}|{aj.entries[i][1]}|{aj.entries[i][5]}") or [["", aj.entries[i][0]]])[0][1] or aj.entries[i][0])
+check("a stat that rolls as a prefix or a suffix is wanted either way",
+      1.0 if sets_aj and sorted(aj.entries[aj.by_group[g]][1] for g in sets_aj[0]) == ["P", "S"] else 0.0, 1.0, 0)
+# --- pools only hold mods the game data says can roll there: RePoE 3.30.0.6 has no elder "chance to Bleed" suffix on
+# two-hand swords (its elder tag is 2h_sword_elder; the mod spawns on sword_elder = one-hand swords)
+cls_ = {n: int(k) for k, n in m.horti_data()["names"].items()}
+p2h = m.HortiPool(cls_["Two Hand Swords"], 0, 100, {2})
+p1h = m.HortiPool(cls_["One Hand Swords"], 0, 100, {2})
+check("elder bleed suffix not on two-hand swords", 1.0 if not any(e[0] == "LocalChanceToBleed" and e[5] == 2 for e in p2h.entries) else 0.0, 1.0, 0)
+check("elder bleed suffix still on one-hand swords", 1.0 if any(e[0] == "LocalChanceToBleed" and e[5] == 2 for e in p1h.entries) else 0.0, 1.0, 0)
+# Crusader's Exalted Orb on a ring (item level 86): one random Crusader mod by weight. Crit chance is 3 tiers of 500
+# out of 10400, so any tier is 1500/10400 (14.4%)
+cru = m.HortiPool({n: int(k) for k, n in m.horti_data()["names"].items()}["Rings"], 0, 86, {3})
+crit = [[cru.entries[cru.index_of("CriticalStrikeChanceIncrease", "S", 3)][0]]]
+check("influence exalt: any tier", m.plan_infl_exalt_p(cru, crit, {}, [], [], 1, 3), 1500 / 10400, 1e-9)
+# a mod on the item blocks its whole group, the Crusader copy of it too: on a one-hand sword with the normal
+# physical/accuracy hybrid the Crusader pool is 9100, not 10150 (numbers review 2026-12-21)
+ohs = m.HortiPool({n: int(k) for k, n in m.horti_data()["names"].items()}["One Hand Swords"], 0, 86, {3})
+hyb = "LocalIncreasedPhysicalDamagePercentAndAccuracyRating"
+blocked = {ohs.excl[i] for i, x in enumerate(ohs.entries) if x[0] == hyb}
+tot_right = sum(x[3] for i, x in enumerate(ohs.entries) if x[5] == 3 and ohs.excl[i] not in blocked)
+want_one = next(x[0] for i, x in enumerate(ohs.entries) if x[5] == 3 and ohs.excl[i] not in blocked)
+w_one = ohs.entries[ohs.by_group[want_one]][3]
+check("influence exalt: a group on the item is out of the pool, every copy of it",
+      m.plan_infl_exalt_p(ohs, [[want_one]], {}, [hyb], [], 1, 3), w_one / tot_right, 1e-9)
+check("influence exalt: that pool is 9100", float(tot_right), 9100.0, 0)
 for k in range(1, 7):
     check(f"table row {k} sums to 1", sum(m.RECOMB_COUNTS[k].values()), 1.0, 0.0001)
 print("ALL PASSED" if ok else "FAILURES")

@@ -3999,6 +3999,49 @@ def horti_k_dist(class_name):
     return {4: 8 / 12, 5: 3 / 12, 6: 1 / 12}
 
 
+_unrollable = {}
+
+
+def pool_unrollable(class_idx):
+    """Pool entries ("group|side|influence") the game data (RePoE 3.30.0.6, poe1_tiertext) has no mod for at any tier
+    on this item type: 54 influence mods on two-hand axes, maces, swords and warstaves that belong to other weapons."""
+    k = str(class_idx)
+    if k not in _unrollable:
+        try:
+            import poe1_tiertext as TT
+            rows = TT.tier_text().get(k, {})
+            _unrollable[k] = {key for key, row in rows.items() if row and not any(mid for mid, _t in row)}
+        except Exception:
+            _unrollable[k] = set()
+    return _unrollable[k]
+
+
+_pool_names = {}
+
+
+def pool_names(class_idx):
+    """{(group, side, influence): name} for every mod of an item type, the same in every pool of that type (any
+    base, influence or item level). A group the item type holds more than once gets what tells its copies apart:
+    an influenced copy its influence ("IncreasedAttackSpeed (Shaper)"), a suffix copy of a group that is also a
+    prefix "(suffix)". A normal prefix, or a mod held once, keeps the plain name."""
+    k = str(class_idx)
+    if k not in _pool_names:
+        gone = pool_unrollable(class_idx)
+        ent = [x for x in horti_data()["c"][k]["m"] if f"{x[0]}|{x[1]}|{x[2]}" not in gone]
+        by = {}
+        for x in ent:
+            by.setdefault(x[0], []).append(x)
+        names = {}
+        for g, xs in by.items():
+            infls, sides = {x[2] for x in xs}, {x[1] for x in xs}
+            for x in xs:
+                q = ([HORTI_INFL[x[2]]] if x[2] and len(infls) > 1 else []) + \
+                    (["suffix"] if x[1] == "S" and len(sides) > 1 else [])
+                names[(x[0], x[1], x[2])] = f"{g} ({', '.join(q)})" if q else g
+        _pool_names[k] = names
+    return _pool_names[k]
+
+
 class HortiPool:
     """The modifiers one item (class, base type, item level, influences) can roll."""
 
@@ -4006,22 +4049,37 @@ class HortiPool:
         d = horti_data()
         e = d["c"][str(class_idx)]
         tagn = d["tags"]
+        gone = pool_unrollable(class_idx)
         self.entries = []          # (group, side, tagset, weight, tiers[(lvl, w)], infl)
         for g, side, infl, tg, tiers, nm, _names, *_x in e["m"]:
             excl = _x[0] if _x else g      # mods of one group exclude each other, whatever their stat
             txt = _x[2] if len(_x) > 2 else ""   # the mod's text, only where its tier name is shared by several mods
             if infl and infl not in influences:
                 continue
+            if f"{g}|{side}|{infl}" in gone:
+                continue                   # the game data has no such mod on this item type
             tl = [(lvl, ws[variant]) for lvl, ws in tiers if ws[variant] > 0]
             # tier number among all tiers this base has (T1 = highest required level)
             ok = [(lvl, w, n + 1) for n, (lvl, w) in enumerate(tl) if lvl <= ilvl]
             wt = sum(w for _, w, _ in ok)
             if wt > 0:
                 self.entries.append((g, side, frozenset(tagn[i] for i in tg), wt, ok, infl, nm, excl, txt))
+        # each entry is found by its own name, the same in every pool of the item type (pool_names); data_group
+        # keeps the game data's own group name of every entry
+        self.data_group = [x[0] for x in self.entries]
+        names = pool_names(class_idx)
+        self.entries = [(names.get((x[0], x[1], x[5]), x[0]),) + x[1:] for x in self.entries]
         self.n = len(self.entries)
         self.by_group = {x[0]: i for i, x in enumerate(self.entries)}
         ids = {}
         self.excl = [ids.setdefault(x[7], len(ids)) for x in self.entries]
+
+    def index_of(self, group, side, infl=0):
+        """The entry of a game data group, side ('P'/'S') and influence, or None."""
+        for i, x in enumerate(self.entries):
+            if self.data_group[i] == group and x[1] == side and x[5] == infl:
+                return i
+        return None
 
     def tagged(self, tag):
         return [i for i, x in enumerate(self.entries) if tag in x[2]]
@@ -16067,8 +16125,11 @@ class FractureCostWindow(tk.Toplevel):
 #  CRAFT PLANNER  (fossils, Horticrafting, essences and fracture-first routes for one set of wanted stats)
 # =====================================================================
 # Fossil effects: tag -> weight multiplier ("more" = x10, "no" = x0, "fewer" = x0.15; "" = mods with no tags).
-# From poedb.tw's fossil pages. Not modelled: Tangled (random), Hollow / Bloodstained / Glyphic / Gilded (no weight
-# change), Fractured (fractures a random mod). Sanctified: higher-level mods are more common (community estimate).
+# The PoE wiki's fossil table (Fossil page, read 2026-12-21; from DelveCraftingModifiers.dat; no fossil weight change
+# since 3.25 in its history): "more" is x10 (Prismatic x6), "fewer" x0.15, "no" x0. Not modelled: Tangled
+# (random), Hollow / Bloodstained / Glyphic / Gilded (no weight change), Fractured (fractures a random mod).
+# Sanctified: weight x (1 + 0.01 x (mod level - 40)). FOSSILS is the short form for the screen ("more fire, no cold");
+# FOSSIL_RULES are the exact rules. Each fossil changes a mod once, even when several of its tags apply (wiki).
 FOSSILS = {
     "Scorched Fossil": {"fire": 10, "cold": 0},
     "Frigid Fossil": {"cold": 10, "fire": 0},
@@ -16077,8 +16138,8 @@ FOSSILS = {
     "Aberrant Fossil": {"chaos": 10, "lightning": 0},
     "Pristine Fossil": {"life": 10, "defences": 0},
     "Dense Fossil": {"defences": 10, "life": 0},
-    "Corroded Fossil": {"elemental": 0, "bleed": 10, "poison": 10},
-    "Prismatic Fossil": {"elemental": 10, "bleed": 0, "poison": 0},
+    "Corroded Fossil": {"elemental": 0, "physical or chaos ailment": 10},
+    "Prismatic Fossil": {"elemental": 6, "physical or chaos ailment": 0},
     "Aetheric Fossil": {"caster": 10, "attack": 0.15},
     "Serrated Fossil": {"attack": 10, "caster": 0.15},
     "Lucent Fossil": {"mana": 10, "speed": 0},
@@ -16090,6 +16151,52 @@ FOSSILS = {
     "Faceted Fossil": {"gem": 10},
     "Sanctified Fossil": {},
 }
+_ELEMENTAL = (("elemental",), ("fire",), ("cold",), ("lightning",))
+_DOT_AILMENT = (("physical", "ailment"), ("chaos", "ailment"))
+
+
+def _fossil_rules():
+    """{fossil: [(multiplier, [tags that must all be on the mod, ...any of these sets])]}; () = a tagless mod."""
+    out = {}
+    for name, eff in FOSSILS.items():
+        rules = []
+        for tag, mult in eff.items():
+            if tag == "elemental":
+                sets = _ELEMENTAL
+            elif tag == "physical or chaos ailment":
+                sets = _DOT_AILMENT
+            elif tag == "":
+                sets = ((),)
+            else:
+                sets = ((tag,),)
+            rules.append((mult, sets))
+        out[name] = rules
+    return out
+
+
+FOSSIL_RULES = _fossil_rules()
+
+
+def fossil_factor(name, tags):
+    """One fossil's weight change on a mod with these tags: 0 when a 'no' rule matches; else its 'more' multiplier
+    once (however many of its tags match), times its 'fewer' multiplier when one matches. A mod that one fossil both
+    boosts and lowers (Serrated or Aetheric on a mod tagged attack AND caster) gets both (x1.5); the wiki doesn't say
+    which one the game uses."""
+    tags = set(tags or ())
+    more, fewer = 1.0, 1.0
+    for mult, sets in FOSSIL_RULES.get(name, ()):
+        hit = any((not tags) if s == () else set(s) <= tags for s in sets)
+        if not hit:
+            continue
+        if mult == 0:
+            return 0.0
+        if mult > 1:
+            more = max(more, float(mult))
+        else:
+            fewer = min(fewer, float(mult))
+    return more * fewer
+
+
 RESONATORS = {1: "Primitive Chaotic Resonator", 2: "Potent Chaotic Resonator",
               3: "Powerful Chaotic Resonator", 4: "Prime Chaotic Resonator"}
 
@@ -16115,22 +16222,22 @@ def fossil_pool(pool, fossils):
     """A copy of the pool with the fossils' weight changes applied (mods that end up at weight 0 are removed)."""
     import copy
     sanct = "Sanctified Fossil" in fossils
-    ents = []
-    for e in pool.entries:
+    ents, groups = [], []
+    for i_, e in enumerate(pool.entries):
         f = 1.0
-        for name in fossils:
-            for tag, m_ in FOSSILS[name].items():
-                if (not e[2]) if tag == "" else (tag in e[2]):
-                    f *= m_
+        for name in fossils:                   # fossils multiply together (the wiki says adding is more likely)
+            f *= fossil_factor(name, e[2])
         if f <= 0:
             continue
-        tiers, wt = e[4], e[3]
+        tiers = e[4]
         if sanct:
             tiers = [(lvl, w * max(0.05, 1 + (lvl - 40) / 100.0), tn) for lvl, w, tn in tiers]
-            wt = sum(w for _, w, _ in tiers)
-        ents.append(e[:3] + (wt * f, tiers) + e[5:])
+        tiers = [(lvl, w * f, tn) for lvl, w, tn in tiers]      # every tier scales, so tier odds stay right
+        ents.append(e[:3] + (sum(w for _, w, _ in tiers), tiers) + e[5:])
+        groups.append(pool.data_group[i_])
     new = copy.copy(pool)
     new.entries = ents
+    new.data_group = groups
     new.n = len(ents)
     new.by_group = {x[0]: i for i, x in enumerate(ents)}
     ids = {}
@@ -16191,6 +16298,26 @@ def essence_fixed(model, cn, ci, vi):
         tiers = [lvl for lvl, ws in pick[1] if ws[vi] > 0]
     tier = 1 + sum(1 for lv in tiers if lv > req) if tiers else 1
     return (g, side, tier)
+
+
+def plan_infl_exalt_p(pool, sets, want, have, avoid, need, ii):
+    """Chance one influence Exalted Orb (influence ii) adds a wanted stat, or None when it can't finish the item:
+    it adds one random modifier of that influence's pool by weight. Only the accepted tiers (want: {group: tier
+    set or None}) of the wanted mods with that influence count, out of every tier of every mod of that influence
+    whose group isn't on the item already (a mod blocks its whole group, influenced copies too)."""
+    hv = set(have or [])
+    unmet = [s_ for s_ in sets if not any(g in hv for g in s_)]
+    if not unmet or len(sets) - len(unmet) + 1 < need or any(g in hv for g in avoid):
+        return None
+    blocked = {pool.excl[pool.by_group[g]] for g in hv if g in pool.by_group}
+    tot = sum(x[3] for i, x in enumerate(pool.entries) if x[5] == ii and pool.excl[i] not in blocked)
+    hit = {g for s_ in unmet for g in s_ if g in pool.by_group and pool.entries[pool.by_group[g]][5] == ii
+           and pool.excl[pool.by_group[g]] not in blocked}
+    win = 0.0
+    for g in hit:
+        ok = (want or {}).get(g)
+        win += sum(w for _lvl, w, tn in pool.entries[pool.by_group[g]][4] if ok is None or tn in ok)
+    return win / tot if tot > 0 and win > 0 else None
 
 
 def run_plan(j, progress=None):
@@ -16347,20 +16474,13 @@ def run_plan(j, progress=None):
     inf_set = list(j.get("infl") or [])
     if len(inf_set) == 1 and inf_set[0] in (3, 4, 5, 6):
         ii = inf_set[0]
-        hv = set(j.get("have") or [])
-        unmet = [s_ for s_ in j["sets"] if not any(g in hv for g in s_)]
-        met = len(j["sets"]) - len(unmet)
-        if len(unmet) >= 1 and met + 1 >= j["need"] and not any(g in hv for g in j["avoid"]):
-            tot = sum(x[3] for x in pool.entries if x[5] == ii and x[0] not in hv)
-            hit = {g for s_ in unmet for g in s_ if g in pool.by_group and pool.entries[pool.by_group[g]][5] == ii}
-            win = sum(pool.entries[pool.by_group[g]][3] for g in hit)
-            if tot > 0 and win > 0:
-                ip = j.get("infl_price")
-                ip = ip.get(ii) if isinstance(ip, dict) else ip
-                p = win / tot
-                add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on an item with an open slot", p, ip,
-                    ["Adds the influence and one random modifier from its pool. Only works while the item has no "
-                     "different influence, and needs an open prefix or suffix."], meta={"infl_ex": HORTI_INFL[ii]})
+        p = plan_infl_exalt_p(pool, j["sets"], j.get("want") or {}, j.get("have"), j["avoid"], j["need"], ii)
+        if p:
+            ip = j.get("infl_price")
+            ip = ip.get(ii) if isinstance(ip, dict) else ip
+            add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on an item with an open slot", p, ip,
+                ["Adds the influence and one random modifier from its pool. Only works while the item has no "
+                 "different influence, and needs an open prefix or suffix."], meta={"infl_ex": HORTI_INFL[ii]})
     # --- essences
     for c, fx, pr in essences:
         p = sim(pool, "essence", fixed=fx, k_dist={4: 1.0}, fx=True)
@@ -20874,8 +20994,10 @@ class PlannerTab(ttk.Frame):
                       "confirmed. Prices are from 3.30 patch coverage; check them at the bench.", "m"))
         lines.append(("", ""))
         lines.append(("Costs are averages from short simulations, so close options are a tie. Fossil attempts "
-                      "assume the same mod-count odds as other rerolls. Fossils not modelled: Tangled, Hollow, "
-                      "Bloodstained, Glyphic, Gilded and Fractured. Sanctified is an estimate.", "m"))
+                      "assume the same mod-count odds as other rerolls. Two fossils that boost the same mod are "
+                      "multiplied here (x100 for Jagged + Serrated); the PoE wiki says adding them (x20) is the more "
+                      "accepted theory, so such fossil pairs may look better than they are. Fossils not modelled: "
+                      "Tangled, Hollow, Bloodstained, Glyphic, Gilded and Fractured. Sanctified is an estimate.", "m"))
         self._put(lines)
 
 
