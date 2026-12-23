@@ -2,6 +2,7 @@
 # nothing is clicked. Run: python tests/smoke_app.py
 import json
 import os
+import re
 import tempfile
 import urllib.request
 # the stand-ins for tkinter and the game come from test_recomb.py; the widgets below act a bit more like real ones
@@ -2623,4 +2624,313 @@ check("Simplex" in said_["note"] and "Cogwork" not in said_["note"], f"odds wind
 said_ = odds_says("Staves", "GlobalIncreaseChaosSpellSkillGemLevel", "GlobalIncreaseLightningSpellSkillGemLevel", fin=(1,), sub="")
 check(said_["fbig"] == "Cannot land it" and "same group" in said_["fsub"], f"odds window: a Regal can't add a modifier of the same group ({said_})")
 a.craft_state = sv_st
+# ----- the Stash tools page: moving items, the factory and the map device click by themselves, so they keep the same rules as every run:
+# stop key, pause, screen corner, dry run, the game in front (found by reading the code, 2026-12-23: they had none of these checks here) -----
+class StashGame:
+    """The stash over the inventory. A cell holds an item's text; Ctrl + click moves it between the open tab and the inventory. Maps and
+    magic rings ("2 to go") are rolled by the orb stack in the inventory: each orb brings the target one nearer."""
+    SRC, DST, DEVICE, ACTIVATE = (100, 60), (200, 60), (500, 60), (500, 90)
+
+    def __init__(self, tab, inv=None, room=144, on_click=None, big=False):
+        self.big = big                       # items have their real size, kept under their top left cell
+        self.tabs, self.open, self.inv = {"src": dict(tab), "dst": {}}, "src", dict(inv or {})
+        self.room, self.on_click, self.mouse, self.held, self.did, self.device = room, on_click, (5, 5), None, [], []
+
+    def cells(self, where):
+        return {"tab": ((100, 100), 12, 12), "inv": ((300, 100), 5, 12)}[where]
+
+    def holds(self, p):
+        cells, key = self.here(p)
+        return key in cells
+
+    def here(self, p=None):
+        x, y = p or self.mouse
+        for where in ("tab", "inv"):
+            (x0, y0), rows, cols = self.cells(where)
+            r, c = round((y - y0) / 10), round((x - x0) / 10)
+            if 0 <= r < rows and 0 <= c < cols:
+                cells = self.tabs[self.open] if where == "tab" else self.inv
+                return cells, next((k for k, t in cells.items() if (r, c) in self.covers(k, t)), (r, c))
+        return {}, None
+
+    def covers(self, key, text):
+        w, h = m.ST.item_size(text) if self.big else (1, 1)
+        return {(key[0] + r, key[1] + c) for r in range(h) for c in range(w)}
+
+    def place(self, to, rows, cols, text):
+        """The first place in `to` where the item fits, or None."""
+        full = set().union(*(self.covers(k, t) for k, t in to.items()))
+        return next((k for k in ((r, c) for r in range(rows) for c in range(cols))
+                     if all(r < rows and c < cols and (r, c) not in full for r, c in self.covers(k, text))), None)
+
+    def near(self, p):
+        return abs(self.mouse[0] - p[0]) <= 4 and abs(self.mouse[1] - p[1]) <= 4
+
+    def click(self, *args, button="left", **k):
+        self.on_click and self.on_click()
+        cells, key = self.here()
+        self.did.append((button, frozenset(keys_down), self.mouse))
+        for name, spot in (("src", self.SRC), ("dst", self.DST)):
+            if self.near(spot):
+                self.open = name
+        if self.near(self.DEVICE):
+            self.device.append("open")
+        elif self.near(self.ACTIVATE):
+            self.device.append("activate")
+        elif key not in cells:
+            return
+        elif "ctrl" in keys_down:
+            if self.device:
+                self.device.append(cells.pop(key).split("\n")[2])
+                return
+            to, rows, cols, room = (self.inv, 5, 12, 60) if cells is not self.inv else (self.tabs[self.open], 12, 12, self.room)
+            spot = self.place(to, rows, cols, cells[key])
+            if len(to) < room and spot:
+                to[spot] = cells.pop(key)
+        elif button == "right":
+            self.held = key if "Stack Size" in cells[key] else None
+        elif self.held and "to go" in cells[key]:
+            orb, n = self.inv[self.held].split("Stack Size: ")[0], int(self.inv[self.held].split("Stack Size: ")[1].split("/")[0]) - 1
+            left = int(re.search(r"(\d+) to go", cells[key]).group(1)) - 1
+            cells[key] = re.sub(r"\d+ to go.*", f"{left} to go" + (" " + HIT if left <= 0 else ""), cells[key])
+            if n:
+                self.inv[self.held] = f"{orb}Stack Size: {n}/20\n"
+            else:
+                del self.inv[self.held]
+            if not n or "shift" not in keys_down:
+                self.held = None
+
+    def copy(self):
+        cells, key = self.here()
+        if key in cells:
+            clip["text"] = cells[key]
+
+
+TO_MAP = "Item Class: Maps\nRarity: Rare\nDread {}\nCrypt Map\n--------\n{} to go\n"
+TO_RING = "Item Class: Rings\nRarity: Magic\nCoral Ring {}\n--------\n{} to go\n"
+ORB_AT, st_ = (0, 0), a.stash
+sv_stash = (st_.after, m.ST.filled_cells, pg.moveTo, m.game_in_focus, dict((k_, v_.get()) for k_, v_ in a.vars.items()), a.regex_text.typed, set(a.selected), set(a.craft.selected), a._active_runner)
+m.ST.filled_cells = lambda img, cen, origin, size, thr=9.0: {k for k, p in cen.items() if GAME[0].holds(p)}
+pg.screenshot = lambda region=None: "picture"
+FRONT = [True]
+m.game_in_focus = lambda: FRONT[0]
+for k_, v_ in dict(unsafe_on=True, focus_guard=True, dry_run=False, st_grid="Normal stash tab (12 x 12)", st_x1=100, st_y1=100, st_x2=210, st_y2=210, inv_x1=300, inv_y1=100, inv_x2=410, inv_y2=140,
+                   inv_cols=12, inv_rows=5, fa_src_x=100, fa_src_y=60, fa_dst_x=200, fa_dst_y=60, md_x=500, md_y=60, md_ax=500, md_ay=90, md_scarabs=2, md_activate=True, chaos_x=300, chaos_y=100,
+                   max_rolls=5000, per_map=20, stall_limit=3, delay_min=0.1, delay_max=0.15, start_delay=1, chaos_have="", hit_value="", dry_stop=0, budget_val="", mode="single", use_selection=False,
+                   m_pre="Any", m_suf="Any", m_wp="Off", m_ws="Off", hold_orb=True, c_regex='"pack size"', c_final_regex="", c_target_class="", c_action="stop", c_mode="single", c_smart=False, c_prep=False,
+                   c_orb_check=False, c_adv=False, c_alt_x=300, c_alt_y=100, c_max=20, c_settle=0, debug_log=False).items():
+    a.vars[k_].set(v_)
+a.regex_text.typed = '"pack size"'
+said_ = {}
+for name_ in ("move_note", "fa_note", "md_note"):
+    setattr(st_, name_, type("L", (), {"config": lambda s_, _n=name_, **k: said_.setdefault(_n, []).append(k.get("text", ""))})())
+
+
+def stash_go(game, start, note, during=None):
+    """Runs one of the page's loops: its clicks on their own thread, timers and messages here, as in the window. Returns what its line says at the end."""
+    GAME[0], m._real_click, todo = game, game.click, []
+    st_.after = lambda ms, f=None, *x: todo.append((f, x))
+    while not a.q.empty():
+        a.q.get_nowait()
+    said_.clear()
+    clip["text"] = ""
+    keys_down.clear()
+    FRONT[0] = True
+    start()
+    end = time.time() + 12
+    while (st_._busy or todo) and time.time() < end:
+        while todo:
+            f_, x_ = todo.pop(0)
+            f_ and f_(*x_)
+        a._poll()
+        during and during()
+        time.sleep(0.001)
+    check(not st_._busy, f"the loop ends ({said_})")
+    a.worker and a.worker.join(5)
+    a.craft.worker and a.craft.worker.join(5)
+    a._poll()
+    return (said_.get(note) or [""])[-1]
+
+
+def stock_(n, text=TO_MAP, go=lambda i: 1 + i % 3):
+    return {(i // 12, i % 12): text.format(i, go(i)) for i in range(n)}
+
+
+orbs_ = lambda n, name="Chaos Orb": {ORB_AT: currency(name, n)}
+ready_ = lambda g, where: sum(HIT in t for t in (g.tabs["dst"] if where == "dst" else g.inv if where == "inv" else g.tabs["src"]).values())
+
+# the factory: takes the maps out of the tab, rolls them, puts them in the done tab. The orbs lie in the inventory and stay there. (In Windows
+# deiconify also makes the window the active one, so after every batch the roller itself was in front instead of the game)
+g = StashGame(stock_(70), orbs_(500))
+sv_dei, a.deiconify = a.deiconify, lambda: FRONT.__setitem__(0, False)
+end_ = stash_go(g, st_.factory, "fa_note")
+a.deiconify = sv_dei
+check(not g.tabs["src"] and len(g.tabs["dst"]) == ready_(g, "dst") == 70 and list(g.inv) == [ORB_AT] and "2 batches done" in end_, f"factory, 70 maps: all rolled and in the done tab ({len(g.tabs['src'])}, {ready_(g, 'dst')}, {list(g.inv)}, {end_!r})")
+check((a.vars["mode"].get(), a.vars["use_selection"].get(), a.selected) == ("single", False, sv_stash[6]) and not a._factory and not keys_down, "... and the Map chaos page has your own settings again")
+a.vars["fa_kind"].set("Alteration crafting")
+g = StashGame({**stock_(6, TO_RING), (3, 3): currency("Orb of Fusing", 7), (3, 4): "Item Class: Map Fragments\nRarity: Normal\nTitanic Scarab\n--------\nx\n"}, orbs_(500, "Orb of Alteration"))
+end_ = stash_go(g, st_.factory, "fa_note")
+check(len(g.tabs["dst"]) == ready_(g, "dst") == 6 and set(g.tabs["src"]) == {(3, 3), (3, 4)} and list(g.inv) == [ORB_AT] and "1 batch done" in end_, f"factory, 6 rings for Alterations: orbs and scarabs stay in the tab ({g.tabs}, {end_!r})")
+# gloves take four cells: each pair is crafted once, not once for every cell, and only as many are taken as there is room for
+a.vars["c_max"].set(2)
+g = StashGame({(r_, c_): TO_RING.replace("Rings", "Gloves").format(f"{r_}-{c_}", 5) for r_ in (0, 2, 4) for c_ in range(0, 12, 2)}, orbs_(500, "Orb of Alteration"), big=True)
+end_ = stash_go(g, st_.factory, "fa_note")
+used_ = 500 - int(g.inv[ORB_AT].split("Stack Size: ")[1].split("/")[0])
+check(len(g.tabs["dst"]) == 18 and not g.tabs["src"] and used_ == 36 and all("3 to go" in t for t in g.tabs["dst"].values()), f"factory, 18 gloves with 2 Alterations at most: {used_} used ({len(g.tabs['dst'])}, {end_!r})")
+a.vars["c_max"].set(20)
+# the orbs run out in the middle of a batch: the rest of the tab was put in the done tab unrolled
+for kind_, text_, orb_ in (("Map chaos", TO_MAP, "Chaos Orb"), ("Alteration crafting", TO_RING, "Orb of Alteration")):
+    a.vars["fa_kind"].set(kind_)
+    g = StashGame(stock_(70, text_), orbs_(9, orb_))
+    end_ = stash_go(g, st_.factory, "fa_note")
+    check(not g.tabs["dst"] and len(g.tabs["src"]) == 11 and "stopped" in end_ and "in your inventory" in end_, f"factory, {kind_}: out of orbs, so it stops and nothing goes in the done tab ({len(g.tabs['src'])}, {len(g.tabs['dst'])}, {end_!r})")
+a.vars["fa_kind"].set("Map chaos")
+# a run that doesn't start, or a full done tab
+a.vars["chaos_have"].set("0")
+g = StashGame(stock_(5), orbs_(50))
+sv_info, m.messagebox.showinfo = m.messagebox.showinfo, lambda *x, **k: FRONT.__setitem__(0, False)            # its message is in front now
+end_ = stash_go(g, st_.factory, "fa_note")
+m.messagebox.showinfo = sv_info
+check(not g.tabs["dst"] and len(g.inv) == 6 and "didn't start" in end_, f"factory: the page's run doesn't start ({len(g.tabs['dst'])}, {len(g.inv)}, {end_!r})")
+a.vars["chaos_have"].set("")
+a.regex_text.typed = ""
+g = StashGame(stock_(5), orbs_(50))
+end_ = stash_go(g, st_.factory, "fa_note")
+check(not g.did, f"factory: no target regex, so it doesn't begin ({len(g.did)}, {end_!r})")
+a.regex_text.typed = '"pack size"'
+a.vars["st_grid"].set("Inventory (12 x 5)")
+end_ = stash_go(g, st_.factory, "fa_note")
+check(not g.did and "stash tab" in end_, f"factory: the inventory isn't a stash tab ({end_!r})")
+a.vars["st_grid"].set("Normal stash tab (12 x 12)")
+a.vars["st_x2"].set(0)
+end_ = stash_go(g, st_.factory, "fa_note")
+check(not g.did and "first and last cell" in end_, f"factory: the tab's cells aren't set ({end_!r})")
+a.vars["st_x2"].set(210)
+g = StashGame(stock_(65), orbs_(500), room=20)
+end_ = stash_go(g, st_.factory, "fa_note")
+check(len(g.tabs["dst"]) == 20 and len(g.tabs["src"]) == 6 and "full" in end_, f"factory: the done tab is full, so no second batch ({len(g.tabs['dst'])}, {len(g.tabs['src'])}, {end_!r})")
+# the questions a page asks before a run come once, before the factory begins. A pop-up in every batch took the game's place in front
+sv_ask, asked_ = m.messagebox.askyesno, []
+m.messagebox.askyesno = lambda title, text, **k: asked_.append(text) or yes_
+a.vars["fa_kind"].set("Alteration crafting")
+a.vars["c_target_class"].set("Boots")
+a.vars["c_regex"].set('"hel|pack size"')
+for yes_ in (True, False):
+    asked_.clear()
+    g = StashGame(stock_(70, TO_RING), orbs_(500, "Orb of Alteration"))
+    end_ = stash_go(g, st_.factory, "fa_note")
+    check(len(asked_) == 1 and len(g.tabs["dst"]) == 70 * yes_ and bool(g.did) == yes_, f"factory: asked once, answer {yes_} ({len(asked_)}, {len(g.tabs['dst'])}, {len(g.did)}, {end_!r})")
+m.messagebox.askyesno = sv_ask
+a.vars["c_target_class"].set("")
+a.vars["c_regex"].set('"pack size"')
+a.vars["fa_kind"].set("Map chaos")
+
+
+# stop, pause, the corner, another window, dry run: for every loop of the page
+def key_(name):
+    return lambda: a._on_key(type("Key", (), {"name": a.hk[name], "char": None})())
+
+
+SCARAB_ = "Item Class: Map Fragments\nRarity: Normal\n{} Scarab\n--------\nx\n"
+BAG_ = {(0, 1): "Item Class: Rings\nRarity: Rare\nDoom Loop\nCoral Ring\n--------\nx\n", (1, 1): SCARAB_.format("Gilded"), (2, 1): TO_MAP.format(1, 1), (3, 1): TO_MAP.format(2, 1), (0, 2): SCARAB_.format("Winged"), (1, 2): SCARAB_.format("Rusted")}
+
+
+def read_(g):
+    """The items of the open tab as "Read the cells" leaves them."""
+    st_.items = [{"idx": n, "text": t, "first": k, "cells": [k], "adv": "vendor"} for n, (k, t) in enumerate(sorted(g.tabs["src"].items()))]
+    return st_.items
+
+
+LOOPS = (("moving", lambda: StashGame(stock_(9)), lambda: st_.move(read_(GAME[0] or g)), "move_note", 9), ("factory", lambda: StashGame(stock_(9), orbs_(50)), st_.factory, "fa_note", 20),
+         ("map device", lambda: StashGame({}, BAG_), st_.load_device, "md_note", 5))
+for name_, new_, start_, note_, most_ in LOOPS:
+    GAME[0] = g = new_()
+    end_ = stash_go(g, start_, note_)
+    check(len(g.did) >= most_ and not keys_down, f"{name_}: runs to its end ({len(g.did)}, {end_!r})")
+    if name_ == "map device":
+        check(g.device == ["open", "Dread 1", "Gilded Scarab", "Winged Scarab", "activate"], f"map device: the first map, two scarabs, Activate ({g.device})")
+    if name_ == "moving":
+        check(len(g.inv) == 9 and all("ctrl" in k_ for _b, k_, _m in g.did), f"moving: all nine are in the inventory ({len(g.inv)})")
+    # stop key
+    GAME[0] = g = new_()
+    g.on_click = lambda: len(g.did) == 2 and key_("stop")()
+    end_ = stash_go(g, start_, note_)
+    check(len(g.did) == 3 and "topped" in end_ and not keys_down, f"{name_}: the stop key ({len(g.did)}, {end_!r})")
+    # pause: no click until it goes on; the player's own mouse is somewhere else by then
+    GAME[0] = g = new_()
+    paused_ = []
+
+    def wait_():
+        if len(g.did) == 3 and not paused_:
+            key_("pause")()
+            paused_.append((time.time(), None))
+        elif paused_ and paused_[-1][1] is None and time.time() - paused_[0][0] > 0.1:
+            paused_[:] = [(paused_[0][0], len(g.did))]
+            g.mouse = (333, 333)
+            key_("pause")()
+    end_ = stash_go(g, start_, note_, wait_)
+    check(paused_ and paused_[0][1] in (3, 4) and len(g.did) >= most_ and (333, 333) not in [p for _b, _k, p in g.did], f"{name_}: the pause key ({paused_}, {len(g.did)}, {end_!r})")
+    # the mouse in the corner: the click fails there, and no key goes up by pyautogui itself
+    GAME[0] = g = new_()
+
+    def corner_():
+        if len(g.did) == 2:
+            g.mouse = (0, 0)
+            raise pg.FailSafeException("corner")
+    g.on_click = corner_
+    end_ = stash_go(g, start_, note_)
+    check(len(g.did) == 2 and "corner" in end_ and not keys_down, f"{name_}: the screen corner, and no key stays down ({len(g.did)}, {end_!r}, {keys_down})")
+    # another window comes to the front: it gets no click
+    GAME[0] = g = new_()
+    sv_click, count_ = g.click, []
+    m_down = pg.keyDown
+    pg.keyDown = lambda k: (m_down(k), k == "ctrl" and count_.append(1), len(count_) >= 7 and FRONT.__setitem__(0, False))[0]
+    g.on_click = lambda: check(FRONT[0], f"{name_}: a click in another window")
+    end_ = stash_go(g, start_, note_)
+    pg.keyDown = m_down
+    check(not FRONT[0] and "active window" in end_ and not keys_down, f"{name_}: another window in front ends it ({len(g.did)}, {end_!r})")
+    # dry run ticked, with no run since: it clicked for real. And the other way round: a dry run before, and nothing was moved
+    for dry_ in (True, False):
+        m.DRY["on"] = not dry_
+        a.vars["dry_run"].set(dry_)
+        GAME[0] = g = new_()
+        end_ = stash_go(g, start_, note_)
+        check((not g.did and "othing was clicked" in end_ and "oved" not in end_ and "oaded" not in end_) if dry_ else len(g.did) >= most_, f"{name_}, dry run {dry_} ({len(g.did)}, {end_!r})")
+    m.DRY["on"] = False
+    # the start key does nothing while a loop is on
+    GAME[0] = g = new_()
+    began_, sv_run, press_ = [], m.App._run, []
+    if name_ != "factory":
+        m.App._run = lambda *x: began_.append(1)
+    end_ = stash_go(g, start_, note_, lambda: (len(g.did) == 2 and not press_ and (press_.append(1), a.q.put(("hotkey_start",))), press_ and len(g.did) < 9 and a.run_active and began_.append(2)))
+    m.App._run = sv_run
+    check(not began_ and len(g.did) >= most_, f"{name_}: the start key begins no other run ({began_}, {end_!r})")
+check(not a._any_run(), "nothing is going on any more")
+st_._busy = True
+check(a._any_run() and a.any_busy(), "moving your mouse pauses these loops too, and no test or price scan runs beside them")
+st_._busy = False
+# the tab changed since it was read (another tab open, something moved by hand): the wrong item went to the vendor
+GAME[0] = g = StashGame(stock_(9))
+read_(g)
+g.tabs["src"][(0, 4)] = TO_MAP.format("another", 1)
+end_ = stash_go(g, lambda: st_.move(st_.items), "move_note")
+check(len(g.inv) == 4 and "Read the cells again" in end_ and any("another" in t for t in g.tabs["src"].values()), f"moving: stops at an item that isn't the one it read ({len(g.inv)}, {end_!r})")
+# the pause key works on the run that is going, whatever page is open: with the Dashboard open it did nothing
+a._active_runner = sv_stash[8]
+sv_get, a.tabs.nametowidget = getattr(a.tabs, "nametowidget", None), lambda x: a.dashboard
+for tab_, name_ in ((a.craft, "craft"), (a.horti, "horti"), (a.essence, "essence")):
+    sv_worker, tab_.worker = tab_.worker, type("Alive", (), {"is_alive": lambda s_: True})()
+    a.pause_event.clear()
+    a.q.put(("hotkey_pause",))
+    a._poll()
+    check(a.pause_event.is_set(), f"pause key during a run of the {name_} page, with the Dashboard open")
+    a.phone_command("resume")
+    check(not a.pause_event.is_set(), f"... and resume from the phone ({name_})")
+    tab_.worker = sv_worker
+a.tabs.nametowidget = sv_get
+st_.after, m.ST.filled_cells, pg.moveTo, m.game_in_focus = sv_stash[:4]
+for k_, v_ in sv_stash[4].items():
+    a.vars[k_].set(v_)
+a.regex_text.typed, a.selected, a.craft.selected = sv_stash[5:8]
+GAME[0], m._real_click = None, None
 print(ok, "checks passed")

@@ -23,13 +23,13 @@
 - Map chaos: the last orb's map is judged before the run stops at its limit; gear left in a selected slot is skipped, never rerolled; Delirium Orb rolls no longer count towards your own Chaos Orb odds.
 - A hit counts as a match when the run stops right after it (budget, orb limit, no Regal Orb). "Own results" count every time the target came up.
 - "Augment, then check" uses no orb on an item that already has two modifiers, and checks that the target is still there afterwards.
-- The stop key works on the number pad and while Shift is held.
+- The stop key works on the number pad and while Shift is held. The pause key, and pause and resume from your phone, work on the run that is going whichever page of the roller is open; with another page open the key did nothing.
 - Horticrafting: "Lifeforce you have" goes down by the craft that ran, also when you picked another one during the run. The Annul / Exalt fix-up reads the item and the orb stack as carefully as the other pages.
 - Essence / Chaos: Chaos spam is now Orb spam: any orb that rerolls the item works, including Eldritch Embers and Ichors for Eldritch implicits and Eldritch Chaos / Exalted Orbs.
-- Unsafe: Factory (Stash tools) fills the inventory from the open stash tab, runs Map chaos or Alteration crafting on the whole inventory, empties the results into a done tab, and repeats until the tab is empty.
+- Unsafe: Factory (Stash tools) fills the inventory from the open stash tab, runs Map chaos or Alteration crafting on what it took, empties the results into a done tab, and repeats until the tab is empty. What is in your inventory at the start (your orbs) stays there. It stops when a run doesn't get to its end, for example when the orbs are gone, or when the done tab is full.
 - Unsafe: Load the map device (Stash tools, or one key on the Hotkeys page) opens the device and puts in the first map and your scarabs from the inventory, then presses Activate if you want.
 - New Stash tools page: reads a stash tab or your inventory by hovering and copying each cell (empty-looking cells are skipped), prices everything (poe.ninja, plus the trade site for rares and uniques if you want), suggests sell / vendor, finds chaos and regal recipe sets, and draws boxes on screen around items you pick or search for.
-- Unsafe (behind the switch): move selected items, every 'vendor' item, or the next recipe set with Ctrl+click.
+- Unsafe (behind the switch): move selected items, every 'vendor' item, or the next recipe set with Ctrl+click. Each item is read again before the click, and it stops at one that isn't the item it read before.
 - Your own odds for every craft: Alteration, Horticrafting and Essence / Chaos runs remember how many tries each target took, and the log shows your real hit rate for it, kept apart for each orb or essence, item base and item level (and enchant on cluster jewels). Clicks that changed nothing, like the last ones when the orbs are gone, don't count.
 - Price check > Your build: paste a Path of Building code or pobb.in link, and price checks show how the item compares with what you wear in that slot (life and resistances).
 - New Search regex page: ready-made stash searches (links, sockets, item level, influence and more) plus your saved map regexes. Pick one and press the paste key in the game to drop it into the search box.

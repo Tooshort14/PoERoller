@@ -941,6 +941,10 @@ class Halted(Exception):
     """Stop was pressed while a run waited or read: it clicks nothing more."""
 
 
+class Ended(Exception):
+    """A clicking loop of the Stash tools page is over before its end. Its text says why."""
+
+
 class Swapped(Exception):
     """The slot holds another item than the one the run read last. text: that item ('' when nothing is there)."""
 
@@ -3727,21 +3731,19 @@ class CraftTab(ttk.Frame):
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- run control ----------
-    def start(self):
-        app = self.app
-        if self.busy() or app.any_busy():
-            return
+    def ready(self):
+        """(settings, target terms, final terms) of a run, after what there is to check and to ask. None when it can't or mustn't start."""
         if not self._check():
-            return
+            return None
         try:
             mode = self.vars["c_mode"].get()
             slots = []
             if mode == "inventory":
                 if not self.selected:
                     messagebox.showinfo("Inventory", "Drag over the slots that hold your items first.")
-                    return
+                    return None
                 for (r_, c_) in sorted(self.selected):
-                    slots.append((f"Slot {r_ + 1},{c_ + 1}", app._slot_xy(r_, c_), (r_, c_)))
+                    slots.append((f"Slot {r_ + 1},{c_ + 1}", self.app._slot_xy(r_, c_), (r_, c_)))
             else:
                 slots.append(("Item", self._pos("c_item"), None))
             cfg = {
@@ -3775,7 +3777,7 @@ class CraftTab(ttk.Frame):
             }
         except (tk.TclError, ValueError):
             messagebox.showerror("Settings", "One of the numeric settings is invalid.")
-            return
+            return None
         terms, _ = parse_terms(self.vars["c_regex"].get(), craft_match_text)
         final, _ = parse_terms(self.vars["c_final_regex"].get(), craft_match_text)
         if cfg["action"] not in CRAFT_FINAL_ACTIONS:
@@ -3789,12 +3791,12 @@ class CraftTab(ttk.Frame):
                     "mode and press Use as final regex (the program needs to know which stat is a "
                     "prefix and which a suffix). Editing the regex by hand removes that. Set both "
                     "pool boxes to 0 to use the plain count instead.")
-                return
+                return None
         if cfg["action"] in ("annul_to", "regal_check", "regal_exalt_check") and not final:
             messagebox.showinfo("Final regex",
                                 "Enter the final regex the finished item should match "
                                 "(all the stats you want).")
-            return
+            return None
         try:
             screen = tuple(pyautogui.size())
             screen = screen if len(screen) == 2 and all(isinstance(x, int) for x in screen) else None
@@ -3803,9 +3805,20 @@ class CraftTab(ttk.Frame):
         errs, warns = validate_craft_setup(cfg, terms, final, screen)
         if errs:
             messagebox.showerror("Check your setup", "\n\n".join(errs))
+            return None
+        # the factory asks before its first batch: a pop-up in every one would take the game's place in front
+        if warns and not self.app._factory and not messagebox.askyesno("Check your setup", "\n\n".join(warns) + "\n\nStart anyway?"):
+            return None
+        return cfg, terms, final
+
+    def start(self):
+        app = self.app
+        if self.busy() or app.any_busy():
             return
-        if warns and not messagebox.askyesno("Check your setup", "\n\n".join(warns) + "\n\nStart anyway?"):
+        got = self.ready()
+        if not got:
             return
+        cfg, terms, final = got
         cfg["have"] = {}
         for k in CRAFT_COUNT_KEYS:
             raw = str(self.vars["c_have_" + ("aug" if k == "augment" else k)].get()).replace(",", "").strip()
@@ -3831,7 +3844,7 @@ class CraftTab(ttk.Frame):
         self.start_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
         self.pause_btn.config(state="normal", text=hk_text("pause"))
-        self._log(f"Starting on {len(slots)} item(s): Alterations until the target matches, then "
+        self._log(f"Starting on {len(cfg['slots'])} item(s): Alterations until the target matches, then "
                   f"{dict(CRAFT_ACTIONS)[cfg['action']].lower()}.", BLUE)
         self.worker = threading.Thread(target=self._run, args=(terms, final, cfg), daemon=True)
         self.worker.start()
@@ -3896,6 +3909,7 @@ class CraftTab(ttk.Frame):
             self.start_btn.config(state="normal")
             self.stop_btn.config(state="disabled")
         elif kind == "done":
+            self.app.batch_end = (msg[2] == "DONE", msg[1])
             hint = CRAFT_WHY.get(msg[2], "")
             self._set_status(msg[2], msg[3], msg[1] + (("\n" + hint) if hint else ""))
             self._log(msg[1], msg[3])
@@ -10883,9 +10897,18 @@ class App(tk.Tk):
                             "settings (without screen positions), the last log lines and the last item read.",
                             parent=self)
 
+    _factory = False          # the Stash tools page is running this page on one batch after another
+    batch_end = None          # how the last run ended, for the factory: (did it get to its end, what it says)
+
     def any_busy(self):
         return bool((self.worker and self.worker.is_alive()) or self.craft.busy()
-                    or self.horti.busy() or self.essence.busy())
+                    or self.horti.busy() or self.essence.busy() or self.stash.busy())
+
+    def _running(self):
+        """The page with something going on, whichever page is open: the pause key and your phone are for that one. None when nothing is."""
+        if self.run_active:
+            return self
+        return next((t for t in (self.craft, self.horti, self.essence, self.stash) if t.busy()), None)
 
     def _active_runner(self):
         try:
@@ -11231,8 +11254,9 @@ class App(tk.Tk):
         elif word == "pause":
             self.notify("Paused from your phone." if self.pause_all() else "Nothing to pause.")
         elif word == "resume":
-            if self.pause_event.is_set():
-                self._active_runner().toggle_pause() if not self.run_active else self.toggle_pause()
+            page = self._running()
+            if page and self.pause_event.is_set():
+                page.toggle_pause()
                 self.notify("Resumed from your phone.")
             else:
                 self.notify("Nothing was paused.")
@@ -11244,20 +11268,12 @@ class App(tk.Tk):
                 self.notify("Nothing is running.")
 
     def pause_all(self):
-        """Pause every run that is going. True if something was paused."""
-        if self.pause_event.is_set():                 # one pause switch is shared by every tab
+        """Pause the run that is going. True if something was paused."""
+        page = self._running()
+        if self.pause_event.is_set() or not page:     # one pause switch is shared by every page
             return False
-        if self.run_active:
-            self.toggle_pause()
-            return True
-        for tab in (getattr(self, "craft", None), getattr(self, "horti", None), getattr(self, "essence", None)):
-            try:
-                if tab is not None and tab.busy():
-                    tab.toggle_pause()
-                    return True
-            except Exception:
-                pass
-        return False
+        page.toggle_pause()
+        return True
 
     def _hud_map(self):
         t = getattr(self, "tracker", None)
@@ -11272,7 +11288,7 @@ class App(tk.Tk):
         """Before a map run: warn when a passing map is worth less than it costs on average."""
         val = _num(self.vars["hit_value"])
         one = getattr(self, "_odds_one", None)
-        if not val or not one or val >= one or getattr(self, "_factory", False):
+        if not val or not one or val >= one or self._factory:
             return True
         loss = one - val
         msg = (f"On average a map that passes costs about {one:,.0f} chaos, and you said one is worth "
@@ -11372,15 +11388,7 @@ class App(tk.Tk):
             messagebox.showerror("Compact view", f"Could not open the compact view: {exc}", parent=self)
 
     def _any_run(self):
-        if self.run_active:
-            return True
-        for t in (getattr(self, "craft", None), getattr(self, "horti", None), getattr(self, "essence", None)):
-            try:
-                if t is not None and t.busy():
-                    return True
-            except Exception:
-                pass
-        return False
+        return self._running() is not None
 
     def _mouse_watch(self):
         """Pauses a run when the cursor is moved by hand and resumes it once the hand has been still."""
@@ -11971,7 +11979,9 @@ class App(tk.Tk):
                 elif kind == "hotkey_start":
                     self._active_runner().start()
                 elif kind == "hotkey_pause":
-                    self._active_runner().toggle_pause()
+                    page = self._running()
+                    if page:
+                        page.toggle_pause()
                 elif kind == "paused":
                     self._on_paused(msg[1])
                 elif kind == "resumed":
@@ -11986,6 +11996,7 @@ class App(tk.Tk):
                     self._set_status("IDLE", MUTED, msg[1])
                     self._log(msg[1], MUTED)
                 elif kind == "inv_done":
+                    self.batch_end = (bool(msg[2]), msg[1])
                     self._set_status("INVENTORY DONE" if msg[2] else "STOPPED", ACCENT, msg[1])
                     self._log(msg[1], ACCENT)
                     self._map_history("INVENTORY DONE" if msg[2] else "STOPPED", msg[1])
@@ -11994,8 +12005,9 @@ class App(tk.Tk):
                     if msg[2]:
                         self.alert(True)
                         self.bell()
-                        self.deiconify()
-                        self.lift()
+                        if not self._factory:             # it goes on in the game, and this window would take its place in front
+                            self.deiconify()
+                            self.lift()
                 elif kind == "status":
                     self._set_status(msg[1], msg[2], msg[3])
                 elif kind == "begin":
@@ -12023,6 +12035,7 @@ class App(tk.Tk):
                     self.deiconify()
                     self.lift()
                 elif kind == "done":
+                    self.batch_end = (False, msg[1])
                     self._set_status("STOPPED" if msg[2] in (MUTED, ACCENT) else "ERROR",
                                      msg[2], msg[1])
                     self._log(msg[1], msg[2])
@@ -20423,7 +20436,7 @@ def quick_copy(app, wait=0.3):
     """Ctrl+Alt+C on whatever is under the mouse; '' after `wait` seconds when nothing is there (empty cell)."""
     if not empty_clipboard():
         return ""
-    press_copy(True)
+    press_copy(True, game_in_focus if app.vars["focus_guard"].get() else None)      # not in another window
     end = time.time() + wait
     while time.time() < end and not app.stop_event.is_set():
         time.sleep(0.025)
@@ -20600,7 +20613,8 @@ class StashTab(ttk.Frame):
         self.unsafe_card, fu = app._card(right, "MOVE ITEMS FOR ME  (UNSAFE)")
         tk.Label(fu, text="Ctrl+clicks items one after another. With the stash open they go to your inventory; with "
                           "a vendor's sell window open they go to the vendor; with the map device open they go into "
-                          "the device. Stops on " + HK_DISPLAY["stop"] + " or with the mouse in a screen corner.",
+                          "the device. Stops on " + HK_DISPLAY["stop"] + " or with the mouse in a screen corner, waits "
+                          "on " + HK_DISPLAY["pause"] + ".",
                  bg=CARD, fg=ORANGE, wraplength=520, justify="left", font=("Segoe UI", 9)).grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(0, 8))
         for i, (text, cmd) in enumerate((("Move selected", lambda: self.move(self._sel_items())),
@@ -20614,9 +20628,10 @@ class StashTab(ttk.Frame):
         # factory
         tk.Label(fu, text="FACTORY", bg=CARD, fg=ORANGE, font=("Segoe UI Semibold", 9)).grid(row=5, column=0,
                                                                                          sticky="w", pady=(14, 4))
-        tk.Label(fu, text="Fills the inventory from the stash tab that is open, runs a tab on the whole inventory, "
-                          "puts the results in the done tab, and repeats until this tab has nothing left. Start "
-                          "with an empty inventory and the stash open.", bg=CARD, fg=MUTED, wraplength=520,
+        tk.Label(fu, text="Fills the inventory from the stash tab that is open, runs the page you pick here on it, "
+                          "puts the results in the done tab, and repeats until this tab has nothing left. The orbs have "
+                          "to be in this tab or in your inventory, where that page looks for them. What is in your "
+                          "inventory at the start stays there.", bg=CARD, fg=MUTED, wraplength=520,
                  justify="left", font=("Segoe UI", 9)).grid(row=6, column=0, columnspan=3, sticky="w")
         fr = tk.Frame(fu, bg=CARD)
         fr.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
@@ -20702,15 +20717,16 @@ class StashTab(ttk.Frame):
     # ----- reading -----
     def scan(self):
         a = self.app
-        if a.run_active or a.any_busy() or getattr(self, "_busy", False):
+        if a.run_active or a.any_busy():
             return
         try:
             cen, size, (first, last) = self.cell_grid()
         except (ValueError, tk.TclError):
             self.scan_note.config(text="Set the first and last cell first.", foreground=RED)
             return
-        self._busy = True
+        self._busy, self._note = True, self.scan_note
         a.stop_event.clear()
+        a.pause_event.clear()
         a.overlay.close_pops()
         self.scan_btn.config(state="disabled")
         trade = bool(a.vars["st_trade"].get())
@@ -20737,6 +20753,8 @@ class StashTab(ttk.Frame):
                     only = ST.filled_cells(img, cen, (box[0], box[1]), size)
                 todo = [k for k in sorted(cen) if only is None or k in only]
                 for n, key in enumerate(todo, 1):
+                    while a.pause_event.is_set() and not a.stop_event.is_set():
+                        time.sleep(0.05)
                     if a.stop_event.is_set():
                         break
                     if a.vars["focus_guard"].get() and not game_in_focus():
@@ -20881,41 +20899,118 @@ class StashTab(ttk.Frame):
             return
         self._show_items(self._by_idx(sets[0]), ACCENT, f"{kind} set: {len(sets[0])} items")
 
-    # ----- moving (unsafe) -----
-    def move(self, items):
+    # ----- clicking (unsafe): every loop below runs in _work and clicks with _click -----
+    _busy, _starting, _note = False, False, None
+
+    def busy(self):
+        return self._busy and not self._starting
+
+    def toggle_pause(self):
+        ev = self.app.pause_event
+        (ev.clear if ev.is_set() else ev.set)()
+        if self._note is not None:
+            self._note.config(text=f"Paused. {hk_text('resume')}" if ev.is_set() else "Going on.", foreground=ACCENT)
+
+    def _work(self, note, loop, tell=""):
+        """Runs loop(say) in a thread once the game is in front. It returns what it did, or raises Ended. tell: also as a phone message.
+        False when something else is going on."""
         a = self.app
-        if not a.vars["unsafe_on"].get() or not items or getattr(self, "_busy", False):
-            return
-        self._busy = True
+        if not a.vars["unsafe_on"].get() or a.run_active or a.any_busy():
+            return False
+        self._busy, self._note = True, note
         a.stop_event.clear()
-        cen, _size, _fl = self.cell_grid()
-        n_items = len(items)
-        self.move_note.config(text=f"Moving {n_items} item(s) in 3 seconds: click into the game.", foreground=ACCENT)
+        a.pause_event.clear()
+        dry, dry_text = a.dry_begin(), "Dry run finished: nothing was clicked."
+
+        def say(text, color=ACCENT):
+            self.after(0, lambda: note.config(text=text, foreground=color))
 
         def work():
-            moved = 0
-            time.sleep(3)
+            color = RED
             try:
-                for it in items:
-                    if a.stop_event.is_set() or (a.vars["focus_guard"].get() and not game_in_focus()):
-                        break
-                    x, y = cen[it["first"]]
-                    pyautogui.moveTo(x, y)
-                    a._sleep(0.05)
-                    pyautogui.keyDown("ctrl")
-                    try:
-                        _guarded_click()
-                    finally:
-                        pyautogui.keyUp("ctrl")
-                    moved += 1
-                    a._sleep(random.uniform(0.12, 0.18))
+                if not wait_for_game(a, say):
+                    raise Ended("Path of Exile is not the active window, so nothing was clicked.")
+                text, color = loop(say), GREEN
+                if dry:
+                    text = dry_text
+            except Ended as e:
+                text = dry_text if dry and DRY["hit"] else str(e)
+            except pyautogui.FailSafeException:
+                text = "Stopped: the mouse is in a screen corner."
             except Exception as e:
-                msg = f"Stopped: {e}"
-                self.after(0, lambda m=msg: self.move_note.config(text=m, foreground=RED))
-            done = f"Moved {moved} of {n_items}." + ("" if moved == n_items else " (stopped)")
-            self.after(0, lambda: self.move_note.config(text=done, foreground=GREEN))
+                text = f"Stopped: {e}"
+            say(text, color)
+            if tell:
+                a.notify(f"{tell}: {text}")
             self.after(0, self._done)
         threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def _still(self):
+        """Ended when the loop was stopped, or when another window is in front: that one gets no click."""
+        a = self.app
+        if a.stop_event.is_set():
+            raise Ended("Stopped.")
+        if a.vars["focus_guard"].get() and not game_in_focus():
+            raise Ended("Stopped: Path of Exile is not the active window any more.")
+
+    def _hover(self, xy):
+        """The mouse on a spot. Waits while paused, and goes there again after it: you may have moved the mouse."""
+        a = self.app
+        while True:
+            while a.pause_event.is_set() and not a.stop_event.is_set():
+                time.sleep(0.05)
+            self._still()
+            pyautogui.moveTo(*xy)
+            a._sleep(0.06)
+            if not a.pause_event.is_set():
+                return self._still()
+
+    def _click(self, xy, key=None):
+        self._hover(xy)
+        try:
+            if key:
+                pyautogui.keyDown(key)
+                time.sleep(0.05)
+            self._still()
+            pyautogui.click()
+            if key:
+                time.sleep(0.05)
+        finally:                              # also when the mouse is in the abort corner
+            if key:
+                key_up(key)
+        self.app._sleep(random.uniform(0.12, 0.18))
+
+    def _filled(self, cen):
+        """The cells with something in them, from a picture. The mouse has to be off the cells: an item's tooltip hides others."""
+        size = ST.cell_size(cen[min(cen)], cen[max(cen)], max(c for _r, c in cen) + 1, max(r for r, _c in cen) + 1)
+        reg = self._region(cen, size)
+        self.app._sleep(0.3)
+        return ST.filled_cells(pyautogui.screenshot(region=reg), cen, reg[:2], size)
+
+    def _inventory(self):
+        v = self.app.vars
+        first, last = ((int(v["inv_x" + n].get()), int(v["inv_y" + n].get())) for n in "12")
+        if not slot_spacing(first, last, 12, 5)[2]:
+            raise ValueError("The inventory positions look wrong (uneven spacing). Set the First and Last slot on the Map chaos page again.")
+        return ST.grid_centers(first, last, 12, 5)
+
+    def move(self, items):
+        if not items:
+            return
+        cen = self.cell_grid()[0]
+
+        def loop(say):
+            for n, it in enumerate(items):
+                say(f"Moving item {n + 1} of {len(items)}...")
+                self._hover(cen[it["first"]])
+                if quick_copy(self.app) != it["text"]:
+                    self._still()
+                    raise Ended(f"Stopped after {n} of {len(items)}: row {it['first'][0] + 1}, column {it['first'][1] + 1} doesn't hold the item "
+                                "that was read. Read the cells again.")
+                self._click(cen[it["first"]], "ctrl")
+            return f"Moved {plural(len(items), 'item')}."
+        self._work(self.move_note, loop)
 
     def move_set(self, kind):
         sets = self.sets.get(kind) or []
@@ -20925,140 +21020,139 @@ class StashTab(ttk.Frame):
         items = self._by_idx(sets.pop(0))
         self.move(items)
 
-    # ----- factory (unsafe): refill the inventory from this tab, run a tab, empty it into the done tab -----
-    def _ctrl_click(self, x, y):
-        pyautogui.moveTo(x, y)
-        self.app._sleep(0.05)
-        pyautogui.keyDown("ctrl")
-        try:
-            _guarded_click()
-        finally:
-            pyautogui.keyUp("ctrl")
-        self.app._sleep(random.uniform(0.12, 0.18))
-
-    def _ok(self):
-        a = self.app
-        return not a.stop_event.is_set() and (not a.vars["focus_guard"].get() or game_in_focus())
-
+    # ----- factory (unsafe): refill the inventory from this tab, run a page on it, empty it into the done tab -----
     def factory(self):
         a = self.app
-        if not a.vars["unsafe_on"].get() or getattr(self, "_busy", False) or a.run_active or a.any_busy():
-            return
         v = a.vars
-        try:
-            src = (int(v["fa_src_x"].get()), int(v["fa_src_y"].get()))
-            dst = (int(v["fa_dst_x"].get()), int(v["fa_dst_y"].get()))
-            inv1 = (int(v["inv_x1"].get()), int(v["inv_y1"].get()))
-            inv2 = (int(v["inv_x2"].get()), int(v["inv_y2"].get()))
-        except (ValueError, tk.TclError):
-            self.fa_note.config(text="Set both tab positions first.", foreground=RED)
+        if not v["unsafe_on"].get() or a.run_active or a.any_busy():
             return
-        if not all(src) or not all(dst):
-            self.fa_note.config(text="Pick this tab's and the done tab's name (the tab buttons) first.",
-                                foreground=RED)
+        try:
+            src, dst = ((int(v[f"fa_{k}_x"].get()), int(v[f"fa_{k}_y"].get())) for k in ("src", "dst"))
+            inv, (cols, rows) = self._inventory(), ST.GRIDS.get(v["st_grid"].get(), (12, 12))
+            if not all(src) or not all(dst):
+                raise ValueError("Pick this tab's and the done tab's name (the tab buttons) first.")
+            if rows == 5:
+                raise ValueError('The factory takes items out of a stash tab: set "Read" to the size of the tab, not to the inventory.')
+            if not slot_spacing(*self.cell_grid()[2], cols, rows)[2]:
+                raise ValueError("Set the first and last cell of the tab first.")
+        except (ValueError, tk.TclError) as e:
+            self.fa_note.config(text=str(e), foreground=RED)
             return
         kind = v["fa_kind"].get()
-        inv = ST.grid_centers(inv1, inv2, 12, 5)
-        self._busy = True
-        a.stop_event.clear()
+        maps = kind == "Map chaos"
+        page, own = (a, ("mode", "use_selection")) if maps else (a.craft, ("c_mode",))
+        was, picked = {k: v[k].get() for k in own}, set(page.selected)
+
+        def back():
+            """The page has your own settings again."""
+            a._factory = False
+            for k, x in was.items():
+                v[k].set(x)
+            page.selected = picked
+            page._reset_grid() if maps else page._repaint_all()
+            a._save_config(quiet=True)                # every batch saved the ones above
+        v[own[0]].set("inventory")
+        if maps:
+            v["use_selection"].set(True)
+        page.selected = set(inv)
+        target = lambda: a._check_regex() and parse_terms(a.regex_text.get("1.0", "end"))[0]
+        if not (target() and a._value_ok() if maps else page.ready()):          # what the page asks, it asks now: you are at the roller
+            back()
+            self.fa_note.config(text=f"Not started: see the {kind} page.", foreground=RED)
+            return
         a._factory = True
-        self.fa_note.config(text="Factory: click into the game now; it starts in 3 seconds.", foreground=ACCENT)
 
-        def say(t, col=ACCENT):
-            self.after(0, lambda: self.fa_note.config(text=t, foreground=col))
-
-        def run_on_ui(fn):
-            box = {}
-            self.after(0, lambda: box.setdefault("r", fn()))
-            while "r" not in box and not a.stop_event.is_set():
-                time.sleep(0.05)
-            return box.get("r")
-
-        def work():
+        def loop(say):
             batches = 0
+            so_far = lambda: f"{batches} batch{'' if batches == 1 else 'es'}"
             try:
-                time.sleep(3)
-                while self._ok():
-                    # 1. read what is left in this tab
+                self._click(src)
+                a._sleep(0.6)
+                mine = self._filled(inv)              # your own things, orbs for example: they stay where they are
+                while True:
                     say(f"Batch {batches + 1}: reading the tab...")
-                    cen, size, _fl = self.cell_grid()
-                    img = pyautogui.screenshot(region=self._region(cen, size))
-                    filled = ST.filled_cells(img, cen, self._region(cen, size)[:2], size)
-                    want = []
-                    for key in sorted(filled):
-                        if not self._ok():
-                            break
-                        pyautogui.moveTo(*cen[key])
-                        a._sleep(0.05)
-                        t = quick_copy(a)
-                        it = TR.parse_item(t)
-                        if not it:
-                            continue
-                        if kind == "Map chaos" and it["cls"] != "Maps":
-                            continue
-                        if kind == "Alteration crafting" and it["rarity"] not in ("Magic", "Normal"):
-                            continue
-                        want.append(key)
-                        if len(want) >= 60:
-                            break
-                    if not want or not self._ok():
-                        break
-                    # 2. into the inventory
-                    say(f"Batch {batches + 1}: moving {len(want)} items to the inventory...")
-                    for key in want:
-                        if not self._ok():
-                            break
-                        self._ctrl_click(*cen[key])
-                    if not self._ok():
-                        break
-                    # 3. run the tab on the whole inventory
-                    say(f"Batch {batches + 1}: {kind} running...")
-                    if kind == "Map chaos":
-                        def go():
-                            v["mode"].set("inventory")
-                            a.selected = set(a.cells)
-                            v["use_selection"].set(True)
-                            a.start()
-                            return True
-                        run_on_ui(go)
-                        time.sleep(1.0)
-                        while (a.run_active or a.worker and a.worker.is_alive()) and not a.stop_event.is_set():
-                            time.sleep(0.5)
-                    else:
-                        def go():
-                            v["c_mode"].set("inventory")
-                            a.craft.selected = {(r, c) for r in range(5) for c in range(12)}
-                            a.craft.start()
-                            return True
-                        run_on_ui(go)
-                        time.sleep(1.0)
-                        while a.craft.busy() and not a.stop_event.is_set():
-                            time.sleep(0.5)
-                    if not self._ok():
-                        break
-                    # 4. empty the inventory into the done tab, come back
+                    want = self._next_items(maps, 60 - len(mine))
+                    if not want:
+                        return f"{so_far()} done, nothing left in the tab."
+                    if DRY["on"]:
+                        return ""                     # without real clicks nothing arrives in the inventory
+                    say(f"Batch {batches + 1}: moving {plural(len(want), 'item')} to the inventory...")
+                    for xy in want:
+                        self._click(xy, "ctrl")
+                    self._hover(src)
+                    new = self._filled(inv) - mine
+                    if not new:
+                        raise Ended("Stopped: no item arrived in the inventory.")
+                    if not maps:                      # one cell of each item: a big one would be crafted once for every cell
+                        texts = {}
+                        for k in sorted(new):
+                            self._hover(inv[k])
+                            texts[k] = quick_copy(a)
+                        new = {it["first"] for it in ST.group_items(texts)} or new
+                    say(f"Batch {batches + 1}: {kind} is running...")
+                    finished, text = self._run_page(page, new)
+                    if not finished:
+                        raise Ended(f"The factory stopped after {so_far()}, the items are in your inventory: {text}")
                     say(f"Batch {batches + 1}: moving the results to the done tab...")
-                    pyautogui.moveTo(*dst)
-                    a._sleep(0.1)
-                    _guarded_click()
+                    self._click(dst)
                     a._sleep(0.6)
-                    for key in sorted(inv):
-                        if not self._ok():
-                            break
-                        self._ctrl_click(*inv[key])
-                    pyautogui.moveTo(*src)
-                    a._sleep(0.1)
-                    _guarded_click()
+                    for k in sorted(self._filled(inv) - mine):
+                        self._click(inv[k], "ctrl")
+                    self._hover(dst)
+                    left = self._filled(inv) - mine
+                    if left:
+                        raise Ended(f"Stopped: {plural(len(left), 'inventory cell')} didn't empty. Is the done tab full?")
+                    self._click(src)
                     a._sleep(0.6)
                     batches += 1
-            except Exception as e:
-                say(f"Factory stopped: {e}", RED)
-            else:
-                say(f"Factory done: {batches} batch(es)." + (" (stopped)" if a.stop_event.is_set() else ""), GREEN)
-            a._factory = False
-            self.after(0, self._done)
-            a.notify(f"Factory finished: {batches} batch(es) of {kind}.")
-        threading.Thread(target=work, daemon=True).start()
+            finally:
+                self.after(0, back)
+        if not self._work(self.fa_note, loop, "Factory"):
+            back()
+
+    def _next_items(self, maps, room):
+        """Where the next items are that the factory can use from the open tab: as many as fit into `room` inventory cells."""
+        cen, out, covered = self.cell_grid()[0], [], set()
+        for key in sorted(self._filled(cen)):
+            if key in covered:
+                continue
+            self._hover(cen[key])
+            text = quick_copy(self.app)
+            it = TR.parse_item(text)
+            if not it or (it["cls"] != "Maps" if maps else not is_gear(text) or it["rarity"] not in ("Magic", "Normal")):
+                continue
+            w, h = ST.item_size(text)
+            if w * h > room:
+                break
+            room -= w * h
+            covered |= {(key[0] + r, key[1] + c) for r in range(h) for c in range(w)}
+            out.append(cen[key])
+        return out
+
+    def _run_page(self, page, cells):
+        """(did it get to the end, what it says) of a run of the Map chaos or Alteration page on these inventory cells."""
+        a, box = self.app, {}
+
+        def go():
+            a.batch_end, was = None, page.worker
+            if not a.stop_event.is_set():
+                page.selected, self._starting = set(cells), True          # this start is ours: the page mustn't see us as busy
+                try:
+                    page.start()
+                finally:
+                    self._starting = False
+            box["on"] = page.worker is not was
+        self.after(0, go)
+        while "on" not in box:
+            time.sleep(0.05)
+        if not box["on"]:
+            return False, "stopped." if a.stop_event.is_set() else "the run didn't start (its page says why)."
+        while page.worker.is_alive():
+            time.sleep(0.1)
+        end = time.time() + 5                 # its last message comes over the window
+        while a.batch_end is None and time.time() < end:
+            time.sleep(0.05)
+        return a.batch_end or (False, "the run ended without a word.")
 
     @staticmethod
     def _region(cen, size):
@@ -21071,67 +21165,44 @@ class StashTab(ttk.Frame):
     def load_device(self):
         """Open the map device, Ctrl+click the first map and up to N scarabs from the inventory into it, and
         optionally press Activate."""
-        a = self.app
-        if not a.vars["unsafe_on"].get() or getattr(self, "_busy", False) or a.run_active or a.any_busy():
-            return
-        v = a.vars
+        v = self.app.vars
         try:
-            dev = (int(v["md_x"].get()), int(v["md_y"].get()))
-            act = (int(v["md_ax"].get()), int(v["md_ay"].get()))
-            inv = ST.grid_centers((int(v["inv_x1"].get()), int(v["inv_y1"].get())),
-                                  (int(v["inv_x2"].get()), int(v["inv_y2"].get())), 12, 5)
+            dev, act = ((int(v[k + "x"].get()), int(v[k + "y"].get())) for k in ("md_", "md_a"))
+            inv = self._inventory()
             n_sc = max(0, min(5, int(v["md_scarabs"].get() or 0)))
-        except (ValueError, tk.TclError):
+            if not all(dev):
+                raise ValueError("Pick the map device first.")
+        except (ValueError, tk.TclError) as e:
+            self.md_note.config(text=str(e), foreground=RED)
             return
-        if not all(dev):
-            self.md_note.config(text="Pick the map device first.", foreground=RED)
-            return
-        self._busy = True
-        a.stop_event.clear()
+        activate = bool(v["md_activate"].get()) and all(act)
 
-        def say(t, col=ACCENT):
-            self.after(0, lambda: self.md_note.config(text=t, foreground=col))
-
-        def work():
-            try:
-                size = ST.cell_size(inv[(0, 0)], inv[(4, 11)], 12, 5)
-                reg = self._region(inv, size)
-                filled = ST.filled_cells(pyautogui.screenshot(region=reg), inv, reg[:2], size)
-                mp, scar = None, []
-                for key in sorted(filled, key=lambda k: (k[1], k[0])):
-                    if not self._ok() or (mp and len(scar) >= n_sc):
-                        break
-                    pyautogui.moveTo(*inv[key])
-                    a._sleep(0.05)
-                    it = TR.parse_item(quick_copy(a))
-                    if not it:
-                        continue
-                    if it["cls"] == "Maps" and mp is None:
-                        mp = key
-                    elif "Scarab" in (it.get("base") or "") and len(scar) < n_sc:
-                        scar.append(key)
-                if mp is None:
-                    say("No map in the inventory.", RED)
-                    return
-                pyautogui.moveTo(*dev)
-                a._sleep(0.1)
-                _guarded_click()
-                a._sleep(0.7)
-                for key in [mp] + scar:
-                    if not self._ok():
-                        return
-                    self._ctrl_click(*inv[key])
-                if v["md_activate"].get() and all(act) and self._ok():
-                    pyautogui.moveTo(*act)
-                    a._sleep(0.15)
-                    _guarded_click()
-                say(f"Loaded a map and {len(scar)} scarab(s).", GREEN)
-            except Exception as e:
-                say(f"Stopped: {e}", RED)
-            finally:
-                self.after(0, self._done)
-        threading.Thread(target=work, daemon=True).start()
-
+        def loop(say):
+            say("Looking for a map and scarabs...")
+            self._hover(dev)
+            mp, scar = None, []
+            for key in sorted(self._filled(inv), key=lambda k: (k[1], k[0])):
+                if mp and len(scar) >= n_sc:
+                    break
+                self._hover(inv[key])
+                it = TR.parse_item(quick_copy(self.app))
+                if not it:
+                    continue
+                if it["cls"] == "Maps" and mp is None:
+                    mp = key
+                elif "Scarab" in (it.get("base") or "") and len(scar) < n_sc:
+                    scar.append(key)
+            if mp is None:
+                self._still()
+                raise Ended("No map in the inventory.")
+            self._click(dev)
+            self.app._sleep(0.7)
+            for key in [mp] + scar:
+                self._click(inv[key], "ctrl")
+            if activate:
+                self._click(act)
+            return f"Loaded a map and {plural(len(scar), 'scarab')}."
+        self._work(self.md_note, loop)
 
 
 class HotkeysTab(ttk.Frame):
