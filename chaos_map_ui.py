@@ -101,148 +101,43 @@ if _real_moveTo is not None:
     pyautogui.moveTo = _tracked_moveTo
 pyautogui.click = _tracked_click
 
-APP_VERSION = "1.3.8"
+APP_VERSION = "1.4.0"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-07b"
+WHATS_NEW_ID = "2026-12-23"
 WHATS_NEW = [
-    ("Map tools", [
-        "Map Regex Builder: Estimated chaos to roll. Pick a map tier (T1 to T17, or T16 Originator) and mark mods "
-        "Want or Avoid, or type stat minimums, and it estimates the odds per reroll and the chaos it takes. "
-        "Leave All tiers to see every tier at once. Tick Show estimate to turn it on. It is an estimate from game "
-        "data (version 3.30.0.6).",
-        "Map Regex Builder: the tier dropdown hides modifiers that cannot roll on that tier, and Tier 17 "
-        "modifiers show in purple.",
-        "Map Regex Builder: new option Any ONE of these minimums is enough (OR), for example 120% currency OR "
-        "140% rarity.",
-        "Map chaos tab: Wanted mods, at least N prefixes / N suffixes (Either or Both). The Roller counts how many "
-        "of the mods you marked Want in the Regex builder each map has, which a stash regex cannot do. Reads maps "
-        "with Ctrl+Alt+C.",
-        "Map Regex Builder: a Selected modifiers side window lists every mod you marked Want or Avoid, live.",
-        "Map Regex Builder: a new Currency / more column shows each modifier's more-currency, maps, scarabs or threads bonus.",
-        "Map Regex Builder: the category dropdown now has Highest currency, Highest atlas drops, Highest rarity and "
-        "Highest pack size, which list only the modifiers with the biggest bonus.",
-        "Map chaos tab: Needs at least N open prefixes / N open suffixes. Counts open slots (3 minus the affixes "
-        "on the map) while rolling, so it works in the Roller only (not in the stash search box). It reads maps "
-        "with Ctrl+Alt+C.",
-    ]),
-    ("Find: locate orbs on screen", [
-        "Every Pick now has a Find menu beside it: In inventory or In stash. The app remembers what the orb looked "
-        "like when you Picked it and finds it for you, so you do not have to hover and Pick again.",
-        "Works for Annulment and Exalted backup stacks too (stacks 2 and 3 reuse the first stack's look).",
-        "Settings > Finding orbs on screen: choose your stash tab type (Currency, Quad or Normal).",
-        "Pick an orb once first; Pick always still works. Find suits orbs and other items whose art never changes.",
-        "The window turns invisible for a few seconds while it searches, then comes back in front.",
+    ("Do this first", [
+        "Make your Alteration target regex again. \"Shorten names\" made short pieces that other modifiers have too, for "
+        "about 1 in 4 stats, so a run could stop on the wrong item. Pieces are checked against every modifier of the item "
+        "type now, and Start asks when your regex still has such a piece.",
     ]),
     ("Fixes", [
-        "Mod lists no longer show raw game markup like [Key|Shown].",
-        "Alteration tab: the saved-craft buttons are tidier.",
+        "Find works again in the downloaded app. A part it needs was missing, so it kept asking to Pick the orb first.",
+        "Alteration page: when the click for the next orb of a finished item misses, the run stops and leaves the item to "
+        "you. \"Regal, then check\" could scour it.",
+        "Clicks that did nothing no longer count as used orbs or lifeforce when a run ends because the item stopped changing.",
+        "The odds for Alterations use the modifier weights of game version 3.30. Many weapon and shield odds were off by 10 "
+        "to 50%. Recombinator odds follow the rule of patch 3.30.0e. All odds, costs and prices are estimates.",
     ]),
-    ("Safety and testing (Settings)", [
-        "Dry run: the program moves the mouse and reads items but never clicks. Use it to check a setup first.",
-        "First-run checklist, Stop when spent (a chaos or divine budget), and Copy bug report.",
-        "Test positions now also reads the item back, and every run ends with a session summary and its cost.",
+    ("Rolling and crafting", [
+        "The orb stays in your hand: the roller holds Shift, and every further orb is one click on the item, about a third "
+        "faster. While it runs, pause before you click anything yourself: your click would use the orb.",
+        "Orb stacks are read before the first click, and the item is read again after every pause. An empty stack or an "
+        "item it can't read stops the run.",
+        "Chaos spam is now Orb spam: any orb that rerolls the item works, Eldritch Embers and Ichors too.",
+        "Your own hit rates for every craft, next to the calculated odds.",
     ]),
-    ("Craft planner tab", [
-        "New Craft planner tab: type your wanted stats as a regex (or take the Horticrafting / Essence regex) and it "
-        "tells you the cheapest way to get them: a fossil resonator combination, a Horticrafting craft, an "
-        "essence, or fracturing one stat first, with prices from poe.ninja.",
-        "Paste a screenshot of your item (Ctrl+V), open a picture or paste copied item text, and the plan starts "
-        "from that item. A fractured mod on it is kept.",
-        "Pick a fractured mod the item already has (veiled jewel mods included) so the plan does not fracture it again.",
-        "Annul / Exalt fix-up: shows the odds and cost with and without fixing near-misses with Annulment and Exalted orbs.",
-        "Regex terms match affix names as well as stat text, like the other tabs. The Result box scrolls.",
-        "The Odds, Cost & regex... buttons on the Horticrafting and Essence tabs are easier to spot.",
+    ("New pages", [
+        "Build crafter: load a Path of Building code or pobb.in link and see the tier of every modifier. \"Plan this item\" "
+        "hands it to the Craft planner, which has a tier floor for every stat now.",
+        "Price check: hover an item in the game and press F7. Things that trade in bulk show the price for one and for "
+        "the stack. Also new: Profit finder and Flip finder.",
+        "Map tracker: time, deaths, maps per hour and profit per strategy, from the game's own log file.",
+        "Stash tools: read and price a tab, find recipe sets, and show items on screen.",
+        "Hotkeys for chat commands, ready-made stash searches, profiles per character, and phone control.",
     ]),
-    ("Fractured items and best base", [
-        "Horticrafting and Essence odds windows: pick the Fractured mod on your item. It stays through every craft, "
-        "takes up one prefix or suffix slot and blocks its own group, so the odds, the per-stat Odds column and Compare "
-        "crafts all change to match. It counts as met if it is one of your Want stats.",
-        "Jewels and Abyss Jewels can also pick a veiled mod as the fractured mod (veiled mods cannot be crafted).",
-        "Best base... ranks every base of the item type for your stats (and the fractured mod), best first.",
-        "Fracture cost... shows what your stats cost by plain crafting, against fracturing one of them first "
-        "(Fracturing Orb price fetched from poe.ninja) or buying a base that is already fractured, with chaos and "
-        "divine totals for every stat you want.",
-        "Fracture cost... also has Price check on trade site: opens the official trade search with your wanted "
-        "stats as fractured, matching at least 1 (or the number you set), cheapest first.",
-    ]),
-    ("Odds windows", [
-        "Click the Odds or Modifier header to sort. Save and load Want / Avoid / Have presets per item type.",
-        "Compare crafts ranks every craft (Horticrafting) or every matching essence for your stats, cheapest first.",
-        "Prices refresh when the window opens, and the League box lists poe.ninja's leagues.",
-    ]),
-    ("Map chaos and Alteration tabs", [
-        "Map chaos: Chaos in stash, and a Matched maps list (click one to find its slot).",
-        "Alteration: fewer boxes on screen (Show all positions brings them back), a Limits card with In stash, "
-        "Quick recipes, a Finished items list, and a worst-case cost line.",
-    ]),
-    ("Essence odds window and prices", [
-        "Pick the item type first. The Craft list then shows only the essences that work on it. Hover an essence "
-        "to see the modifier it guarantees.",
-        "Search the Craft list by essence name (zeal) or by what it gives on your item type (attack speed on a "
-        "Two Hand Sword). The list narrows as you type.",
-        "Horticrafting odds now has Fetch prices for lifeforce (poe.ninja).",
-        "Essence and lifeforce prices can be entered per divine as well as in chaos. Costs also show the total "
-        "in divines once you fill in what a Divine is worth.",
-    ]),
-    ("Annul / Exalt fix-up (Horticrafting and Essence tabs)", [
-        "Annul and Exalt orbs can come from up to three inventory stacks each: Pick the extra stacks and the run "
-        "moves to the next one when a stack runs out (the item stops changing).",
-        "Optional. When the item has your wanted mods but too many, Annul it down to only those mods; if an "
-        "Annulment removes a wanted mod the run starts over. The log shows the chance of surviving.",
-        "Set a required prefix / suffix split (e.g. 2 prefix 1 suffix on a cluster jewel) and the number of "
-        "mods to keep. If one wanted mod is missing and a slot is open it can Exalt, up to your limit.",
-    ]),
-    ("Horticrafting and essence odds", [
-        "Odds now use the current game data (3.30). The old data was from 2022 and was missing newer mods.",
-        "Cluster jewel notables each show their own name (they all read the same before), and suffix "
-        "notables are no longer merged into one.",
-        "Cost breakdowns show a TOTAL expected cost and update as soon as prices are fetched or typed.",
-    ]),
-    ("Only stats that can roll", [
-        "The Item Regex Editor now hides stats that can never roll on the chosen item (and base type or "
-        "cluster enchant). Untick \"Hide stats that can't roll\" to see them. Jewels, flasks and abyss "
-        "jewels are only partly covered by the weight data, so nothing is hidden there.",
-        "The essence odds window only offers Deafening essences and, for each, only the item types it works on.",
-    ]),
-    ("Settings tab and searchable lists", [
-        "New Settings tab: rebind the Start, Stop and Pause keys.",
-        "Every search box matches all the words you type in any order, so \"max life\" finds \"increased maximum Life\". The craft and essence lists can be searched by typing. Clicking a stat in an odds window updates the "
-        "regex, and price fetching uses poe.ninja's current endpoints.",
-    ]),
-    ("Horticrafting (new tab)", [
-        "Repeats a Horticrafting Station craft until the item in the station matches your regex.",
-        "Set the station item slot and the craft button, set the craft up by hand, press the Start key (F9 by default).",
-        "Stops on a match, at your max crafts, or when the item stops changing (out of lifeforce / uses).",
-        "New Essence crafting tab: essence, check the regex, repeat. Deafening essences reroll a Rare directly; "
-        "lower tiers are Scoured between tries (Auto reads the essence to decide). Its odds and cost "
-        "window gives expected essences and Scourings and the chaos cost (type prices or fetch them).",
-        "Pick any of the 73 station crafts: the tab shows its lifeforce cost and totals what a run used.",
-        "Odds and cost window: chance per craft, expected crafts and lifeforce / chaos cost for tag reforges, "
-        "more / less likely, add-and-remove and influenced reforges on every item type, including jewels and "
-        "cluster jewels (per enchant). Paste an item to mark what it has now.",
-    ]),
-    ("Alteration crafting", [
-        "Crafting odds window: how many Alterations / Augments for your stats, the item level you need, "
-        "and the cost in chaos. Prices can be typed (orbs per chaos or chaos each) or fetched with one button.",
-        "Cluster jewels: T1 to T4 tick boxes, and a T3 / T4 column for stats that have them.",
-        "Click a stat, then tick its own tiers under 'This stat only' (T1 on the must-have, T1-T3 on the rest).",
-        "'Land this stat with Regal / Exalt' leaves a stat out of the Alteration target and adds a full-craft "
-        "estimate (Alterations, then Regal + Exalt, scour and restart) to the odds window.",
-        "Smart augment: separate rules for 'one of my prefix + suffix is showing' and 'my one stat is on the open side'.",
-        "Settle for at least N of the final stats, or at least N prefixes and M suffixes.",
-        "Paste item: copy an item in game, press Paste item and its stats are ticked for you.",
-    ]),
-    ("Running", [
-        "Orb check: before a run, each orb you will use is read and the program stops if a position is on "
-        "the wrong orb or warns if a stack is small.",
-        "Prepare the item: Normal items get a Transmutation, Rare items are Scoured then Transmuted.",
-        "Whole-inventory mode on the crafting tab, a focus guard, and a sound / taskbar flash when done.",
-        "Run history now shows totals, orbs per hit, time per hit and chaos spent.",
-    ]),
-    ("Settings", [
-        "Export settings / Import settings (Settings tab) share your presets and options with a friend. "
-        "Importing asks whether to include screen positions.",
-        "Hover the (i) icons for what each option does.",
+    ("Unsafe features (off by default)", [
+        "Settings > Unsafe features turns on the long click chains: the factory (crafts a whole stash tab), moving items, "
+        "and loading the map device. They are the most likely thing to get an account banned. Your own risk.",
     ]),
 ]
 GITHUB_REPO = "Tooshort14/PoERoller"

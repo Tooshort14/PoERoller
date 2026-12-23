@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - Keep the orb in hand (Map chaos, Alteration, Orb spam): the roller holds Shift, so the orb stays on the cursor and every further orb is one click on the item. That is about a third faster. With an Alteration in hand it uses an Orb of Augmentation with Alt + click. Both are on and have a tick box. While it runs, pause before you click anything yourself: your click would use the orb.
 - **Find works again in the downloaded app.** The library it takes pictures of the screen with (Pillow) was missing in the exe, and with Python 3.12 or newer, so "Find" kept asking to Pick the orb first, also after you had.

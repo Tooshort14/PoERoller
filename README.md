@@ -1,22 +1,23 @@
 # PoE Roller
 
 A Windows desktop tool for **Path of Exile 1** that repeats crafts until the item matches the regex you
-choose. Tabs: **Map chaos** (rolls rare maps with Chaos Orbs, a whole inventory at a time),
-**Alteration crafting**, **Horticrafting**, **Essence crafting**, **Craft planner** (works out the cheapest way to get the stats you want) and **Settings** (rebind the Start,
-Stop and Pause keys and the options shared by every tab). It includes a map regex builder, an item
-regex editor and odds / cost calculators.
+choose. Pages: **Map chaos** (rolls rare maps with Chaos Orbs, a whole inventory at a time), **Alteration crafting**,
+**Horticrafting**, **Essence / Chaos**, **Build crafter** (the tiers of a Path of Building build), **Craft planner** (works
+out the cheapest way to get the stats you want), **Recombinator**, **Price check**, **Profit finder**, **Flip finder**,
+**Map tracker**, **Stash tools** and **Settings** (the Start, Stop and Pause keys and the options every page shares). It
+includes a map regex builder, an item regex editor and odds / cost calculators.
 
-> **Beta (v1.2.1): please report bugs.** The Craft planner, Horticrafting, Essence, Annul/Exalt fix-up, Settings and
-> odds windows are new and have not been checked against many real crafts. Odds are estimates from the
-> game data (3.30) and Craft of Exile's model. Try a few items first, and open an issue with what you
-> did, what you expected and the log (Copy log) if something looks wrong.
+> **Beta: please report bugs.** Odds, costs and prices are estimates, from the game data (3.30), Craft of Exile's model,
+> poe.ninja and the trade site. Try a few items first, and open an issue with what you did, what you expected and the log
+> (Copy log) if something looks wrong.
 
 > **Status: experimental.** The logic is covered by simulated tests, but behaviour in the live game can
 > differ with your screen, UI scale and connection. Start with a few maps.
 
 > **Read this first.** Automating gameplay goes against Grinding Gear Games' rules and can get an
-> account banned. This project is provided as is, for you to use at your own risk. It is not affiliated
-> with or endorsed by Grinding Gear Games. *Path of Exile* is a trademark of Grinding Gear Games.
+> account banned. This project is provided as is, for you to use at your own risk.
+> This product isn't affiliated with or endorsed by Grinding Gear Games in any way. *Path of Exile* is a trademark of
+> Grinding Gear Games.
 
 ## Features
 
@@ -37,11 +38,10 @@ regex editor and odds / cost calculators.
 
 ## Quick start
 
-1. Download the latest zip from the **Releases** page and unzip it.
-2. Double-click `Start_PoERoller.bat`.
-   On the first launch it finds Python, or offers to download it from python.org, and sets up its
-   libraries. This needs an internet connection and takes a minute or two. After that it opens
-   straight away.
+1. Download **MapChaosRoller.exe** from the [latest release](https://github.com/Tooshort14/PoERoller/releases/latest).
+2. Double-click it. Nothing to install.
+   To run it from the source code instead, double-click `Start_PoERoller.bat`: it finds Python, or offers to download it
+   from python.org, and sets up its libraries. That takes a minute or two the first time.
 3. In Path of Exile use **Windowed Fullscreen**, open your stash and put your maps in your inventory.
 4. In the program:
    1. **Pick** the chaos orb position (hover your stack in the game until the countdown ends).
@@ -138,8 +138,8 @@ The exe checks this project's GitHub releases when it starts. If a newer version
 appears at the top with **Update now**. It downloads the new exe, verifies its checksum, replaces
 itself and restarts. Your settings and presets are kept. If it ever fails, use **Manual download**.
 
-**Publishing a new version:** raise `APP_VERSION` in `chaos_map_ui.py`, push, then run the
-*Build exe* workflow from the Actions tab. It publishes the release the updater reads.
+**Publishing a new version:** raise `APP_VERSION` in `chaos_map_ui.py` and push to main. The *Build exe* workflow runs
+the tests, builds the exe and publishes the release the updater reads.
 
 ## Alteration crafting tab
 

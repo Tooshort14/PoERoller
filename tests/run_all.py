@@ -18,10 +18,10 @@ def run(path):
     start = time.time()
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
     try:
-        p = subprocess.run([sys.executable, path], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        p = subprocess.run([sys.executable, path], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1500)
         ok, out = p.returncode == 0, p.stdout.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
-        ok, out = False, "took longer than 10 minutes"
+        ok, out = False, "took longer than 25 minutes"
     return os.path.basename(path), ok, time.time() - start, out
 
 

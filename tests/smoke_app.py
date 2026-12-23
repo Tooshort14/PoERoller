@@ -110,6 +110,8 @@ FAST, clock0 = 40, time.time()
 m.time = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("__")})
 m.time.time = lambda: clock0 + (time.time() - clock0) * FAST
 m.time.sleep = lambda secs: time.sleep(secs / FAST)
+# the pretend game is the window in front, also on a Windows PC without the game (the release build: every run waited for it forever)
+m.game_in_focus = m.game_open = lambda: True
 
 home = tempfile.mkdtemp(prefix="poeroller-")          # never the real settings, logs or samples
 for name in [n for n in dir(m) if n.endswith(("_FILE", "_CACHE", "_DIR")) and isinstance(getattr(m, n), str)]:
