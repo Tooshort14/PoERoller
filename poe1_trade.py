@@ -1000,7 +1000,7 @@ STATIC_URL = TRADE_API + "/data/static"
 
 
 def load_static(cache_path, **kw):
-    """{"ids": {item name: exchange id}} from the site's static list (currency, fragments, scarabs...)."""
+    """{"ids": {item name: exchange id}} from the site's static list (currency, fragments, Threads...)."""
     return _cached(STATIC_URL, cache_path, lambda raw: {"ids": parse_static(raw)}, **kw)
 
 

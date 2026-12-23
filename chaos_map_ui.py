@@ -36,6 +36,24 @@ DRY = {"on": False, "clicks": 0, "limit": 12, "stop": None, "hit": False}
 _real_click = pyautogui.click
 
 
+class Covered(Exception):
+    """A window of the roller itself lies over the spot to click."""
+
+
+def own_window_here():
+    """Is the mouse over one of the roller's own windows instead of the game? They stay on top of it ("Keep this window on top" is on
+    from the start). Windows leaves out those that let clicks through, like the status panel."""
+    try:
+        u, p, pid = ctypes.windll.user32, ctypes.wintypes.POINT(), ctypes.wintypes.DWORD()
+        u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [ctypes.wintypes.POINT], ctypes.wintypes.HWND
+        u.GetWindowThreadProcessId.argtypes = [ctypes.wintypes.HWND, ctypes.c_void_p]
+        u.GetCursorPos(ctypes.byref(p))
+        u.GetWindowThreadProcessId(u.WindowFromPoint(p), ctypes.byref(pid))
+        return pid.value == os.getpid()
+    except Exception:
+        return False
+
+
 def _guarded_click(*a, **k):
     if DRY["on"]:
         DRY["clicks"] += 1
@@ -43,6 +61,8 @@ def _guarded_click(*a, **k):
             DRY["hit"] = True
             DRY["stop"]()
         return None
+    if own_window_here():
+        raise Covered("The roller's own window is over the spot to click, so nothing was clicked there. Move that window aside or minimise it.")
     return _real_click(*a, **k)
 
 
@@ -315,7 +335,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "hold_orb": True, "hold_alt": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "fa_kind": "Map chaos", "fa_src_x": 0, "fa_src_y": 0, "fa_dst_x": 0, "fa_dst_y": 0, "md_x": 0, "md_y": 0, "md_ax": 0, "md_ay": 0, "md_scarabs": 4, "md_activate": False, "xkey_device": "", "st_grid": "Normal stash tab (12 x 12)", "st_x1": 0, "st_y1": 0, "st_x2": 0, "st_y2": 0, "st_skip_empty": True, "st_trade": False, "st_vendor_below": "2", "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "hold_orb": True, "hold_alt": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "fa_kind": "Map chaos", "fa_src_x": 0, "fa_src_y": 0, "fa_dst_x": 0, "fa_dst_y": 0, "md_x": 0, "md_y": 0, "md_ax": 0, "md_ay": 0, "md_sx": 0, "md_sy": 0, "md_activate": False, "xkey_device": "", "st_grid": "Normal stash tab (12 x 12)", "st_x1": 0, "st_y1": 0, "st_x2": 0, "st_y2": 0, "st_skip_empty": True, "st_trade": False, "st_vendor_below": "2", "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -427,10 +447,15 @@ def fixup_open(text, p, s, missing, ok, want_p=0, want_s=0):
 _FIXUP_SIDES = {}          # item class -> craft_side_map of it
 
 
+FIXUP_MISSED = ("The Annul / Exalt fix-up's orb did nothing (a missed click, or none left), so the run stopped and left the item "
+                "to you: it has all or nearly all of your target.")
+
+
 def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused, live=None, enough=lambda: False):
     """Annul / Exalt fix-up for an item that has (nearly) the wanted mods. Returns
     (result, text, annuls, exalts); result is "match", "lost" (an Annul removed a wanted mod),
-    "unfixable", "unread" (nothing could be read after an orb: the run must stop) or "stop". live: a dict that counts
+    "unfixable", "missed" (the orb did nothing: the run stops, or the next craft would take an item that is nearly done),
+    "unread" (nothing could be read after an orb: the run must stop) or "stop". live: a dict that counts
     each orb from its click on ({"annul": n, "exalt": n}), so a budget and a run that is stopped see them before the
     fix-up ends. enough(): the budget is spent, so the item is still judged but gets no more orbs ("stop")."""
     live = live if live is not None else {}
@@ -524,11 +549,15 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused, li
             continue
         live[action] += 1
         new = read()
+        if new == text:
+            app._sleep(0.4)                   # a slow game? Look once more: a second Annulment could take a wanted mod
+            new = read()
         if not new:
             return result("unread")
         if new == text:
-            if slot[action] < len(lst) - 1:
+            if not DRY["on"]:
                 live[action] -= 1             # nothing happened to the item, so no orb was used
+            if slot[action] < len(lst) - 1:
                 slot[action] += 1
                 prev_have, last = old_have, old_last
                 log(f"The item did not change, so the {action} stack looks empty. Switching to stack "
@@ -536,7 +565,7 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused, li
                 continue                      # try the same step again from the next stack
             log("The item did not change. Out of orbs" + (f" (all {len(lst)} stacks)" if len(lst) > 1 else "")
                 + " or a missed click.")
-            return result("unfixable")
+            return result("unfixable" if DRY["on"] else "missed")
         text = new
 
 
@@ -990,10 +1019,12 @@ def read_ready(app, read, hold, focus):
 class Slot:
     """The item a run works on. While the run waits (paused, or another window in front) the player can put something
     else in the slot, so steady() reads the orb stack and the item again before an orb is used if the run had to wait
-    since it last read them. Without that an orb landed on an item nobody had checked (numbers review 2026-12-22)."""
+    since it last read them. Without that an orb landed on an item nobody had checked (numbers review 2026-12-22).
+    dead: per orb, the clicks of this run after which the item was still the same. They used nothing, so a run that ends
+    because nothing changes any more takes them off its counts (numbers review 2026-12-23)."""
 
     def __init__(self, app):
-        self.app, self.waits, self.text, self.at, self.before = app, 0, None, 0, None
+        self.app, self.waits, self.text, self.at, self.before, self.orb, self.dead = app, 0, None, 0, None, None, {}
         self.let_go = lambda: None        # OrbHand.drop: no key stays down while the player does something else
 
     def wait_front(self, say, back=lambda: None):
@@ -1013,14 +1044,42 @@ class Slot:
         self.waits += 1
         while self.app.pause_event.is_set() and not self.app.stop_event.is_set():
             time.sleep(0.05)
+        clear_pops(self.app)
 
     def saw(self, text):
+        if self.orb and text:
+            if text == self.before:
+                self.dead[self.orb] = self.dead.get(self.orb, 0) + 1
+            self.orb = None
         self.text, self.at = text or None, self.waits
         return text
 
-    def used(self):
-        """An orb of our own changed the item: its text isn't known until the next read. before: what it was."""
-        self.before, self.text = self.text, None
+    def look(self, read):
+        """Reads the item. The same text right after an orb: the game may be answering late, so it is read once more."""
+        text = read()
+        if self.orb and text and text == self.before and not DRY["on"]:
+            waits = self.waits
+            self.app._sleep(0.4)
+            if self.app.stop_event.is_set():
+                raise Halted()
+            again = read()
+            if self.waits != waits:           # after a pause another item can be there: the first look counts
+                self.saw(text)
+            text = again
+        return self.saw(text)
+
+    def used(self, orb=None):
+        """An orb of our own changed the item: its text isn't known until the next read. before: what it was. orb: its
+        name in the run's counts."""
+        self.before, self.text, self.orb = self.text, None, orb
+
+    def alive(self, orb):
+        """The last click that did nothing is off the run's counts already."""
+        self.dead[orb] = max(0, self.dead.get(orb, 0) - 1)
+
+    def unused(self, orb):
+        """How many clicks to take off the count of `orb`. In a dry run nothing is clicked: it shows what would be used."""
+        return 0 if DRY["on"] else self.dead.get(orb, 0)
 
     def steady(self, read, orb=lambda: None):
         """Right before a click on the item: orb() checks the orb stack and read() reads the item, both again until
@@ -1436,7 +1495,7 @@ HORTI_TIPS = {
 }
 
 EXTRA_TIPS = {
-    "hold_orb": "Picks the orb up once and holds Shift, so it stays on the cursor and every further orb is one click on the item: half the clicks, and faster. Shift is let go when the run pauses, stops or ends, and when another window comes to the front. If you press Shift yourself during a run, the orb is simply picked up again. While it runs an orb is on your cursor nearly all the time, so don't click anything yourself: your click would use it. Pause first. The same tick box as on the other pages.",
+    "hold_orb": "Picks the orb up once and holds Shift, so it stays on the cursor and every further orb is one click on the item: half the clicks, and faster. Shift is let go when the run pauses, stops or ends, and when another window comes to the front. If you press Shift yourself during a run, the orb is simply picked up again. While it runs an orb is on your cursor nearly all the time, so don't click anything yourself: your click would use it. Pause first. If your stash closes as soon as a run begins, a skill in the game may be on your Shift key: give it another key, or untick this. The same tick box as on the other pages.",
     "hold_alt": "With an Alteration in hand, Alt + click uses an Orb of Augmentation from your stash, so the run doesn't have to fetch one. If you gave that swap to another key in the game's options, untick this (the run notices it after one click and unticks it itself).",
     "mouse_autopause": "While a run is going, moving the mouse yourself pauses it, and it carries on by itself after the mouse has been still for 2 seconds. Lets you use the mouse for other things between steps. Move the mouse only while it is waiting: a move mid-click can still land the program's click in the wrong place. Stop (F8) and Pause still work as normal.",
     "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
@@ -1544,6 +1603,27 @@ def match_template(shot, tmpl, thr=14.0):
             if best[0] < thr and colour_ok(best[1], best[2]):
                 keep.append(best)
     return [((x + tw / 2) * ds, (y + th / 2) * ds) for _, x, y in keep]
+
+
+def alike(a, b):
+    """How well the patterns of two grey pictures of the same size agree: 1 = the same, about 0 = nothing in common. Brighter, darker or
+    another colour makes no difference. a, b: their bytes."""
+    ma, mb = sum(a) / len(a), sum(b) / len(b)
+    spread = (sum((p - ma) ** 2 for p in a) * sum((q - mb) ** 2 for q in b)) ** 0.5
+    return sum((p - ma) * (q - mb) for p, q in zip(a, b)) / spread if spread > 0 else 0.0
+
+
+def find_in_row(row, pic):
+    """(how well, x, y): where `pic` is in the wide and low picture `row`, both grey. x, y: its top left corner there. A look at a quarter
+    of the size finds the places worth a closer look."""
+    def places(im, t, xs, ys):
+        w, h = t.size
+        data, tb = [im.crop((0, y, im.width, y + 1)).tobytes() for y in range(im.height)], t.tobytes()
+        return [(alike(b"".join(data[y + i][x:x + w] for i in range(h)), tb), x, y) for x, y in ((x, y) for x in xs for y in ys)
+                if 0 <= x <= im.width - w and 0 <= y <= im.height - h]
+    small, tiny = (i.resize((i.width // 4, i.height // 4)) for i in (row, pic))
+    best = sorted(places(small, tiny, range(small.width), range(small.height)), reverse=True)[:6]
+    return max((p for _s, x, y in best for p in places(row, pic, range(x * 4 - 4, x * 4 + 5), range(y * 4 - 4, y * 4 + 5))), default=(0.0, 0, 0))
 
 
 def find_icons(xk, area, stash_type="Currency tab"):
@@ -2306,6 +2386,16 @@ def game_in_focus():
         buf = ctypes.create_unicode_buffer(n + 1)
         u.GetWindowTextW(h, buf, n + 1)
         return is_game_title(buf.value)
+    except Exception:
+        return True
+
+
+def game_open():
+    """Is there a Path of Exile window, in front or not? True when this can't be checked."""
+    if sys.platform != "win32":
+        return True
+    try:
+        return bool(ctypes.windll.user32.FindWindowW(None, "Path of Exile"))
     except Exception:
         return True
 
@@ -3930,7 +4020,8 @@ class CraftTab(ttk.Frame):
         counts = self.counts
         started = time.time()
         matched = []            # (label, item text) for the history
-        cur = {"pos": None, "cell": None, "ic": {}, "hit": "", "slots": (1, 1)}        # hit: the item's text while it has the target
+        # hit: the item's text while it has the target. orb: the last one used
+        cur = {"pos": None, "cell": None, "ic": {}, "hit": "", "slots": (1, 1), "orb": "alt"}
         slot, shown = Slot(app), {}
         own = OwnRuns(slot)
 
@@ -3964,7 +4055,7 @@ class CraftTab(ttk.Frame):
             return read_clip(app, cfg.get("adv"))
 
         def read():
-            return slot.saw(read_ready(app, read_once, paused, cfg.get("focus")))
+            return slot.look(lambda: read_ready(app, read_once, paused, cfg.get("focus")))
 
         budget = {"hit": False, "chaos": cfg.get("budget")}
 
@@ -3996,7 +4087,8 @@ class CraftTab(ttk.Frame):
             swap["used"] = orb == "augment" and swap["on"] and swap_ok and hand.holds(cfg["orbs"]["alt"]) and guard.has(cfg["orbs"]["alt"])
             hand.use(cfg["orbs"]["alt" if swap["used"] else orb], cur["pos"], ready, orb == "alt" or swap["used"], swap["used"])
             guard.take(cfg["orbs"][orb])
-            slot.used()
+            slot.used(orb)
+            cur["orb"] = orb
             count(orb)
             if budget["chaos"] and not budget["hit"]:
                 spent, _m = run_cost(app.vars, "craft", counts)
@@ -4007,7 +4099,7 @@ class CraftTab(ttk.Frame):
         def count(orb, n=1):
             cur["ic"][orb] += n
             counts[orb] += n
-            if orb == "alt":
+            if orb == "alt" and n > 0:
                 own.tried()
             put("counts", dict(counts))
 
@@ -4029,9 +4121,27 @@ class CraftTab(ttk.Frame):
             if after != before:                         # an Alteration rerolled it
                 count("alt")
                 return after
+            slot.alive("augment")                       # not counted any more
             hand.drop()
             use("augment")
             return read()
+
+        def settled(orb, before, after):
+            """`after`: what was read after an orb for an item that has the target. The same text: the orb did nothing, so it
+            isn't counted."""
+            if after == before and not DRY["on"]:
+                slot.alive(orb)
+                count(orb, -1)
+            return after
+
+        def did_nothing(label, orb, text):
+            """No second click: the first could still land, and two Annulments could take the target. A plain copy (Ctrl + C)
+            doesn't show how many modifiers the item has, so there may be no room for the Augmentation."""
+            full = orb == "augment" and not craft_item_sides(text)
+            return (f"{label}: target hit after {count_text(cur['ic']['alt'], 'alt')}. " +
+                    (f"Dry run: the {CRAFT_ORB_ITEM[orb]} comes next." if DRY["on"] else
+                     f"The {CRAFT_ORB_ITEM[orb]} changed nothing " + ("(the item has no room for it, or a missed click)." if full else
+                                                                      "(a missed click): use it yourself.")))
 
         def paused():
             wait_game()
@@ -4136,21 +4246,29 @@ class CraftTab(ttk.Frame):
                         return "empty", "The slot was empty after the pause, so nothing was used."
                     put("log", f"{label}: {SWAPPED_LOG}", ACCENT)
 
-        def exalt_after_regal(magic, waits):
-            """The Exalted Orb right after a Regal: only when the slot still holds that item. False when a pause came
-            in between and the item there isn't the magic one with a mod more."""
-            rare = read()
+        def regal(magic, exalt):
+            """The Regal Orb for an item with the target, then the Exalted Orb, but that only when the slot still holds the
+            item: after a pause it has to be the magic one with a mod more. Returns (the item after the last orb, the orb
+            that did nothing or None); (None, None) when there is no such item for the Exalted Orb."""
+            waits = slot.waits
+            use("regal")
+            rare = settled("regal", magic, read())
+            if rare == magic:
+                return magic, "regal"
+            if not exalt:
+                return rare, None
             if not rare or slot.waits != waits and not grown_item(magic, rare):
-                return False
+                return None, None
             cur["hit"] = rare
             use("exalt")
-            return True
+            after = settled("exalt", rare, read())
+            return after, "exalt" if after == rare else None
 
         def craft_item(pos, label, cell, single):
             cur["pos"], cur["cell"] = pos, cell
             hits[0] = 0
             cur["ic"] = {k: 0 for k in CRAFT_COUNT_KEYS}
-            last, stalls, new = None, 0, True
+            last, stalls, new, filed = None, 0, True, None       # filed: a hit in the list already, with a Scouring next
             try:
                 while True:
                     paused()
@@ -4162,6 +4280,18 @@ class CraftTab(ttk.Frame):
                         return "empty", ("Clipboard empty. Is the game focused and the item under "
                                          "the Item position?" if single else "Empty slot.")
                     put("item", text)
+                    stalls, last = stalls + 1 if text == last else 0, text
+                    if stalls:
+                        hand.drop()               # the click did nothing: pick the orb up anew
+                    if stalls >= cfg["stall"]:
+                        for orb in CRAFT_COUNT_KEYS:
+                            if slot.unused(orb):
+                                count(orb, -slot.unused(orb))     # the item was still the same after these: none was used
+                        return "stalled", (f"{label}: item not changing. Out of {CRAFT_ORB_LABEL[cur['orb']]} orbs or "
+                                           f"clicks missing. Check your cursor.")
+                    if stalls and text == filed:
+                        use("scour")
+                        continue
                     if new:
                         own.item(text)
                         new, lvl = False, re.search(r"^Item Level: (\d+)", text, re.M)
@@ -4220,20 +4350,21 @@ class CraftTab(ttk.Frame):
                             for k_ in cur["ic"]:
                                 if k_ != "scour":
                                     cur["ic"][k_] = 0
-                            last, stalls = None, 0
+                            filed = last = text
                             continue
                         if act in ("regal_check", "regal_exalt_check"):
                             put("status", "REGAL", ACCENT,
                                 f"{label}: target hit after {count_text(cur['ic']['alt'], 'alt')}. "
                                 f"Using a Regal orb" + (" and an Exalted orb." if act == "regal_exalt_check" else "."))
-                            waits = slot.waits
-                            use("regal")
-                            if act == "regal_exalt_check" and not exalt_after_regal(text, waits):
+                            after, dead = regal(text, act == "regal_exalt_check")
+                            if after is None:
                                 return "ended", f"{label}: {REGAL_GONE}"
-                            after = read()
                             if not after:
                                 return "empty", "Clipboard empty after the Regal orb."
                             put("item", after)
+                            if dead and (dead == "regal" or not match_final(final, after)):
+                                matched.append((label, after))
+                                return "match", did_nothing(label, dead, after)
                             hits[0] += 1
                             if match_final(final, after):
                                 matched.append((label, after))
@@ -4249,22 +4380,19 @@ class CraftTab(ttk.Frame):
                             for k_ in cur["ic"]:
                                 if k_ != "scour":
                                     cur["ic"][k_] = 0
-                            last, stalls = None, 0
+                            last = after
                             continue
                         if act in ("regal", "regal_exalt"):
                             put("status", "REGAL", ACCENT,
                                 f"{label}: target hit. Using a Regal orb.")
-                            waits = slot.waits
-                            use("regal")
-                            if act == "regal_exalt" and not exalt_after_regal(text, waits):
+                            after, dead = regal(text, act == "regal_exalt")
+                            if after is None:
                                 return "ended", f"{label}: {REGAL_GONE}"
-                            after = read()
                             if after:
                                 put("item", after)
                                 matched.append((label, after))
-                            if after == text:
-                                return "match", (f"{label}: target hit after {count_text(cur['ic']['alt'], 'alt')}. The Regal Orb changed "
-                                                 "nothing (a missed click): use it yourself.")
+                            if dead:
+                                return "match", did_nothing(label, dead, after)
                             return "done", (f"{label}: target hit after {count_text(cur['ic']['alt'], 'alt')}. "
                                             f"Regal orb"
                                             f"{' and Exalted orb' if act == 'regal_exalt' else ''} used.")
@@ -4287,10 +4415,14 @@ class CraftTab(ttk.Frame):
                                 put("status", "ANNULLING", ACCENT,
                                     f"{label}: target hit. Annulling until the final regex matches.")
                                 use("annul")
-                                after = read()
+                                was, after = after, read()
+                                after = settled("annul", was, after)
                                 if not after:
                                     return "empty", "Clipboard empty after the Annulment orb."
                                 put("item", after)
+                                if after == was:
+                                    matched.append((label, after))
+                                    return "match", did_nothing(label, "annul", after)
                                 if match_final(final, after):
                                     done_ok = True
                                     break
@@ -4305,7 +4437,7 @@ class CraftTab(ttk.Frame):
                             cur["hit"] = ""
                             put("log", "Annulled the wanted mod away. Back to Alterations."
                                 if lost else "Final regex still not matched. Back to Alterations.", MUTED)
-                            text, last, stalls = after, None, 0
+                            text = after
                             if craft_rarity(after) != "Magic":
                                 return "ended", f"{label}: the item is no longer magic."
                         else:
@@ -4322,16 +4454,17 @@ class CraftTab(ttk.Frame):
                                 else:
                                     use(act)
                                     after = read()
+                                after = settled(act, text, after)
                                 if not after:
                                     return "empty", "Clipboard empty after the follow-up orb."
                                 put("item", after)
-                                if after == text:
-                                    put("log", f"The {CRAFT_ORB_LABEL[act]} orb changed nothing "
-                                               f"(no open affix, or the click missed).", ACCENT)
+                                if after == text and (act != "augment" or craft_item_sides(text) or not final or match_final(final, text)):
+                                    matched.append((label, after))
+                                    return "match", did_nothing(label, act, text)
                             if not (match_final(final, after) if final else match_all(terms, after)):      # a final regex decides alone
                                 put("log", "Final regex not matched. Back to Alterations." if final else
                                     f"The {CRAFT_ORB_LABEL[act]} orb took the target away. Back to Alterations.", MUTED)
-                                cur["hit"], text, last, stalls = "", after, None, 0
+                                cur["hit"], text = "", after
                                 if craft_rarity(after) != "Magic":
                                     return "ended", f"{label}: the item is no longer magic."
                             elif full:
@@ -4345,13 +4478,8 @@ class CraftTab(ttk.Frame):
 
                     if cur["ic"]["alt"] >= cfg["max"]["alt"]:
                         return "limit", f"{label}: reached the {cfg['max']['alt']} Alteration limit."
-                    stalls = stalls + 1 if text == last else 0
-                    last = text
-                    if stalls:
-                        hand.drop()               # the click did nothing: pick the orb up anew
-                    if stalls >= cfg["stall"]:
-                        return "stalled", (f"{label}: item not changing. Out of Alteration orbs or "
-                                           f"clicks missing. Check your cursor.")
+                    if text != last:              # an orb in between changed it
+                        last, stalls = text, 0
                     put("status", "ALTERING", GREEN,
                         f"{label}: Alterations used {cur['ic']['alt']} of {cfg['max']['alt']}")
                     use("alt")
@@ -4431,6 +4559,8 @@ class CraftTab(ttk.Frame):
             finish("OUT OF ORBS", ACCENT, out_of(e))
         except NoOrb as e:
             finish("OUT OF ORBS" if e.used else "NO ORB", RED, e.text())
+        except Covered as e:
+            finish("WINDOW IN THE WAY", RED, str(e))
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
@@ -6548,7 +6678,7 @@ class HortiTab(ttk.Frame):
             return read_clip(app, cfg.get("adv"))
 
         def read():
-            return slot.saw(read_ready(app, read_once, paused, cfg.get("focus")))
+            return slot.look(lambda: read_ready(app, read_once, paused, cfg.get("focus")))
 
         try:
             for s in range(cfg["countdown"], 0, -1):
@@ -6605,6 +6735,9 @@ class HortiTab(ttk.Frame):
                         finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
                                              "before crafting on an unknown item.")
                         return
+                    if res == "missed":
+                        finish("STOPPED", RED, FIXUP_MISSED)
+                        return
                 else:
                     done = matches(text)
                     own.judge(text, done)
@@ -6622,7 +6755,9 @@ class HortiTab(ttk.Frame):
                 stalls = stalls + 1 if text == last else 0
                 last = text
                 if stalls >= cfg["stall"]:
-                    finish("STALLED", RED, f"The item has not changed in {stalls} crafts. Probably out of "
+                    state["n"] -= slot.unused("crafts")       # nothing changed, so no lifeforce was used
+                    put("crafts", state["n"], {k: a * state["n"] for k, a in cfg.get("cost", {}).items()})
+                    finish("STALLED", RED, f"The item has not changed in {stalls} crafts, so those aren't counted. Probably out of "
                                            f"lifeforce or craft uses, or the craft button click is missing.")
                     return
                 put("status", "CRAFTING", GREEN, f"Craft {state['n'] + 1} of up to {cfg['max']}")
@@ -6639,7 +6774,7 @@ class HortiTab(ttk.Frame):
                     continue
                 pyautogui.click(button="left")
                 app._sleep(cfg["delay"])
-                slot.used()
+                slot.used("crafts")
                 state["n"] += 1
                 own.tried(cfg.get("craft", ""))
                 put("crafts", state["n"], {k: a * state["n"] for k, a in cfg.get("cost", {}).items()})
@@ -6647,6 +6782,8 @@ class HortiTab(ttk.Frame):
             finish("STOPPED", MUTED, f"Stopped after {plural(state['n'], 'craft')}.")
         except NoOrb as e:
             finish("OUT OF ORBS" if e.used else "NO ORB", RED, e.text())
+        except Covered as e:
+            finish("WINDOW IN THE WAY", RED, str(e))
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
@@ -6925,9 +7062,15 @@ class EssenceTab(HortiTab):
             return read_clip(app, cfg.get("adv"))
 
         def read():
-            return slot.saw(read_ready(app, read_once, paused, cfg.get("focus")))
+            return slot.look(lambda: read_ready(app, read_once, paused, cfg.get("focus")))
 
-        def use(pos, want="orb", names=(), keep=False):
+        def unused():
+            """Nothing changes any more: the clicks that did nothing used nothing."""
+            for kind in ("ess", "scour"):
+                st[kind] -= slot.unused(kind)
+            put("counts", st["ess"], st["scour"])
+
+        def use(pos, want="orb", names=(), keep=False, kind=None):
             def ready():
                 paused()
                 got = slot.steady(read, lambda: guard.check(pos, want, names))
@@ -6938,14 +7081,14 @@ class EssenceTab(HortiTab):
             ready()                           # NoOrb and Swapped come before any click: an empty cell lifts the item
             hand.use(pos, cfg["item"], ready, keep)
             guard.take(pos)
-            slot.used()
+            slot.used(kind)
 
         def use_main():
             """The essence, or in Orb spam any orb that rerolls the item (so any currency name is accepted)."""
             if chaos:
-                use(cfg["ess"], "orb", keep=True)
+                use(cfg["ess"], "orb", keep=True, kind="ess")
             else:
-                use(cfg["ess"], "Essence", ("Essence",), keep=direct)      # Scouring in between needs the other orb
+                use(cfg["ess"], "Essence", ("Essence",), keep=direct, kind="ess")      # Scouring in between needs the other orb
 
         try:
             for s in range(cfg["countdown"], 0, -1):
@@ -7020,7 +7163,7 @@ class EssenceTab(HortiTab):
                     put("status", "SCOURING", GREEN, "Scouring back to Normal...")
                     waits = slot.waits
                     try:
-                        use(cfg["scour"], "Orb of Scouring", ("Orb of Scouring",))
+                        use(cfg["scour"], "Orb of Scouring", ("Orb of Scouring",), kind="scour")
                     except Swapped as e:
                         if not e.text:
                             finish("ERROR", RED, "The slot was empty after the pause, so nothing was used.")
@@ -7036,6 +7179,7 @@ class EssenceTab(HortiTab):
                     if after == text:
                         stalls += 1
                         if stalls >= cfg["stall"]:
+                            unused()
                             finish("STALLED", RED, "The item is not changing. Out of Scouring orbs or the "
                                                    "click is missing. Check your cursor.")
                             return
@@ -7085,6 +7229,10 @@ class EssenceTab(HortiTab):
                         finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
                                              "before using anything on an unknown item.")
                         return
+                    if res == "missed":
+                        own.judge(new, False)
+                        finish("STOPPED", RED, FIXUP_MISSED)
+                        return
                     if res == "match":
                         own.judge(new, True)
                         finish("MATCH", GREEN, f"Matched after {plural(st['ess'], noun)}, {plural(st['scour'], 'scour')}, "
@@ -7107,6 +7255,7 @@ class EssenceTab(HortiTab):
                     stalls += 1
                     hand.drop()                       # the click did nothing: pick the orb up anew
                     if stalls >= cfg["stall"]:
+                        unused()
                         orb = st["orb_name"] or "orb"
                         finish("STALLED", RED, (f"The {orb} did nothing. Out of {orb_plural(orb)}, the item is not "
                                                 "Rare, or a missed click.") if chaos else
@@ -7120,6 +7269,8 @@ class EssenceTab(HortiTab):
             finish("STOPPED", MUTED, f"Stopped after {plural(st['ess'], noun)}.")
         except NoOrb as e:
             finish("OUT OF ORBS" if e.used else "NO ORB", RED, e.text())
+        except Covered as e:
+            finish("WINDOW IN THE WAY", RED, str(e))
         except pyautogui.FailSafeException:
             finish("ABORTED", RED, "Emergency abort (mouse hit screen corner).")
         except Exception as e:
@@ -9155,6 +9306,17 @@ def bait_text(s, div):
     return f"One at {TR.fmt_chaos(s['bait'], div)} isn't counted: far below the rest." if s and s.get("bait") is not None else ""
 
 
+# words in a name, and poe.ninja's list for such things
+BULK_WORDS = (("Thread", "Thread"), ("Essence", "Essence"), ("Fossil", "Fossil"), ("Resonator", "Resonator"), (" Oil", "Oil"), ("Delirium Orb", "DeliriumOrb"))
+BULK_NOTE = "What it trades for in bulk (poe.ninja). An estimate."
+
+
+def bulk_text(bulk, divine):
+    """("15 c each", "31 of them: about 2.4 div"), the second empty for a single one."""
+    each, n = bulk
+    return f"{TR.fmt_chaos(each, divine)} each", f"{n:,} of them: about {TR.fmt_chaos(each * n, divine)}" if n > 1 else ""
+
+
 def price_key_hint(key):
     """Why a price check over a real item can come back empty: the game may use the same key. F7 opened the Pantheon,
     which closed the stash before the item was copied (live 2026-12-21)."""
@@ -9830,6 +9992,7 @@ class App(tk.Tk):
         self.dashboard = DashboardTab(self.tabs, self)
         self.tabs.add(self.dashboard, text="  Dashboard  ")
         self.tracker = CL.MapTracker(folder=DATA_DIR, strategy=lambda: self.tracker_tab.current_strategy())
+        self._still_in = False                # Track maps was ticked off in a map, and you haven't left it since
         self.log_status = "Looking for the log file..."
         self.tracker_tab = TrackerTab(self.tabs, self)
         self.tabs.add(self.tracker_tab, text="  Map tracker  ")
@@ -11081,6 +11244,24 @@ class App(tk.Tk):
         self._rates = (time.time(), league, rates)
         return rates
 
+    _bulk = {}
+
+    def _bulk_price(self, item, league):
+        """poe.ninja's price in chaos for ONE of a thing that trades in bulk (currency, Threads, essences, fragments, cards...), or None when
+        the item isn't one or has no price there. Each list is asked for once in 15 minutes."""
+        name = ST.ninja_name(item)
+        if name in (None, "", "Chaos Orb"):       # everything is priced in Chaos Orbs
+            return 1.0 if name else None
+        first = [kind for word, kind in BULK_WORDS if word in name] + ["DivinationCard"] * (item["cls"] == "Divination Cards")
+        for kind in first + [k for k in (("Fragment", "Currency") if item["cls"] == "Map Fragments" else ("Currency", "Fragment")) if k not in first]:
+            t, prices = self._bulk.get((league, kind), (0, {}))
+            if time.time() - t > 900:
+                prices = _ninja_exchange(league, kind)
+                self._bulk[league, kind] = time.time(), prices
+            if name in prices:
+                return prices[name]
+        return None
+
     def _trade_lists(self):
         """(stats, item names) the trade site knows. The names are None when that list can't be had: only gems and maps
         listed as a variant of another need it, so everything else can still be priced."""
@@ -11132,9 +11313,16 @@ class App(tk.Tk):
                 name = item["name"] if item["rarity"] in ("Rare", "Unique", "Magic") else item["base"]
                 res["name"] = name if item["rarity"] != "Rare" else f"{item['name']} ({item['base']})"
                 with self._trade_lock:
-                    stats, names = self._trade_lists()
                     league = self._league()
                     rates = self._currency_rates(league)
+                    try:
+                        each = self._bulk_price(item, league)
+                    except Exception:             # no answer from poe.ninja: the trade site may still have it
+                        each = None
+                    if each:
+                        res.update(bulk=(each, max(1, item.get("stack") or 1)), divine=rates.get("Divine Orb"), vs="")
+                        raise StopIteration
+                    stats, names = self._trade_lists()
                     q, used, skipped = TR.build_query(item, stats, pct=pct, use_pseudo=pseudo, status=status,
                                                       names=names)
                     res.update(used=used, skipped=skipped, link=TR.search_page(q, league), league=league,
@@ -11160,7 +11348,7 @@ class App(tk.Tk):
         if cb:
             s_ = res.get("summary")
             try:
-                cb(s_["low"] if s_ else None, res)
+                cb(s_["low"] if s_ else res["bulk"][0] if res.get("bulk") else None, res)
             except Exception:
                 pass
         try:
@@ -11176,6 +11364,9 @@ class App(tk.Tk):
                          ORANGE))
         if res.get("error"):
             self.overlay.popup(res.get("name", "Price check"), [(res["error"], RED)], RED, secs=8)
+        elif res.get("bulk"):
+            one, more = bulk_text(res["bulk"], div)
+            self.overlay.popup(res.get("name", ""), [(one, GREEN)] + [(more, ACCENT)] * bool(more) + [(BULK_NOTE, MUTED)], GREEN)
         elif s:
             mp = TR.merchant_price(s)
             self.overlay.popup(res.get("name", ""), [
@@ -11199,10 +11390,14 @@ class App(tk.Tk):
                 self.log_status = ("Log file not found. Press Browse and pick Client.txt in the game's 'logs' "
                                    "folder.")
                 return
-            tail = CL.LogTail(path)
+            tail, was = CL.LogTail(path), False
             self.log_status = f"Reading {path}"
             while gen == self._log_gen:
                 try:
+                    now = game_open()
+                    if was and not now:                   # the log doesn't say that the game was closed
+                        self.q.put(("log_ev", {"type": "gone"}))
+                    was = now
                     for line in tail.poll():
                         ev = CL.parse_line(line)
                         if ev:
@@ -11212,9 +11407,21 @@ class App(tk.Tk):
                 time.sleep(0.5)
         threading.Thread(target=follow, daemon=True).start()
 
+    def tracker_switch(self):
+        """Track maps was ticked on or off. Off: the clock of the map you are in stops. On again: it goes on if you are still
+        there."""
+        t = self.tracker
+        if not self.vars["tracker_on"].get():
+            self._still_in = t.inside
+            t.feed({"type": "gone"})
+        elif self._still_in:
+            t.inside, t.entered, self._still_in = True, t.clock(), False
+
     def _log_event(self, ev):
         t = ev.get("type")
-        if self.vars["tracker_on"].get() and t in ("area", "slain"):
+        if t in ("area", "gone"):
+            self._still_in = False
+        if self.vars["tracker_on"].get() and t in ("area", "slain", "gone"):
             out = self.tracker.feed(ev)
             if out and out[0] == "start" and self.tracker.done:
                 try:
@@ -11280,8 +11487,8 @@ class App(tk.Tk):
             return []
         secs = t.current_secs()
         st = t.stats()
-        return [(f"{t.cur['name']}  {int(secs // 60)}:{int(secs % 60):02d}   {t.cur['deaths']} deaths", ACCENT),
-                (f"{st['maps']} maps   {st['per_hour']:.1f} / hour", MUTED)]
+        return [(f"{t.cur['name']}  {int(secs // 60)}:{int(secs % 60):02d}   {plural(t.cur['deaths'], 'death')}", ACCENT),
+                (f"{plural(st['maps'], 'map')}   {st['per_hour']:.1f} / hour", MUTED)]
 
     def _value_ok(self):
         """Before a map run: warn when a passing map is worth less than it costs on average."""
@@ -11629,7 +11836,7 @@ class App(tk.Tk):
         cfg_focus = [bool(self.vars["focus_guard"].get())]
 
         def read_item(pos):
-            return slot.saw(read_ready(self, lambda: read_once(pos), wait_if_paused, cfg_focus[0]))
+            return slot.look(lambda: read_ready(self, lambda: read_once(pos), wait_if_paused, cfg_focus[0]))
 
         def read_once(pos):
             pyperclip.copy("")
@@ -11664,7 +11871,7 @@ class App(tk.Tk):
             ready()                           # NoOrb and Swapped come before any click
             hand.use(cfg["chaos"], pos, ready, keep=True)
             guard.take(cfg["chaos"])
-            slot.used()
+            slot.used("chaos")
 
         def matches(text):
             if not all(t.search(text) for t in terms):
@@ -11706,6 +11913,13 @@ class App(tk.Tk):
                 return roll_map(pos, cap, label)
             except Halted:
                 return "stopped", None
+
+        def unused(n):
+            """Clicks that turned out to use no orb come off the count."""
+            nonlocal total
+            if not DRY["on"]:
+                total -= n
+                q.put(("rolls", total, cfg["max_rolls"]))
 
         def roll_map(pos, cap, label):
             nonlocal total
@@ -11757,10 +11971,16 @@ class App(tk.Tk):
                 if stalls:
                     hand.drop()                            # the click did nothing: pick the orb up anew
                 if stalls >= cfg["stall"]:
+                    unused(slot.unused("chaos"))           # nothing changed, so no orb was used
                     return "stall", text
-                recent = (recent + [text])[-6:]
-                if used >= 6 and len(recent) == 6 and len(set(recent)) <= 2:
+                recent.append(text)
+                if used >= 6 and len(recent) >= 6 and len(set(recent[-6:])) <= 2:
                     # Two maps trading places on every click: the cursor is holding a map and swapping it.
+                    two, n = set(recent[-6:]), 0
+                    while n + 1 < len(recent) and recent[-n - 2] in two:
+                        n += 1
+                    swaps = sum(x != y for x, y in zip(recent[-n - 1:], recent[-n:]))
+                    unused(swaps + slot.unused("chaos"))
                     return "stall", text
                 try:
                     chaos(pos)
@@ -11926,6 +12146,8 @@ class App(tk.Tk):
             else:
                 q.put(("inv_done", f"Inventory finished: {hits} match(es), {gaveup} gave up, "
                                    f"{skipped} skipped, {empties} empty, {total} chaos used.", True))
+        except Covered as e:
+            q.put(("done", str(e), RED))
         except pyautogui.FailSafeException:
             q.put(("done", "Emergency abort (mouse hit screen corner).", RED))
         except Exception as e:
@@ -12130,6 +12352,7 @@ class App(tk.Tk):
             t = getattr(page, "worker", None)
             if t is not None and t.is_alive():
                 t.join(0.5)
+        self.tracker.close()                  # the map you are in is written: a run ends only when the next one starts
         self._save_config(quiet=True)
         self.destroy()
 
@@ -19429,6 +19652,15 @@ def send_chat(text):
     give_back(old)
 
 
+def clear_pops(app):
+    """For a run that goes on after a pause: closes a pop-up ("whisper from ...") that is still open. It can lie over the orbs or the
+    next items, and those would look empty."""
+    over = getattr(app, "overlay", None)
+    if over and over.pops:
+        app.after(0, over.close_pops)
+        time.sleep(0.25)
+
+
 class Overlay:
     """Things drawn over the game: a small status panel (click-through) and pop-ups near the mouse."""
 
@@ -19611,8 +19843,8 @@ class PriceTab(ttk.Frame):
             ttk.Checkbutton(f1, text=text, variable=v[key]).grid(row=i, column=0, columnspan=3, sticky="w", pady=2)
             InfoIcon(f1, tip).grid(row=i, column=3, padx=(6, 0))
         ttk.Label(f1, style="Muted.TLabel", wraplength=330, justify="left",
-                  text="Uses only public data: the official trade site's listings (no login) and poe.ninja for "
-                       "currency rates. Nothing is bought or listed.").grid(row=8, column=0, columnspan=4,
+                  text="Uses only public data: the official trade site's listings (no login), and poe.ninja for "
+                       "currency rates and for things that trade in bulk. Nothing is bought or listed.").grid(row=8, column=0, columnspan=4,
                                                                             sticky="w", pady=(8, 0))
         c2, f2 = app._card(left, "OR PASTE AN ITEM")
         c2.pack(fill="x")
@@ -19749,7 +19981,12 @@ class PriceTab(ttk.Frame):
             return
         s = res.get("summary")
         div = res.get("divine")
-        if s:
+        if res.get("bulk"):
+            one, more = bulk_text(res["bulk"], div)
+            self.r_big.config(text=one, fg=GREEN)
+            self.r_detail.config(text=f"{more}. {BULK_NOTE}" if more else BULK_NOTE)
+            self.r_merchant.config(text="")
+        elif s:
             self.r_big.config(text=f"{TR.fmt_chaos(s['low'], div)}", fg=GREEN)
             self.r_detail.config(text=f"{res.get('total', 0):,} listed. Cheapest {TR.fmt_chaos(s['min'], div)}, "
                                       f"5 cheapest average {TR.fmt_chaos(s['low'], div)}, "
@@ -19773,7 +20010,8 @@ class PriceTab(ttk.Frame):
             txt += ("\n" if txt else "") + "Not compared: " + "; ".join(skipped[:5])
         self.r_mods.config(text=txt)
         self.history.append({"t": time.strftime("%Y-%m-%d %H:%M"), "name": res.get("name", ""),
-                             "price": TR.fmt_chaos(s["low"], div) + (" ?" if skipped or res.get("note") or res.get("no_rate") else "")
+                             "price": TR.fmt_chaos(res["bulk"][0], div) if res.get("bulk") else
+                             TR.fmt_chaos(s["low"], div) + (" ?" if skipped or res.get("note") or res.get("no_rate") else "")
                              if s else "?" if res.get("total") else "none"})
         self.history = self.history[-200:]
         try:
@@ -19943,7 +20181,7 @@ class ProfitTab(ttk.Frame):
 
 
 TRADE_STATIC_FILE = os.path.join(DATA_DIR, "trade_static.json")
-FLIP_KINDS = ("Currency", "Fragment", "Scarab", "Essence", "Fossil", "Resonator", "Oil", "DeliriumOrb")
+FLIP_KINDS = ("Currency", "Fragment", "Thread", "Essence", "Fossil", "Resonator", "Oil", "DeliriumOrb")
 
 
 class FlipTab(ttk.Frame):
@@ -20153,7 +20391,7 @@ class TrackerTab(ttk.Frame):
         f2.columnconfigure(0, weight=1)
         ttk.Entry(f2, textvariable=v["log_path"]).grid(row=1, column=0, sticky="ew")
         ttk.Button(f2, text="Browse...", command=self._browse).grid(row=1, column=1, padx=(6, 0))
-        ttk.Checkbutton(f2, text="Track maps", variable=v["tracker_on"]).grid(row=2, column=0, sticky="w",
+        ttk.Checkbutton(f2, text="Track maps", variable=v["tracker_on"], command=self.app.tracker_switch).grid(row=2, column=0, sticky="w",
                                                                               pady=(8, 0))
         ttk.Checkbutton(f2, text="Pause a run when someone whispers you", variable=v["pause_on_whisper"]).grid(
             row=3, column=0, sticky="w")
@@ -20430,7 +20668,7 @@ def ntfy_commands(lines, since_ts):
 
 import poe1_tools as ST
 
-NINJA_KINDS = ("Currency", "Fragment", "Scarab", "Essence", "Fossil", "Resonator", "Oil", "DeliriumOrb",
+NINJA_KINDS = ("Currency", "Fragment", "Thread", "Essence", "Fossil", "Resonator", "Oil", "DeliriumOrb",
                "DivinationCard")
 
 
@@ -20633,7 +20871,7 @@ class StashTab(ttk.Frame):
         tk.Label(fu, text="Fills the inventory from the stash tab that is open, runs the page you pick here on it, "
                           "puts the results in the done tab, and repeats until this tab has nothing left. The orbs have "
                           "to be in this tab or in your inventory, where that page looks for them. What is in your "
-                          "inventory at the start stays there.", bg=CARD, fg=MUTED, wraplength=520,
+                          "inventory at the start stays there. Pick both names while you see both: the row of names can move.", bg=CARD, fg=MUTED, wraplength=520,
                  justify="left", font=("Segoe UI", 9)).grid(row=6, column=0, columnspan=3, sticky="w")
         fr = tk.Frame(fu, bg=CARD)
         fr.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
@@ -20654,27 +20892,26 @@ class StashTab(ttk.Frame):
         # map device
         tk.Label(fu, text="MAP DEVICE", bg=CARD, fg=ORANGE, font=("Segoe UI Semibold", 9)).grid(row=12, column=0,
                                                                                             sticky="w", pady=(14, 4))
-        tk.Label(fu, text="Opens the map device and Ctrl+clicks the first map and your scarabs from the inventory "
-                          "into it. Stand next to the device. A key for it is on the Hotkeys page.", bg=CARD,
-                 fg=MUTED, wraplength=520, justify="left", font=("Segoe UI", 9)).grid(row=13, column=0,
-                                                                                     columnspan=3, sticky="w")
-        for i, (label, xk, yk) in enumerate((("Map device", "md_x", "md_y"), ("Activate button", "md_ax", "md_ay")),
-                                            14):
+        tk.Label(fu, text="Opens the map device, puts the first map of your inventory in and presses Activate. Use it next to "
+                          "the device, or with the device open. Click the area you want on the Atlas once: the game "
+                          "remembers it for the next maps. Threads go in by hand before that, as the game asks for each one "
+                          "in its slot. Pick the last two while the device is open on an area; they are found again on any "
+                          "other. A key for it is on the Hotkeys page.",
+                 bg=CARD, fg=MUTED, wraplength=520, justify="left", font=("Segoe UI", 9)).grid(
+            row=13, column=0, columnspan=3, sticky="w")
+        for i, (label, xk, yk) in enumerate((("Map device", "md_x", "md_y"), ("Slot for the map", "md_sx", "md_sy"),
+                                             ("Activate button", "md_ax", "md_ay")), 14):
             tk.Label(fu, text=label, bg=CARD, fg=TEXT, font=("Segoe UI", 10)).grid(row=i, column=0, sticky="w",
                                                                                   pady=2)
             ttk.Button(fu, text="Pick", width=6,
                        command=lambda l=label, a_=xk, b_=yk: self._pick(l, a_, b_, 3, self.md_note)).grid(
                 row=i, column=1, sticky="w")
-        fr2 = tk.Frame(fu, bg=CARD)
-        fr2.grid(row=16, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        tk.Label(fr2, text="Scarabs to add", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
-        ttk.Spinbox(fr2, textvariable=v["md_scarabs"], from_=0, to=5, increment=1, width=4).pack(side="left",
-                                                                                              padx=(6, 14))
-        ttk.Checkbutton(fr2, text="Press Activate", variable=v["md_activate"]).pack(side="left")
+        ttk.Checkbutton(fu, text="Press Activate", variable=v["md_activate"]).grid(row=17, column=0, columnspan=3,
+                                                                                  sticky="w", pady=(4, 0))
         ttk.Button(fu, text="Load the device", style="Accent.TButton", command=self.load_device).grid(
-            row=17, column=0, sticky="w", pady=(8, 0))
+            row=18, column=0, sticky="w", pady=(8, 0))
         self.md_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
-        self.md_note.grid(row=18, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.md_note.grid(row=19, column=0, columnspan=3, sticky="w", pady=(4, 0))
         app.watch_unsafe(lambda on: self.unsafe_card.pack(fill="x") if on else self.unsafe_card.pack_forget())
         self.items, self.sets = [], {"chaos": [], "regal": []}
         self.hl = Highlight(app)
@@ -20690,6 +20927,8 @@ class StashTab(ttk.Frame):
             self.app.vars[xk].set(x)
             self.app.vars[yk].set(y)
             note.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
+            if xk == "md_ax":
+                self._learn_atlas()
 
     def cell_grid(self):
         v = self.app.vars
@@ -20789,7 +21028,7 @@ class StashTab(ttk.Frame):
             league = a._league()
         except Exception:
             league = ""
-        prices = {"Chaos Orb": 1.0}                      # poe.ninja prices everything in it, so it isn't listed
+        prices = {"Chaos Orb": 1.0}                      # everything is priced in it
         for kind in NINJA_KINDS:
             try:
                 prices.update(_ninja_exchange(league, kind))
@@ -20960,28 +21199,49 @@ class StashTab(ttk.Frame):
         """The mouse on a spot. Waits while paused, and goes there again after it: you may have moved the mouse."""
         a = self.app
         while True:
-            while a.pause_event.is_set() and not a.stop_event.is_set():
-                time.sleep(0.05)
+            if a.pause_event.is_set():
+                while a.pause_event.is_set() and not a.stop_event.is_set():
+                    time.sleep(0.05)
+                clear_pops(a)
             self._still()
             pyautogui.moveTo(*xy)
             a._sleep(0.06)
             if not a.pause_event.is_set():
                 return self._still()
 
-    def _click(self, xy, key=None):
+    def _click(self, xy, *keys):
         self._hover(xy)
         try:
-            if key:
-                pyautogui.keyDown(key)
+            for k in keys:
+                pyautogui.keyDown(k)
+            if len(keys) > 1:
+                mask_alt()                    # Ctrl + Shift alone switch the keyboard layout too
+            if keys:
                 time.sleep(0.05)
             self._still()
             pyautogui.click()
-            if key:
+            if keys:
                 time.sleep(0.05)
         finally:                              # also when the mouse is in the abort corner
-            if key:
-                key_up(key)
+            for k in reversed(keys):
+                key_up(k)
         self.app._sleep(random.uniform(0.12, 0.18))
+
+    def _open(self, xy, cen, want=None, other=None):
+        """Opens a stash tab by a click on its name. Its filled cells, or None when it isn't the right one after 3 seconds: they have
+        to be `want`, or (a tab not seen before) others than those of the `other` tab. The name can open another tab than the one it
+        was picked for, as the row of names moves along when a tab at its end is opened, and a tab can take a moment to appear."""
+        self._click(xy)
+        if DRY["on"]:                         # nothing was clicked, so no tab opened
+            return want
+        self.app._sleep(0.3)
+        end, seen = time.time() + 3, None
+        while True:
+            last, seen = seen, self._filled(cen)
+            if seen == (last if want is None else want) and seen != other:
+                return seen
+            if time.time() > end:
+                return None
 
     def _filled(self, cen):
         """The cells with something in them, from a picture. The mouse has to be off the cells: an item's tooltip hides others."""
@@ -21065,12 +21325,21 @@ class StashTab(ttk.Frame):
         a._factory = True
 
         def loop(say):
-            batches = 0
+            batches, cen = 0, self.cell_grid()[0]
             so_far = lambda: f"{batches} batch{'' if batches == 1 else 'es'}"
+            again = " Open the tab with your items and pick both names again, while you see both."
             try:
-                self._click(src)
-                a._sleep(0.6)
+                say("Looking at both tabs...")
+                self._hover(src)
                 mine = self._filled(inv)              # your own things, orbs for example: they stay where they are
+                here = self._filled(cen)              # what the open tab and the done tab look like: a wrong one gets no click
+                if self._open(src, cen, here) is None:
+                    raise Ended("Stopped: this tab's name opened another tab than the one that was open." + again)
+                there = self._open(dst, cen, other=here)
+                if there is None and not DRY["on"]:
+                    raise Ended("Stopped: the done tab's name doesn't open another tab." + again)
+                if self._open(src, cen, here) is None:
+                    raise Ended("Stopped: once the done tab was open, this tab's name opened another tab: the row of names has moved." + again)
                 while True:
                     say(f"Batch {batches + 1}: reading the tab...")
                     want = self._next_items(maps, 60 - len(mine))
@@ -21096,17 +21365,19 @@ class StashTab(ttk.Frame):
                     if not finished:
                         raise Ended(f"The factory stopped after {so_far()}, the items are in your inventory: {text}")
                     say(f"Batch {batches + 1}: moving the results to the done tab...")
-                    self._click(dst)
-                    a._sleep(0.6)
+                    self._hover(src)
+                    here = self._filled(cen)
+                    if self._open(dst, cen, there) is None:
+                        raise Ended(f"Stopped after {so_far()}: the done tab's name opened another tab. The items are in your inventory." + again)
                     for k in sorted(self._filled(inv) - mine):
-                        self._click(inv[k], "ctrl")
+                        self._click(inv[k], "ctrl", "shift")          # with Ctrl alone an item goes to the tab that has an affinity for it
                     self._hover(dst)
-                    left = self._filled(inv) - mine
+                    left, there = self._filled(inv) - mine, self._filled(cen)
                     if left:
                         raise Ended(f"Stopped: {plural(len(left), 'inventory cell')} didn't empty. Is the done tab full?")
-                    self._click(src)
-                    a._sleep(0.6)
                     batches += 1
+                    if self._open(src, cen, here) is None:
+                        raise Ended(f"Stopped after {so_far()}: this tab's name opened another tab." + again)
             finally:
                 self.after(0, back)
         if not self._work(self.fa_note, loop, "Factory"):
@@ -21164,46 +21435,137 @@ class StashTab(ttk.Frame):
         return (int(min(xs) - w), int(min(ys) - h), int(max(xs) - min(xs) + 2 * w), int(max(ys) - min(ys) + 2 * h))
 
     # ----- map device (unsafe) -----
+    # ----- map device (unsafe). As the game does it in 3.30.0f (tried 2026-12-23): the device opens the Atlas over everything -----
+    @staticmethod
+    def _atlas_title():
+        """Where the game writes "Atlas" while it is open: the top middle of its window."""
+        x, y, w, h = _game_rect()
+        return x + w // 2, y + int(h * 0.062)
+
+    def _glass(self, on):
+        """Makes this window invisible: it can be over the middle of the game, where the device is. Clicks go through it then."""
+        self.winfo_toplevel().attributes("-alpha", 0.0 if on else 1.0)
+
+    def _learn_atlas(self):
+        """Activate was just picked, so the device is open: keeps a picture of the title and of the button. The button lights up under the
+        mouse, so the mouse is taken off it for that moment."""
+        self._glass(True)
+        act = int(self.app.vars["md_ax"].get()), int(self.app.vars["md_ay"].get())
+        try:
+            pyautogui.moveTo(*self._inventory()[4, 11])
+        except (ValueError, tk.TclError):
+            pass
+
+        def look():
+            learn_icon("md_title", *self._atlas_title())
+            learn_icon("md_ax", *act)
+            pyautogui.moveTo(*act)
+            self._glass(False)
+        self.after(300, look)
+
+    def _title_there(self):
+        """The Atlas is open. (Of 400 screenshots of the game those of the Atlas scored 0.87 or more, all others 0.26 or less.)"""
+        from PIL import Image
+        x, y = self._atlas_title()
+        now = pyautogui.screenshot(region=(x - 20, y - 20, 40, 40)).convert("L")
+        return alike(now.tobytes(), Image.open(_icon_file("md_title")).convert("L").tobytes()) > 0.7
+
+    def _panel_at(self, act):
+        """How far (x, y) the device's panel is from where Activate was picked, or None when no area is chosen: then there is no panel. It lies
+        over the area, always at the same height. (In those 400 screenshots the button scored 0.93 or more, anything else on its row 0.61 or less.)"""
+        from PIL import Image
+        gx, _gy, gw, _gh = _game_rect()
+        row = pyautogui.screenshot(region=(gx, act[1] - 24, gw, 48)).convert("L")
+        how, x, y = find_in_row(row, Image.open(_icon_file("md_ax")).convert("L"))
+        return (gx + x + 20 - act[0], y - 4) if how > 0.8 else None
+
     def load_device(self):
-        """Open the map device, Ctrl+click the first map and up to N scarabs from the inventory into it, and
-        optionally press Activate."""
+        """Put the first map of the inventory into the map device, opened first if need be, and press Activate if you want that."""
         v = self.app.vars
         try:
-            dev, act = ((int(v[k + "x"].get()), int(v[k + "y"].get())) for k in ("md_", "md_a"))
+            dev, slot, act = ((int(v[k + "x"].get()), int(v[k + "y"].get())) for k in ("md_", "md_s", "md_a"))
             inv = self._inventory()
-            n_sc = max(0, min(5, int(v["md_scarabs"].get() or 0)))
             if not all(dev):
                 raise ValueError("Pick the map device first.")
+            if not all(slot):
+                raise ValueError("Pick the slot for the map first, with the device open.")
+            if not all(act) or not all(os.path.exists(_icon_file(k)) for k in ("md_title", "md_ax")):
+                raise ValueError("Pick the Activate button first, with the device open: the roller learns from it how the open device looks.")
+            if abs(slot[0] - act[0]) > 60:        # in the game the slot is right above the button
+                raise ValueError("Pick the slot and the Activate button again, both while the same area is open.")
         except (ValueError, tk.TclError) as e:
             self.md_note.config(text=str(e), foreground=RED)
             return
-        activate = bool(v["md_activate"].get()) and all(act)
 
         def loop(say):
-            say("Looking for a map and scarabs...")
-            self._hover(dev)
-            mp, scar = None, []
-            for key in sorted(self._filled(inv), key=lambda k: (k[1], k[0])):
-                if mp and len(scar) >= n_sc:
-                    break
-                self._hover(inv[key])
-                it = TR.parse_item(quick_copy(self.app))
-                if not it:
-                    continue
-                if it["cls"] == "Maps" and mp is None:
-                    mp = key
-                elif "Scarab" in (it.get("base") or "") and len(scar) < n_sc:
-                    scar.append(key)
-            if mp is None:
-                self._still()
-                raise Ended("No map in the inventory.")
-            self._click(dev)
-            self.app._sleep(0.7)
-            for key in [mp] + scar:
+            self.after(0, lambda: self._glass(True))
+            self.app._sleep(0.2)
+            try:
+                return load(say)
+            finally:
+                self.after(0, lambda: self._glass(False))
+
+        def load(say):
+            def is_map(text):
+                return (TR.parse_item(text) or {}).get("cls") == "Maps"
+
+            def wait(what, secs):
+                """What `what` gives as soon as that isn't nothing, or nothing after `secs`."""
+                end = time.time() + secs
+                while not (got := what()):
+                    self._still()
+                    if time.time() > end:
+                        return None
+                    self.app._sleep(0.1)
+                return got
+
+            def in_slot():
+                self._hover((slot[0] + off[0], slot[1] + off[1]))
+                text = quick_copy(self.app)
+                return text if is_map(text) else ""
+
+            def first_map():
+                """(cell, text) of the first map in the inventory, or (None, "")."""
+                empty = 0
+                for key in sorted(self._filled(inv), key=lambda k: (k[1], k[0])):
+                    self._hover(inv[key])
+                    text = quick_copy(self.app)
+                    if is_map(text):
+                        return key, text
+                    empty = 0 if text else empty + 1
+                    if empty > 2:                 # no items there: the inventory is closed, and something else looks like them
+                        break
+                return None, ""
+
+            self._hover(inv[4, 11])               # away from the Atlas: the tooltip of an area can cover the title
+            if not self._title_there():
+                say("Opening the map device...")
+                self._click(dev)
+                if DRY["on"]:                     # it stays closed, so there is no more to go over
+                    return ""
+                self._hover(inv[4, 11])
+                if not wait(self._title_there, 5):
+                    raise Ended("The map device didn't open. Stand next to it, and pick its position again.")
+            off = wait(lambda: self._panel_at(act), 1.5)
+            if not off:
+                raise Ended("No area is chosen on the Atlas, so no map was put in. Click the area you want and start again: the game "
+                            "remembers it for the next maps.")
+            say("Looking for a map...")
+            text = in_slot()
+            if not text:
+                key, text = first_map()
+                if not text:
+                    raise Ended("No map in your inventory.")
                 self._click(inv[key], "ctrl")
-            if activate:
-                self._click(act)
-            return f"Loaded a map and {plural(len(scar), 'scarab')}."
+                if not DRY["on"] and not any(in_slot() == text for _try in range(4)):
+                    raise Ended("The map didn't get into the device's slot, so Activate wasn't pressed.")
+            name = TR.parse_item(text)["name"]
+            if not v["md_activate"].get():
+                return f"{name} is in the device."
+            self._click((act[0] + off[0], act[1] + off[1]))
+            if not DRY["on"] and not wait(lambda: not self._title_there(), 5):
+                raise Ended(f"{name} is in the device and Activate was pressed, but the device is still open. Look there for what is missing.")
+            return f"{name} is in the device, and Activate is pressed."
         self._work(self.md_note, loop)
 
 
@@ -21252,8 +21614,8 @@ class HotkeysTab(ttk.Frame):
                 ("price", "Price check", "Copies the item under the mouse and shows its price over the game."),
                 ("regex", "Paste search", "Pastes the search picked on the Search regex page into the game's "
                                           "search box."),
-                ("device", "Load the map device (unsafe)", "Opens the map device and puts the first map and your "
-                                                           "scarabs in. Needs the unsafe switch in Settings.")), 1):
+                ("device", "Load the map device (unsafe)", "Puts the first map of your inventory into the map device (see "
+                                                           "Stash tools). Needs the unsafe switch in Settings.")), 1):
             ttk.Label(f2, text=label).grid(row=i, column=0, sticky="w", pady=3)
             lbl = tk.Label(f2, text="", bg=FIELD, fg=ACCENT, width=10, pady=4, font=("Segoe UI Semibold", 10))
             lbl.grid(row=i, column=1, sticky="w", padx=(10, 6))

@@ -22,12 +22,13 @@ echo (Python 3.12 gives the best result, because that is the version the launche
 echo.
 
 if exist wheels rmdir /s /q wheels
-%PY% -m pip wheel --wheel-dir wheels pyautogui pyperclip pynput
+%PY% -m pip wheel --wheel-dir wheels pyautogui pyperclip pynput pillow
 if errorlevel 1 goto :fail
 
 if exist _bundle rmdir /s /q _bundle
 mkdir _bundle\MapChaosRoller
 copy /y chaos_map_ui.py _bundle\MapChaosRoller\ >nul
+copy /y poe1_*.py _bundle\MapChaosRoller\ >nul
 copy /y Start_PoERoller.bat _bundle\MapChaosRoller\ >nul
 copy /y Start-PoERoller.ps1 _bundle\MapChaosRoller\ >nul
 copy /y README_FIRST.txt _bundle\MapChaosRoller\ >nul

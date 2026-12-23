@@ -12,7 +12,7 @@ $Root         = Join-Path $env:LOCALAPPDATA "MapChaosRoller"
 $PyHome       = Join-Path $Root "python"
 $Venv         = Join-Path $Root "venv"
 $InstallerUrl = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
-$Packages     = @("pyautogui", "pyperclip", "pynput")
+$Packages     = @("pyautogui", "pyperclip", "pynput", "pillow")
 
 function Show-Message($text, $icon) {
     [System.Windows.Forms.MessageBox]::Show($text, "PoE Roller", "OK", $icon) | Out-Null
@@ -116,7 +116,7 @@ function Initialize-Environment($python) {
         if ($LASTEXITCODE -ne 0) { throw "Could not create the program's Python environment." }
     }
 
-    & $vpy -c "import pyautogui, pyperclip, pynput" 2>$null | Out-Null
+    & $vpy -c "import pyautogui, pyperclip, pynput, PIL" 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) { return $vpyw }
 
     # 1) libraries shipped next to this launcher (works with no internet)

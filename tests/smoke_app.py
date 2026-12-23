@@ -5,6 +5,8 @@ import os
 import re
 import tempfile
 import urllib.request
+
+from PIL import Image, ImageDraw
 # the stand-ins for tkinter and the game come from test_recomb.py; the widgets below act a bit more like real ones
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_recomb.py"), encoding="utf-8").read()
      .split("import chaos_map_ui as m")[0])
@@ -806,6 +808,41 @@ def price_(text, *found):
         if kind_ == "price_result":
             a._price_result(res_)
     return res_
+# what trades in bulk has a price per piece on poe.ninja; the search for single items finds none of it (live 2026-12-23: 31 Legion Threads,
+# 15 chaos each, were "No listings"). Texts as the game copies them
+def stack_(cls, name, n, size, rarity="Normal"):
+    return f"Item Class: {cls}\r\nRarity: {rarity}\r\n{name}\r\n--------\r\nStack Size: {n}/{size}\r\n--------\r\nCan be used\r\n"
+
+
+NINJA_ = {"Thread": {"Legion Thread": 15.37}, "Currency": {"Divine Orb": 200.0, "Orb of Alteration": 0.2, "Dextral Catalyst": 3.0}, "Essence": {"Deafening Essence of Greed": 6.0},
+          "Fragment": {"Mortal Hope": 9.0}}
+sv_nin_, kinds_ = m._ninja_exchange, []
+m._ninja_exchange = lambda league, kind, *x: (kinds_.append((league, kind)), dict(NINJA_.get(kind, {})))[1]
+shown_ = lambda: [k_.get("text") for k_ in big_ if k_.get("text")]
+big_, sv_big, sv_det = [], a.price.r_big.config, a.price.r_detail.config
+a.price.r_big.config = a.price.r_detail.config = lambda **k: big_.append(k)
+for text_, one_, all_, asks_ in ((stack_("Map Fragments", "Legion Thread", 31, 100), "15 c", "2.4 div", ["Thread"]), (stack_("Stackable Currency", "Orb of Alteration", "1,250", 5000, "Currency"), "0.2 c", "1.2 div", ["Currency"]),
+                                 (stack_("Stackable Currency", "Deafening Essence of Greed", 1, 10, "Currency"), "6.0 c", None, ["Essence"]), (stack_("Stackable Currency", "Divine Orb", 2, 20, "Currency"), "1.0 div", "2.0 div", ["Currency"]),
+                                 (stack_("Map Fragments", "Mortal Hope", 4, 10), "9.0 c", "36 c", ["Fragment"]), (stack_("Stackable Currency", "Chaos Orb", 20, 20, "Currency"), "1.0 c", "20 c", [])):
+    a._bulk.clear(), kinds_.clear(), big_.clear()
+    r_ = price_(text_)
+    say_ = " | ".join(pops_[-1][1])
+    check(not asked_ and [k_ for _l, k_ in kinds_] == asks_ and say_.startswith(f"{one_} each") and ((all_ or "of them") in say_) == bool(all_) and "poe.ninja" in say_, f"price of a stack: {text_.splitlines()[2]} ({say_}, {kinds_}, {len(asked_)})")
+    check(shown_()[0] == f"{one_} each" and ((all_ or "of them") in shown_()[1]) == bool(all_) and a.price.history[-1]["price"] == one_, f"... on the page ({shown_()}, {a.price.history[-1]['price']})")
+price_(stack_("Map Fragments", "Legion Thread", 31, 100))
+kinds_.clear()
+price_(stack_("Map Fragments", "Legion Thread", 7, 100))
+check(not kinds_ and "of them" in " ".join(pops_[-1][1]) and "108 c" in " ".join(pops_[-1][1]), f"the list is asked for once in 15 minutes ({kinds_}, {pops_[-1]})")
+# without a price there: the trade site is asked, as before. No answer from poe.ninja is no price of 0
+r_ = price_(stack_("Map Fragments", "Strange Relic", 3, 10), 0)
+check(len(asked_) == 1 and "No listings like it." in pops_[-1][1] and "bulk" not in r_, f"nothing on poe.ninja: the trade site is asked ({len(asked_)}, {pops_[-1]})")
+def down_(*x):
+    raise RuntimeError("could not reach poe.ninja (offline)")
+m._ninja_exchange = down_
+a._bulk.clear()
+r_ = price_(stack_("Map Fragments", "Legion Thread", 31, 100), 0)
+check(len(asked_) == 1 and "bulk" not in r_ and not any(t_.startswith("0") for t_ in pops_[-1][1]), f"poe.ninja can't be reached ({pops_[-1]})")
+m._ninja_exchange, a.price.r_big.config, a.price.r_detail.config = sv_nin_, sv_big, sv_det
 FLAME_ = ("Item Class: Jewels\nRarity: Unique\nForbidden Flame\nCrimson Jewel\n--------\nItem Level: 84\n--------\n"
           "{ Unique Modifier }\nAllocates Berserker if you have the matching modifier on Forbidden Flesh\n")
 r_ = price_(FLAME_, 7)
@@ -909,6 +946,14 @@ its_ = [{"item": m.TR.parse_item(t)} for t in (
 st_._price(its_, True, 10.0)
 check([(it["price"], it["adv"]) for it in its_] == [(5.0, "?"), (5.0, "?"), (5.0, "vendor"), (1.0, "keep"), (200.0, "sell")],
       f"stash advice ({[(it['price'], it['adv']) for it in its_]})")
+# Threads took the place of scarabs in 3.30. poe.ninja has them in a list of their own, and its scarab list is empty (looked up 2026-12-23)
+m._ninja_exchange = lambda league, kind, *x: {"Thread": {"Ultimatum Thread": 2.01}}.get(kind, {})
+its_ = [{"item": m.TR.parse_item("Item Class: Map Fragments\r\nRarity: Normal\r\nUltimatum Thread\r\n--------\r\nStack Size: 25/100\r\n--------\r\n"
+                                 "Threads an Ultimatum Encounter into an Area\r\n--------\r\nCan be used in a personal Map Device to add content to a Map.\r\n")}]
+st_._price(its_, False, 10.0)
+check(its_[0]["price"] is not None and abs(its_[0]["price"] - 50.25) < 0.001 and its_[0]["adv"] == "sell", f"25 Threads at 2.01 chaos ({its_[0]['price']}, {its_[0]['adv']})")
+check("Thread" in m.FLIP_KINDS and "Scarab" not in m.FLIP_KINDS + m.NINJA_KINDS, "the Flip finder offers Threads, not scarabs")
+m._ninja_exchange = lambda *x: {"Orb of Alteration": 0.2, "Divine Orb": 200.0}
 # a unique is priced whatever its rolls, so a cheap one that has rolls can still be a good one (review 2026-12-22)
 found_[:] = [9, 9]
 UNI_ = "Item Class: Jewels\nRarity: Unique\nForbidden Flame\nCrimson Jewel\n--------\nItem Level: 84\n--------\n{ Unique Modifier }\n"
@@ -1212,7 +1257,7 @@ for key_ in (False, True):
                 ("Orb spam", Swap(*NEVER, at=at_, key=key_), ess_end),
                 ("Alteration", Swap(*NEVER, at=at_, key=key_, name="Orb of Alteration", text=MAGIC_), lambda g: alt_go(g, focus=True)[1]),
                 ("Horticrafting", SwapHorti(*NEVER, at=at_, key=key_), lambda g: horti_go(g, focus=True)[1]),
-                ("Annul fix-up", Swap("bad", "\n".join((LIFE_, FIRE_, STR_)), "\n".join((LIFE_, FIRE_, STR_)), at=at_, key=key_, name="Orb of Annulment",
+                ("Annul fix-up", Swap("bad", "\n".join((LIFE_, FIRE_, STR_)), "\n".join((LIFE_, FIRE_, STR_.replace("+52", "+53"))), at=at_, key=key_, name="Orb of Annulment",
                                       text=ADV_, second="\n".join((LIFE_, FIRE_))), lambda g: ess_end(g, max=2, **FX_))):
             end_ = go_(g)
             check(g.swapped or name_ == "Annul fix-up" and at_ > 5, f"{name_}, {why_}: the test reached its pause ({g.copies} reads)")
@@ -2397,16 +2442,16 @@ def fix_(base, sides, regex, **more):
     return r_[0], len(used_)
 a.stop_event.clear()
 LIFE_FIRE = '"to maximum life" "to fire resistance"'
-check(fix_("Opal Ring", "PSS", LIFE_FIRE) == ("unfixable", 1), f"fix-up: a suffix is missing and one is open ({fix_('Opal Ring', 'PSS', LIFE_FIRE)})")
+check(fix_("Opal Ring", "PSS", LIFE_FIRE) == ("missed", 1), f"fix-up: a suffix is missing and one is open ({fix_('Opal Ring', 'PSS', LIFE_FIRE)})")
 check(fix_("Opal Ring", "PSSS", LIFE_FIRE) == ("unfixable", 0), f"fix-up: the suffixes are full, so no Exalted Orb can add it ({fix_('Opal Ring', 'PSSS', LIFE_FIRE)})")
-check(fix_("Opal Ring", "PPP", LIFE_FIRE) == ("unfixable", 1), "fix-up: ... full prefixes don't matter for it")
-check(fix_("Opal Ring", "PSSS", '"to maximum life" "4\\d% to fire res"') == ("unfixable", 1), "fix-up: a term whose side isn't known is tried")
+check(fix_("Opal Ring", "PPP", LIFE_FIRE) == ("missed", 1), "fix-up: ... full prefixes don't matter for it")
+check(fix_("Opal Ring", "PSSS", '"to maximum life" "4\\d% to fire res"') == ("missed", 1), "fix-up: a term whose side isn't known is tried")
 check(fix_("Simplex Amulet", "PSS", '"to maximum life" "to maximum mana"') == ("unfixable", 0), "fix-up: a Simplex Amulet with three mods is full")
 check(fix_("Opal Ring", "PSS", '"to maximum life" "!to something"') == ("unfixable", 0), "fix-up: an avoided stat isn't fixed by adding one more")
-check(fix_("Opal Ring", "PSSS", LIFE_FIRE, end="--------\nHunter Item\n") == ("unfixable", 1), "fix-up: an influenced item can have a prefix the lists lack")
-check(fix_("Opal Ring", "PSSS", '"to maximum life"', fx_pre=2, fx_keep=5) == ("unfixable", 1), "fix-up: 2 prefixes wanted, one is there")
+check(fix_("Opal Ring", "PSSS", LIFE_FIRE, end="--------\nHunter Item\n") == ("missed", 1), "fix-up: an influenced item can have a prefix the lists lack")
+check(fix_("Opal Ring", "PSSS", '"to maximum life"', fx_pre=2, fx_keep=5) == ("missed", 1), "fix-up: 2 prefixes wanted, one is there")
 check(fix_("Opal Ring", "PSSS", '"to maximum life"', fx_suf=4, fx_keep=5) == ("unfixable", 0), "fix-up: more suffixes wanted than fit")
-check(fix_("Ratcheting Ring", "SSSSS", '"to maximum life" "to fire resistance"') == ("unfixable", 1), "fix-up: a Ratcheting Ring takes six suffixes")
+check(fix_("Ratcheting Ring", "SSSSS", '"to maximum life" "to fire resistance"') == ("missed", 1), "fix-up: a Ratcheting Ring takes six suffixes")
 # the Build crafter: a PoB build's item, its mods' tiers, and Plan this item filling the Craft planner
 import poe1_build as PB_
 import poe1_pobcraft as PCB_
@@ -2624,17 +2669,313 @@ check("Simplex" in said_["note"] and "Cogwork" not in said_["note"], f"odds wind
 said_ = odds_says("Staves", "GlobalIncreaseChaosSpellSkillGemLevel", "GlobalIncreaseLightningSpellSkillGemLevel", fin=(1,), sub="")
 check(said_["fbig"] == "Cannot land it" and "same group" in said_["fsub"], f"odds window: a Regal can't add a modifier of the same group ({said_})")
 a.craft_state = sv_st
+# ----- a run that ends because nothing changes any more: those last clicks used no orb and no lifeforce, so they aren't counted (seen in
+# the game on 2026-12-23: 4 station crafts without lifeforce were 300 Wild and 23.8 chaos in the session, the history and "Lifeforce you have")
+class Refuses(Game):
+    """After `good` orbs the item takes no more of them: the orb stays on the cursor, and nothing changes."""
+    def __init__(self, *lines, good=2, **k):
+        super().__init__(*lines, **k)
+        self.good = good
+
+    def click(self, *args, button="left", **k):
+        if button == "right" or not self.near(self.item_at) or self.orbs < self.good:
+            super().click(*args, button=button, **k)
+
+
+a.pause_event.clear()
+a.vars["focus_guard"].set(False)
+for hold_ in (True, False):
+    HOLD[0] = hold_
+    n = roll(Refuses(*NEVER))
+    msgs_ = drain("rolls")          # roll() reads nothing of the run
+    check(n == 2 and msgs_ and msgs_[-1][1] == 2, f"map: 2 Chaos Orbs used, then 3 clicks that did nothing (orb in hand: {hold_}): {msgs_[-1:]}")
+    n = ess_run(Refuses(*NEVER))
+    check(n == 2 and m.history_load()[-1]["result"] == "STALLED" and m.history_load()[-1]["counts"].get("orb") == 2, f"orb spam: 2 used ({hold_}, {m.history_load()[-1]})")
+    n = ess_run(Refuses(*NEVER, good=0, name="Orb of Scouring", orb=(30, 30)), chaos=False, mode="scour", ess=(70, 70))
+    check(n == 0 and m.history_load()[-1]["result"] == "STALLED" and not m.history_load()[-1]["counts"].get("scour"), f"essence: no Orb of Scouring used ({hold_}, {m.history_load()[-1]})")
+HOLD[0] = False
+
+
+class DeadPauseDead(Refuses):
+    """Two clicks do nothing, then a pause with another item put in the slot, then nothing does anything (numbers review 2026-12-23: the two
+    clicks from before the pause stayed counted)."""
+    seen_, paused_ = 0, False
+
+    def copy(self):
+        super().copy()
+        self.seen_ += self.near(self.item_at)
+        if self.near(self.item_at) and self.seen_ == 3 and not self.paused_:       # the third read: two dead clicks are known
+            self.paused_ = True
+            a.pause_event.set()
+            m.threading.Timer(0.15, lambda: (setattr(self, "at", 1), a.pause_event.clear())).start()
+
+
+for go_, key_ in ((lambda g_: roll(g_), None), (lambda g_: ess_run(g_), "orb")):
+    g = DeadPauseDead("bad 1", "bad 2", good=0)
+    go_(g)
+    msgs_ = drain("rolls")
+    used_ = msgs_[-1][1] if key_ is None else m.history_load()[-1]["counts"].get(key_)
+    check(g.paused_ and g.orbs == 0 and not used_, f"two dead clicks, a pause, another item, dead clicks: nothing was used ({key_ or 'map'}: {used_}, {g.orbs})")
+
+
+class Trades(Game):
+    """A map is on the cursor from the start: every click swaps it with the one in the slot."""
+    n = 0
+
+    def click(self, *args, button="left", **k):
+        if button == "left" and self.near(self.item_at):
+            self.n, self.at = self.n + 1, 1 - self.at
+
+
+fx_ = {"fx_keep": 0, "fx_pre": 0, "fx_suf": 0, "fx_ann": 5, "fx_exa": 5, "fx_ann_pos": [ORB], "fx_exa_pos": [(30, 30)], "fx_miss": 1}
+two_ = ADV_.format(LIFE_ + "\n" + STR_)
+for rx_, want_ in (('"maximum life" "fire res"', "exalt"), ('"maximum life"', "annul")):
+    said_, clicks_ = [], []
+    t_ = m.parse_terms(rx_, m.craft_match_text)[0]
+    got_ = m.run_fixup(a, dict(fx_), two_, t_, lambda x: all(t.search(x) for t in t_), lambda: two_, clicks_.append, said_.append, lambda: None)
+    check(got_ == ("missed", two_, 0, 0) and len(clicks_) == 1 and "did not change" in said_[-1], f"fix-up: the {want_} did nothing, so it isn't counted ({got_[0]}, {got_[2:]}, {clicks_}, {said_[-1:]})")
+    slow_ = [two_, two_ + "x", two_ + "x"]
+    got_ = m.run_fixup(a, dict(fx_), two_, t_, lambda x: all(t.search(x) for t in t_), lambda: slow_.pop(0) if len(slow_) > 1 else slow_[0], clicks_.append, said_.append, lambda: None)
+    check(got_[1:] == (two_ + "x", int(want_ == "annul"), int(want_ == "exalt")), f"... in a slow game the first look still shows the old item: it did land ({got_[0]}, {got_[2:]})")
+m.DRY["on"] = True
+got_ = m.run_fixup(a, dict(fx_), two_, t_, lambda x: all(t.search(x) for t in t_), lambda: two_, clicks_.append, said_.append, lambda: None)
+m.DRY["on"] = False
+check(got_ == ("unfixable", two_, 1, 0), f"fix-up in a dry run: it goes on, and shows what would be used ({got_[0]}, {got_[2:]})")
+# on the pages: the run stops and leaves the item, which has all or nearly all of the target. It was rerolled
+
+
+class MissFix(HortiGame):
+    """The click after `good` orbs misses the item, the later ones don't."""
+    good, missed = 0, False
+
+    def click(self, *args, button="left", **k):
+        if button == "left" and self.near(self.item_at) and self.held and self.orbs == self.good and not self.missed:
+            self.missed = True
+        else:
+            super().click(*args, button=button, **k)
+
+
+page_ = dict(fx_, fx_on=True, fx_annx=False, adv=True, regex='"maximum life"')
+for go_, good_, lines_ in ((lambda g_: ess_run(g_, **page_), 1, (DEX_, LIFE_ + "\n" + STR_)), (lambda g_: horti_go(g_, None, **page_), 0, (LIFE_ + "\n" + STR_,))):
+    g = MissFix(*lines_, LIFE_, DEX_, STR_, DEX_, STR_, item=MAP, name="Chaos Orb, Orb of Annulment", text=ADV_)
+    g.good = good_
+    go_(g)
+    last_ = m.history_load()[-1]
+    check(g.missed and g.at == good_ and not g.crafts and last_["result"] == "STOPPED" and "did nothing" in last_["detail"] and not last_["counts"].get("annul"),
+          f"... on the page: the run stops there ({g.at}, {g.crafts} crafts, {last_['result']}, {last_['counts']}, {last_['detail']!r})")
+g = Trades("bad 1", "bad 2")
+roll(g)
+msgs_ = drain("rolls")
+check(g.n == 6 and msgs_ and msgs_[-1][1] == 0, f"map: two maps that trade places used no orb ({g.n}, {msgs_[-1:]})")
+hg, txt = horti_go(HortiGame("bad 1", "bad 2", "bad 3", item=MAP), cost={"W": 100})
+last_ = m.history_load()[-1]
+check(last_["result"] == "STALLED" and hg.crafts == 5 and last_["counts"]["crafts"] == 2 and last_["life"] == {"W": 200} and "crafts 2 {'W': 200}" in txt and "Lifeforce used: 200 Wild" in txt,
+      f"horti: 2 crafts, then 3 without lifeforce ({hg.crafts}, {last_['counts']}, {last_['life']}, {txt[-330:]})")
+
+
+class SwapperRefuses(Swapper):
+    """Takes `good` orbs, then none: neither Alterations nor Augmentations."""
+    good = 1
+
+    def click(self, *args, button="left", **k):
+        if button == "right" or not self.near(self.item_at) or len(self.done) < self.good:
+            super().click(*args, button=button, **k)
+
+
+class MissesOne(Swapper):
+    """The click after `good` orbs misses the item, the later ones don't."""
+    good, missed = 1, False
+
+    def click(self, *args, button="left", **k):
+        if button == "left" and self.near(self.item_at) and self.hand and len(self.done) == self.good and not self.missed:
+            self.missed = True
+        else:
+            super().click(*args, button=button, **k)
+
+
+class Slow(Swapper):
+    """From the second orb on, the first copy after an orb still shows the item from before it. The other orbs have a spot of their own."""
+    late = 0
+
+    def near(self, p):
+        return super().near(p) or p == self.orb_at and super().near((160, 60))
+
+    def copy(self):
+        at_ = self.at
+        if self.near(self.item_at) and len(self.done) > max(1, self.late):
+            self.late, self.at = len(self.done), at_ - 1
+        super().copy()
+        self.at = at_
+
+
+class SlowRefuses(Slow):
+    """Only the second orb's result comes late, and after three orbs the item takes no more."""
+    def copy(self):
+        self.late = 9 if len(self.done) > 2 else self.late
+        super().copy()
+
+    def click(self, *args, button="left", **k):
+        if button == "right" or not self.near(self.item_at) or len(self.done) < 3:
+            super().click(*args, button=button, **k)
+
+
+class SlowGame(HortiGame):
+    """The first copy after the second orb (or craft) still shows the item from before it."""
+    late = False
+
+    def copy(self):
+        at_ = self.at
+        if self.near(self.item_at) and at_ == 2 and not self.late:
+            self.late, self.at = True, 1
+        super().copy()
+        self.at = at_
+
+
+for hold_ in (True, False):
+    g = SwapperRefuses(ring_(DEX_), ring_(LIFE_), ring_(STR_), ring_(DEX_))
+    end_, n_ = aug_go(g, hold=hold_)
+    check(g.done == ["alt"] and n_ == {"alt": 1} and "not changing" in end_ and m.history_load()[-1]["counts"] == dict(dict.fromkeys(m.CRAFT_COUNT_KEYS, 0), alt=1),
+          f"alteration: 1 Alteration, then 3 and the smart Augmentations did nothing (orb in hand: {hold_}): {g.done}, {n_}, {end_!r}")
+    # ... also when the last orb that worked was the Augmentation after a hit, or a smart one (numbers review 2026-12-23: 1 dead Alteration counted)
+    g = SwapperRefuses(ring_(DEX_), ring_(LIFE_), ring_(LIFE_, STR_, end="AUG\n"), ring_(DEX_))
+    g.good = 2
+    end_, n_ = aug_go(g, rx='"maximum life"', action="augment", final="fire res", smart=False, hold=hold_)
+    check(g.done == ["alt", "aug"] and n_ == {"alt": 1, "augment": 1} and "not changing" in end_, f"... after the Augmentation of a hit ({hold_}): {g.done}, {n_}, {end_!r}")
+    g = SwapperRefuses(ring_(LIFE_), ring_(LIFE_, STR_, end="AUG\n"), ring_(DEX_))
+    end_, n_ = aug_go(g, rx='"maximum life" "fire res"', action="stop", hold=hold_)
+    check(g.done == ["aug"] and n_ == {"augment": 1} and "not changing" in end_, f"... after a smart Augmentation ({hold_}): {g.done}, {n_}, {end_!r}")
+    # the item doesn't change with any other orb either (found on 2026-12-23 with the checks above): the run clicked on until that orb's Max,
+    # counted every click, and filed a hit once more for each Scouring that did nothing
+    ANY_ = "Orb of Alteration, Orb of Transmutation, Orb of Scouring, Regal Orb, Orb of Annulment, Exalted Orb"
+    rare_ = lambda *mods: ring_(*mods).replace("Rarity: Magic", "Rarity: Rare")
+    plain_ = ring_().replace("Rarity: Magic", "Rarity: Normal")
+    for what_, lines_, good_, more_, used_, hits_ in (
+            ("Transmutation on the normal item", (plain_, ring_(DEX_)), 0, {"prep": True}, {}, 0),
+            ("Scouring of the rare item", (rare_(DEX_), plain_), 0, {"prep": True}, {}, 0),
+            ("Scouring of a hit", (ring_(DEX_), ring_(LIFE_), plain_), 1, {"action": "scour"}, {"alt": 1}, 1),
+            ("Scouring after a missed final regex", (ring_(DEX_), ring_(LIFE_), rare_(LIFE_, STR_), plain_), 2, {"action": "regal_check", "final": "fire res"}, {"alt": 1, "regal": 1}, 0),
+            ("Alterations after an Annulment that isn't allowed", (ring_(DEX_), ring_(LIFE_), ring_(DEX_)), 1, {"action": "annul", "final": '"maximum life" "fire res"'}, {"alt": 1}, 0),
+            ("... the same with Annul until", (ring_(DEX_), ring_(LIFE_), ring_(DEX_)), 1, {"action": "annul_to", "final": '"maximum life" "fire res"'}, {"alt": 1}, 0)):
+        g = SwapperRefuses(*lines_, ring_(STR_))
+        g.good, g.name = good_, ANY_
+        end_, n_ = aug_go(g, rx='"maximum life"', smart=False, hold=hold_, **more_)
+        h_ = m.history_load()[-1]
+        check((h_["result"], h_["hits"]) == ("STALLED", hits_) and n_ == used_ and "not changing" in end_ and not g.lifted, f"nothing changes any more, {what_} ({hold_}): {n_}, {h_['result']}, {h_['hits']} hits, {end_!r}")
+    # the next orb of a hit does nothing (a missed click): the hit stays as it is, for the player. It was scoured or rerolled
+    for act_, item_, final_, orb_ in (("regal", ring_(LIFE_), "", "Regal"), ("regal_exalt", ring_(LIFE_), "", "Regal"), ("regal_check", ring_(LIFE_), "fire res", "Regal"),
+                                      ("regal_exalt_check", ring_(LIFE_), "fire res", "Regal"), ("augment", ring_(LIFE_), "fire res", "Augmentation"), ("augment", ring_(LIFE_), "", "Augmentation"),
+                                      ("annul", ring_(LIFE_, STR_), '"maximum life" "!strength"', "Annulment"), ("annul", ring_(LIFE_, STR_), "", "Annulment"),
+                                      ("annul_to", ring_(LIFE_, STR_), '"maximum life" "!strength"', "Annulment")):
+        g = MissesOne(ring_(DEX_), item_, ring_(DEX_), ring_(STR_), ring_(DEX_), ring_(STR_))
+        g.good, g.name = 1, ANY_
+        end_, n_ = aug_go(g, rx='"maximum life"', action=act_, final=final_, smart=False, hold=hold_)
+        h_ = m.history_load()[-1]
+        check((h_["result"], h_["hits"]) == ("MATCH", 1) and n_ == {"alt": 1} and g.at == 1 and f"{orb_} Orb changed nothing" in end_.replace("Orb of Annulment", "Annulment Orb").replace("Orb of Augmentation", "Augmentation Orb") and not g.lifted,
+              f"{act_}, final {final_!r}: the click missed, the hit is kept ({hold_}): {n_}, at {g.at}, {h_['result']}, {end_!r}")
+    # ... but a slow game, whose copy shows the new item a moment later, is no missed click
+    for act_, lines_, final_, used_ in (("regal", (ring_(LIFE_), rare_(LIFE_, STR_)), "", {"alt": 1, "regal": 1}), ("regal_exalt", (ring_(LIFE_), rare_(LIFE_, STR_), rare_(LIFE_, STR_, FIRE_)), "", {"alt": 1, "regal": 1, "exalt": 1}),
+                                        ("annul", (ring_(LIFE_, STR_), ring_(LIFE_)), "", {"alt": 1, "annul": 1}), ("annul_to", (ring_(LIFE_, STR_), ring_(LIFE_)), '"maximum life" "!strength"', {"alt": 1, "annul": 1})):
+        g = Slow(ring_(DEX_), *lines_, ring_(DEX_))
+        g.name = ANY_
+        end_, n_ = aug_go(g, rx='"maximum life"', action=act_, final=final_, smart=False, hold=hold_, orbs=dict(dict.fromkeys(m.CRAFT_COUNT_KEYS, (160, 60)), alt=ORB))
+        check(n_ == used_ and "nothing" not in end_ and g.at == len(lines_) and m.history_load()[-1]["hits"] == 1, f"{act_}: a slow game is no missed click ({hold_}): {n_}, at {g.at}, {end_!r}")
+    # a plain copy (Ctrl + C) doesn't show how many modifiers there are: an Augmentation that does nothing can mean that the item is full. With
+    # a final regex that isn't met the run goes on, as before (numbers review 2026-12-23: it stopped and called it a missed click)
+    bare_ = lambda *mods: ring_(*[x.split("\n")[1] for x in mods])
+    g = Swapper(bare_(DEX_), bare_(LIFE_, STR_), bare_(DEX_), bare_(LIFE_, FIRE_), bare_(DEX_))
+    end_, n_ = aug_go(g, rx='"maximum life"', action="augment", final="fire res", smart=False, adv=False, hold=hold_)
+    check(g.at == 3 and n_ == {"alt": 3} and m.history_load()[-1]["hits"] == 1 and "no room" in end_, f"plain copy, the hit is full ({hold_}): {n_}, at {g.at}, {end_!r}")
+    g = MissesOne(bare_(DEX_), bare_(LIFE_, STR_), bare_(LIFE_), bare_(DEX_), bare_(STR_), bare_(DEX_))
+    end_, n_ = aug_go(g, rx='"maximum life"', action="annul", final='"maximum life" "!strength"', smart=False, adv=False, hold=hold_)
+    check(g.at == 1 and n_ == {"alt": 1} and "use it yourself" in end_, f"plain copy, the Annulment missed ({hold_}): {n_}, at {g.at}, {end_!r}")
+    # a hit that a smart Augmentation finished is filed once too when its Scouring does nothing
+    g = SwapperRefuses(ring_(LIFE_), ring_(LIFE_, FIRE_, end="AUG\n"), plain_, ring_(DEX_))
+    g.name = ANY_
+    end_, n_ = aug_go(g, action="scour", hold=hold_)
+    h_ = m.history_load()[-1]
+    check((h_["result"], h_["hits"]) == ("STALLED", 1) and n_ == {"augment": 1}, f"the Scouring of a hit from a smart Augmentation ({hold_}): {n_}, {h_['result']}, {h_['hits']} hits")
+    # the game answers late: those orbs were used
+    g = SlowRefuses(ring_(DEX_), ring_(STR_), ring_(DEX_, STR_), ring_(DEX_), ring_(STR_))
+    end_, n_ = aug_go(g, rx='"maximum life"', smart=False, hold=hold_)
+    check(g.done == ["alt"] * 3 and n_ == {"alt": 3} and "not changing" in end_, f"a slow game, then nothing changes any more ({hold_}): {g.done}, {n_}, {end_!r}")
+for go_, key_ in ((lambda g_: roll(g_), None), (lambda g_: ess_run(g_), "orb"), (lambda g_: horti_go(g_), "crafts")):
+    g = SlowGame("bad 1", "bad 2", "bad 3", "bad 4", item=MAP)
+    go_(g)
+    msgs_ = drain("rolls")
+    used_ = msgs_[-1][1] if key_ is None else m.history_load()[-1]["counts"].get(key_)
+    check(g.at == 3 and used_ == 3, f"a slow game, then nothing changes any more: 3 used ({key_ or 'map'}: {used_}, at {g.at})")
+
+# ... a pause right between the two looks, with another item put in: the first look had seen that the click did nothing
+g, sv_sleep2, cut_ = Refuses("bad 1", "bad 2", good=0), a._sleep, []
+
+
+def pause_cut(secs):
+    if secs == 0.4 and not cut_:
+        cut_.append(1)
+        a.pause_event.set()
+        g.lifted = True                      # the player takes the item out
+        m.threading.Timer(0.25, lambda: (setattr(g, "at", 1), setattr(g, "lifted", False), a.pause_event.clear())).start()
+    sv_sleep2(secs)
+
+
+a._sleep = pause_cut
+ess_run(g)
+a._sleep = sv_sleep2
+last_ = m.history_load()[-1]
+check(cut_ and g.orbs == 0 and last_["result"] == "STALLED" and not last_["counts"].get("orb"), f"a pause between the two looks: no orb was used ({last_['result']}, {last_['counts']})")
+
+
+# ----- the roller's own window over a spot ("Keep this window on top" is on from the start): the click would press something in the roller
+sv_own, m.own_window_here = m.own_window_here, lambda: True
+hg, txt = horti_go(HortiGame(*NEVER, item=MAP))
+check(hg.crafts == 0 and not hg.lifted and "own window" in txt and m.history_load()[-1]["counts"]["crafts"] == 0, f"horti: the window covers the Craft button ({hg.crafts}, {txt[-300:]})")
+check(m.history_load()[-1]["result"] == "WINDOW IN THE WAY" and "Error" not in m.history_load()[-1]["detail"], f"... said as what it is, not as an error to report ({m.history_load()[-1]})")
+g = Game(*NEVER)
+check(roll(g) == 0 and not g.held, "map: ... no orb is picked up")
+drain()
+roll(Game(*NEVER))
+said_1 = done_text()
+ess_run(Game(*NEVER))
+g = Swapper(*STEPS_)
+end_, n_ = aug_go(g)
+check(said_1.startswith("The roller's own window") and [h_["result"] for h_ in m.history_load()[-2:]] == ["WINDOW IN THE WAY"] * 2 and not n_ and not g.done and end_.startswith("The roller's own window"),
+      f"... on every page ({said_1!r}, {[h_['result'] for h_ in m.history_load()[-2:]]}, {n_}, {end_!r})")
+m.own_window_here = sv_own
+# ... and a pop-up of the roller ("whisper from ...") that is still open when a run goes on is closed first: it can lie over the orbs
+pop_log, sv_after2, g = [], a.after, Game(*NEVER)
+a.after = lambda ms, f=None, *x: f and f(*x)
+
+
+def whisper_():
+    if g.orbs == 2 and g.held and not a.overlay.pops:
+        a.overlay.pops = [type("Pop", (), {"destroy": lambda s_: pop_log.append(len(events) - at_[0])})()]
+        at_[0] = len(events) + 1
+        a.pause_event.set()
+        m.threading.Timer(0.05, a.pause_event.clear).start()
+
+
+at_, g.on_click = [0], whisper_
+events.clear()
+n = roll(g, max_rolls=6)
+a.after = sv_after2
+check(n == 6 and pop_log[:1] == [0] and not a.overlay.pops, f"a pop-up from the pause is closed before the next click ({n}, {pop_log}, {len(a.overlay.pops)})")
+a.overlay.pops = []
+
+
 # ----- the Stash tools page: moving items, the factory and the map device click by themselves, so they keep the same rules as every run:
 # stop key, pause, screen corner, dry run, the game in front (found by reading the code, 2026-12-23: they had none of these checks here) -----
 class StashGame:
     """The stash over the inventory. A cell holds an item's text; Ctrl + click moves it between the open tab and the inventory. Maps and
     magic rings ("2 to go") are rolled by the orb stack in the inventory: each orb brings the target one nearer."""
-    SRC, DST, DEVICE, ACTIVATE = (100, 60), (200, 60), (500, 60), (500, 90)
+    SRC, DST = (100, 60), (200, 60)
 
-    def __init__(self, tab, inv=None, room=144, on_click=None, big=False):
+    def __init__(self, tab, inv=None, room=144, on_click=None, big=False, affinity=None, lag=0, after_dst="src"):
         self.big = big                       # items have their real size, kept under their top left cell
-        self.tabs, self.open, self.inv = {"src": dict(tab), "dst": {}}, "src", dict(inv or {})
-        self.room, self.on_click, self.mouse, self.held, self.did, self.device = room, on_click, (5, 5), None, [], []
+        self.affinity = affinity             # the tab that Ctrl + click sends every item to, whichever is open; with Shift it goes to the open one
+        self.lag, self.next = lag, None      # seconds until the game shows the tab that was clicked
+        self.after_dst = after_dst           # what the place of this tab's name opens once the done tab was open: the row of names can move along
+        self.tabs, self.open, self.inv = {"src": dict(tab), "dst": {}, "third": {(7, 7): TO_MAP.format(99, 9)}}, "src", dict(inv or {})
+        self.room, self.on_click, self.mouse, self.held, self.did = room, on_click, (5, 5), None, []
 
     def cells(self, where):
         return {"tab": ((100, 100), 12, 12), "inv": ((300, 100), 5, 12)}[where]
@@ -2644,6 +2985,8 @@ class StashGame:
         return key in cells
 
     def here(self, p=None):
+        if self.next and m.time.time() >= self.next[0]:
+            self.open, self.next = self.next[1], None
         x, y = p or self.mouse
         for where in ("tab", "inv"):
             (x0, y0), rows, cols = self.cells(where)
@@ -2672,18 +3015,12 @@ class StashGame:
         self.did.append((button, frozenset(keys_down), self.mouse))
         for name, spot in (("src", self.SRC), ("dst", self.DST)):
             if self.near(spot):
-                self.open = name
-        if self.near(self.DEVICE):
-            self.device.append("open")
-        elif self.near(self.ACTIVATE):
-            self.device.append("activate")
-        elif key not in cells:
+                self.next = m.time.time() + self.lag, self.after_dst if name == "src" and self.open == "dst" else name
+        if key not in cells:
             return
         elif "ctrl" in keys_down:
-            if self.device:
-                self.device.append(cells.pop(key).split("\n")[2])
-                return
-            to, rows, cols, room = (self.inv, 5, 12, 60) if cells is not self.inv else (self.tabs[self.open], 12, 12, self.room)
+            to = self.tabs[self.affinity if self.affinity and "shift" not in keys_down else self.open]
+            to, rows, cols, room = (self.inv, 5, 12, 60) if cells is not self.inv else (to, 12, 12, self.room)
             spot = self.place(to, rows, cols, cells[key])
             if len(to) < room and spot:
                 to[spot] = cells.pop(key)
@@ -2706,16 +3043,104 @@ class StashGame:
             clip["text"] = cells[key]
 
 
+SLOT_AT, ACT_AT = (700, 75), (700, 90)
+
+
+class DeviceGame(StashGame):
+    """The map device of 3.30.0f, as tried in the game on 2026-12-23. It opens the Atlas over everything. The slot for the map and Activate are
+    there only when an area is chosen (the game remembers it), and the inventory comes with them. It stays (bag) when the area is left again.
+    Ctrl + click puts a map into the slot, or into the device's storage when there is no free slot; Threads always go into the storage. The tooltip
+    of an area under the mouse covers the title of the Atlas. Activate is gold with a map in the slot, else grey, and lit under the mouse. The
+    panel lies over its area: always at the same height, but further left or right (shift) for another one."""
+    DEVICE = (500, 60)
+
+    def __init__(self, inv, atlas=False, area=True, slot="", stash=False, lag=0, far=False, stuck=False, dead=False, bag=False, shift=0):
+        super().__init__({}, inv, lag=lag)
+        self.atlas, self.area, self.slot, self.stash = atlas, area, slot, stash
+        self.far, self.stuck, self.dead = far, stuck, dead      # too far from the device; Ctrl + click does nothing; Activate does nothing
+        self.bag, self.SLOT, self.ACTIVATE = bag, (SLOT_AT[0] + shift, SLOT_AT[1]), (ACT_AT[0] + shift, ACT_AT[1])
+        self.storage, self.device, self.opens = [], [], None
+
+    def tick(self):
+        if self.opens and m.time.time() >= self.opens:
+            self.atlas, self.stash, self.opens = True, False, None
+
+    def panel(self):
+        self.tick()
+        return self.atlas and self.area
+
+    def shown(self):
+        """Is the inventory on screen?"""
+        return self.panel() or (self.bag if self.atlas else self.stash)
+
+    def holds(self, p):
+        return super().holds(p) if self.shown() else sum(p) % 40 < 30      # walls and floor look like items
+
+    def copy(self):
+        if self.panel() and self.near(self.SLOT):
+            clip["text"] = self.slot or clip["text"]
+        elif self.shown():
+            super().copy()
+
+    def click(self, *args, button="left", **k):
+        self.on_click and self.on_click()
+        self.did.append((button, frozenset(keys_down), self.mouse))
+        cells, key = self.here()
+        if not self.panel():
+            if self.near(self.DEVICE):
+                self.device.append("a click on the Atlas" if self.atlas else "open")
+                self.opens = None if self.atlas or self.far else m.time.time() + self.lag
+            elif self.shown() and key in cells and "ctrl" in keys_down:
+                self.storage.append(cells.pop(key))
+                self.device.append("into the storage" if self.atlas else "into the stash")
+        elif self.near(self.DEVICE):
+            self.device.append("a click on the Atlas")
+        elif self.near(self.ACTIVATE):
+            self.device.append("activate " + (self.slot.split("\n")[2] if self.slot else "nothing"))
+            if self.slot and not self.dead:
+                self.atlas, self.slot = False, ""
+        elif key in cells and "ctrl" in keys_down and not self.stuck:
+            text = cells.pop(key)
+            if "Maps" in text and not self.slot:
+                self.slot = text
+            else:
+                self.storage.append(text)
+
+    def shot(self, region):
+        """What the screen shows there: the title of the Atlas in dark letters on a gold plate, or the hideout."""
+        self.tick()
+        x, y, w, h = region
+        im = Image.new("RGB", (1000, 400), (60, 45, 35))
+        d = ImageDraw.Draw(im)
+        for i in range(0, 1000, 9):
+            d.line((i, 0, 1000 - i, 400), fill=(90, 70, 40), width=2)
+        area_tip = self.atlas and not self.area and self.near(self.DEVICE)
+        if self.atlas and not area_tip:
+            d.rectangle((420, 10, 580, 40), fill=(182, 154, 99))
+            for i, c in enumerate("ATLAS"):
+                d.rectangle((470 + i * 13, 16, 474 + i * 13, 34), fill=(25, 20, 15))
+                d.rectangle((470 + i * 13, 16 + "ATLAS".index(c) * 4, 479 + i * 13, 19 + "ATLAS".index(c) * 4), fill=(25, 20, 15))
+        if self.panel():
+            lit, x0 = 40 * self.near(self.ACTIVATE), self.ACTIVATE[0]
+            d.rectangle((x0 - 60, 78, x0 + 60, 102), fill=(70 + lit, 30 + lit, 20 + lit) if self.slot else (45 + lit,) * 3)
+            for i, bar in enumerate((0, 3, 1, 2, 3, 0, 2, 1, 3)):
+                d.rectangle((x0 - 50 + i * 12, 83, x0 - 47 + i * 12, 97), fill=(215 + lit, 160 + lit, 80 + lit) if self.slot else (175 + lit,) * 3)
+                d.rectangle((x0 - 50 + i * 12, 83 + bar * 4, x0 - 42 + i * 12, 85 + bar * 4), fill=(215 + lit, 160 + lit, 80 + lit) if self.slot else (175 + lit,) * 3)
+        return im.crop((x, y, x + w, y + h))
+
+
 TO_MAP = "Item Class: Maps\nRarity: Rare\nDread {}\nCrypt Map\n--------\n{} to go\n"
 TO_RING = "Item Class: Rings\nRarity: Magic\nCoral Ring {}\n--------\n{} to go\n"
 ORB_AT, st_ = (0, 0), a.stash
 sv_stash = (st_.after, m.ST.filled_cells, pg.moveTo, m.game_in_focus, dict((k_, v_.get()) for k_, v_ in a.vars.items()), a.regex_text.typed, set(a.selected), set(a.craft.selected), a._active_runner)
 m.ST.filled_cells = lambda img, cen, origin, size, thr=9.0: {k for k, p in cen.items() if GAME[0].holds(p)}
-pg.screenshot = lambda region=None: "picture"
+StashGame.shot = lambda self, region: "picture"
+pg.screenshot = lambda region=None: GAME[0].shot(region)
+sv_rect, m._game_rect = m._game_rect, lambda: (0, 0, 1000, 400)
 FRONT = [True]
 m.game_in_focus = lambda: FRONT[0]
 for k_, v_ in dict(unsafe_on=True, focus_guard=True, dry_run=False, st_grid="Normal stash tab (12 x 12)", st_x1=100, st_y1=100, st_x2=210, st_y2=210, inv_x1=300, inv_y1=100, inv_x2=410, inv_y2=140,
-                   inv_cols=12, inv_rows=5, fa_src_x=100, fa_src_y=60, fa_dst_x=200, fa_dst_y=60, md_x=500, md_y=60, md_ax=500, md_ay=90, md_scarabs=2, md_activate=True, chaos_x=300, chaos_y=100,
+                   inv_cols=12, inv_rows=5, fa_src_x=100, fa_src_y=60, fa_dst_x=200, fa_dst_y=60, md_x=500, md_y=60, md_sx=700, md_sy=75, md_ax=700, md_ay=90, md_activate=True, chaos_x=300, chaos_y=100,
                    max_rolls=5000, per_map=20, stall_limit=3, delay_min=0.1, delay_max=0.15, start_delay=1, chaos_have="", hit_value="", dry_stop=0, budget_val="", mode="single", use_selection=False,
                    m_pre="Any", m_suf="Any", m_wp="Off", m_ws="Off", hold_orb=True, c_regex='"pack size"', c_final_regex="", c_target_class="", c_action="stop", c_mode="single", c_smart=False, c_prep=False,
                    c_orb_check=False, c_adv=False, c_alt_x=300, c_alt_y=100, c_max=20, c_settle=0, debug_log=False).items():
@@ -2809,6 +3234,34 @@ a.vars["st_x2"].set(210)
 g = StashGame(stock_(65), orbs_(500), room=20)
 end_ = stash_go(g, st_.factory, "fa_note")
 check(len(g.tabs["dst"]) == 20 and len(g.tabs["src"]) == 6 and "full" in end_, f"factory: the done tab is full, so no second batch ({len(g.tabs['dst'])}, {len(g.tabs['src'])}, {end_!r})")
+# with an affinity for maps the game puts a Ctrl + clicked map into that tab, whichever is open: the rolled maps went back between the
+# others and were rolled again. Ctrl + Shift + click goes into the open tab (tried in PoE1 3.30.0f, 2026-12-23)
+g = StashGame(stock_(70), orbs_(500), affinity="src")
+end_ = stash_go(g, st_.factory, "fa_note")
+check(len(g.tabs["dst"]) == ready_(g, "dst") == 70 and not g.tabs["src"] and "2 batches done" in end_, f"factory: maps have an affinity for the tab they come from ({len(g.tabs['dst'])}, {len(g.tabs['src'])}, {end_!r})")
+# a game that takes a second to show a tab: the results didn't go into the done tab, and that tab's items were taken for the next batch
+g = StashGame(stock_(70), orbs_(500), lag=1.2)
+end_ = stash_go(g, st_.factory, "fa_note")
+check(len(g.tabs["dst"]) == ready_(g, "dst") == 70 and not g.tabs["src"] and "2 batches done" in end_, f"factory: a slow stash ({len(g.tabs['dst'])}, {len(g.tabs['src'])}, {end_!r})")
+# a name that opens another tab than the one it was picked for: it stops before the first item moves
+third_ = {(7, 7): TO_MAP.format(99, 9)}
+for what_, game_, vars_, say_ in (
+        ("the done tab's name opens this tab", {}, {"fa_dst_x": 100}, "another tab"),
+        ("this tab's name opens the done tab", {}, {"fa_src_x": 200}, "another tab"),
+        ("the names move along", {"after_dst": "third"}, {}, "while you see both")):
+    sv_pick = {k_: a.vars[k_].get() for k_ in vars_}
+    for k_, v_ in vars_.items():
+        a.vars[k_].set(v_)
+    g = StashGame(stock_(70), orbs_(500), **game_)
+    end_ = stash_go(g, st_.factory, "fa_note")
+    check(len(g.tabs["src"]) == 70 and g.tabs["third"] == third_ and list(g.inv) == [ORB_AT] and not any(k_ for _b, k_, _m in g.did) and say_ in end_, f"factory: {what_} ({len(g.tabs['src'])}, {g.tabs['third'] == third_}, {len(g.did)}, {end_!r})")
+    for k_, v_ in sv_pick.items():
+        a.vars[k_].set(v_)
+# ... and when they move only later on, after the first batch
+g = StashGame(stock_(70), orbs_(500))
+g.on_click = lambda: g.did and g.did[-1][1] == {"ctrl", "shift"} and setattr(g, "after_dst", "third")
+end_ = stash_go(g, st_.factory, "fa_note")
+check(len(g.tabs["dst"]) == 60 - 1 and len(g.tabs["src"]) == 70 - 59 and g.tabs["third"] == third_ and "1 batch" in end_ and "another tab" in end_, f"factory: the names move along after the first batch ({len(g.tabs['dst'])}, {len(g.tabs['src'])}, {end_!r})")
 # the questions a page asks before a run come once, before the factory begins. A pop-up in every batch took the game's place in front
 sv_ask, asked_ = m.messagebox.askyesno, []
 m.messagebox.askyesno = lambda title, text, **k: asked_.append(text) or yes_
@@ -2831,8 +3284,22 @@ def key_(name):
     return lambda: a._on_key(type("Key", (), {"name": a.hk[name], "char": None})())
 
 
-SCARAB_ = "Item Class: Map Fragments\nRarity: Normal\n{} Scarab\n--------\nx\n"
-BAG_ = {(0, 1): "Item Class: Rings\nRarity: Rare\nDoom Loop\nCoral Ring\n--------\nx\n", (1, 1): SCARAB_.format("Gilded"), (2, 1): TO_MAP.format(1, 1), (3, 1): TO_MAP.format(2, 1), (0, 2): SCARAB_.format("Winged"), (1, 2): SCARAB_.format("Rusted")}
+THREADS_ = "Item Class: Map Fragments\nRarity: Normal\n{} Thread\n--------\nStack Size: 20/100\n"
+BAG_ = {(0, 1): "Item Class: Rings\nRarity: Rare\nDoom Loop\nCoral Ring\n--------\nx\n", (1, 1): THREADS_.format("Breach"), (2, 1): TO_MAP.format(1, 1), (3, 1): TO_MAP.format(2, 1), (0, 2): THREADS_.format("Legion")}
+# picking the Activate button also teaches the roller how the title of the Atlas and the button look, the latter without the mouse on it
+GAME[0] = DeviceGame({}, atlas=True)
+GAME[0].mouse = ACT_AT
+sv_position, pg.position, sv_after = pg.position, lambda: GAME[0].mouse, st_.after
+st_.after = lambda ms, f=None, *x: f and f(*x)
+st_._pick("Activate button", "md_ax", "md_ay", 0)
+pg.position, st_.after = sv_position, sv_after
+check(GAME[0].mouse == ACT_AT and Image.open(m._icon_file("md_ax")).convert("RGB").getpixel((20, 30)) == (45, 45, 45), "picking Activate: the mouse is back on it, and the picture was taken without it")
+for what_, game_, want_ in (("the hideout", {}, (False, None)), ("the Atlas without an area", dict(atlas=True, area=False), (True, None)), ("an area chosen", dict(atlas=True), (True, (0, 0))),
+                            ("a map in the slot", dict(atlas=True, slot=TO_MAP.format(1, 1)), (True, (0, 0))), ("an area further left", dict(atlas=True, shift=-463), (True, (-463, 0))),
+                            ("one further right, with a map in the slot", dict(atlas=True, shift=222, slot=TO_MAP.format(1, 1)), (True, (222, 0)))):
+    GAME[0] = DeviceGame({}, **game_)
+    got_ = st_._title_there(), st_._panel_at(ACT_AT)
+    check(got_ == want_, f"map device: what is on screen, {what_}: {got_} (title, how far the panel is from where it was picked)")
 
 
 def read_(g):
@@ -2841,27 +3308,28 @@ def read_(g):
     return st_.items
 
 
-LOOPS = (("moving", lambda: StashGame(stock_(9)), lambda: st_.move(read_(GAME[0] or g)), "move_note", 9), ("factory", lambda: StashGame(stock_(9), orbs_(50)), st_.factory, "fa_note", 20),
-         ("map device", lambda: StashGame({}, BAG_), st_.load_device, "md_note", 5))
-for name_, new_, start_, note_, most_ in LOOPS:
+# (name, a new game, how it starts, its line, clicks at least, the click at which something happens, the copy or Ctrl + click at which the window changes)
+LOOPS = (("moving", lambda: StashGame(stock_(9)), lambda: st_.move(read_(GAME[0] or g)), "move_note", 9, 2, 7), ("factory", lambda: StashGame(stock_(9), orbs_(50)), st_.factory, "fa_note", 20, 2, 7),
+         ("map device", lambda: DeviceGame(BAG_), st_.load_device, "md_note", 3, 1, 5))
+for name_, new_, start_, note_, most_, mid_, lose_ in LOOPS:
     GAME[0] = g = new_()
     end_ = stash_go(g, start_, note_)
     check(len(g.did) >= most_ and not keys_down, f"{name_}: runs to its end ({len(g.did)}, {end_!r})")
     if name_ == "map device":
-        check(g.device == ["open", "Dread 1", "Gilded Scarab", "Winged Scarab", "activate"], f"map device: the first map, two scarabs, Activate ({g.device})")
+        check(g.device == ["open", "activate Dread 1"] and set(g.inv) == set(BAG_) - {(2, 1)} and "Dread 1" in end_, f"map device: the first map, Activate ({g.device}, {end_!r})")
     if name_ == "moving":
         check(len(g.inv) == 9 and all("ctrl" in k_ for _b, k_, _m in g.did), f"moving: all nine are in the inventory ({len(g.inv)})")
     # stop key
     GAME[0] = g = new_()
-    g.on_click = lambda: len(g.did) == 2 and key_("stop")()
+    g.on_click = lambda: len(g.did) == mid_ and key_("stop")()
     end_ = stash_go(g, start_, note_)
-    check(len(g.did) == 3 and "topped" in end_ and not keys_down, f"{name_}: the stop key ({len(g.did)}, {end_!r})")
+    check(len(g.did) == mid_ + 1 and "topped" in end_ and not keys_down, f"{name_}: the stop key ({len(g.did)}, {end_!r})")
     # pause: no click until it goes on; the player's own mouse is somewhere else by then
     GAME[0] = g = new_()
     paused_ = []
 
     def wait_():
-        if len(g.did) == 3 and not paused_:
+        if len(g.did) == mid_ + 1 and not paused_:
             key_("pause")()
             paused_.append((time.time(), None))
         elif paused_ and paused_[-1][1] is None and time.time() - paused_[0][0] > 0.1:
@@ -2869,22 +3337,22 @@ for name_, new_, start_, note_, most_ in LOOPS:
             g.mouse = (333, 333)
             key_("pause")()
     end_ = stash_go(g, start_, note_, wait_)
-    check(paused_ and paused_[0][1] in (3, 4) and len(g.did) >= most_ and (333, 333) not in [p for _b, _k, p in g.did], f"{name_}: the pause key ({paused_}, {len(g.did)}, {end_!r})")
+    check(paused_ and paused_[0][1] in (mid_ + 1, mid_ + 2) and len(g.did) >= most_ and (333, 333) not in [p for _b, _k, p in g.did], f"{name_}: the pause key ({paused_}, {len(g.did)}, {end_!r})")
     # the mouse in the corner: the click fails there, and no key goes up by pyautogui itself
     GAME[0] = g = new_()
 
     def corner_():
-        if len(g.did) == 2:
+        if len(g.did) == mid_:
             g.mouse = (0, 0)
             raise pg.FailSafeException("corner")
     g.on_click = corner_
     end_ = stash_go(g, start_, note_)
-    check(len(g.did) == 2 and "corner" in end_ and not keys_down, f"{name_}: the screen corner, and no key stays down ({len(g.did)}, {end_!r}, {keys_down})")
+    check(len(g.did) == mid_ and "corner" in end_ and not keys_down, f"{name_}: the screen corner, and no key stays down ({len(g.did)}, {end_!r}, {keys_down})")
     # another window comes to the front: it gets no click
     GAME[0] = g = new_()
     sv_click, count_ = g.click, []
     m_down = pg.keyDown
-    pg.keyDown = lambda k: (m_down(k), k == "ctrl" and count_.append(1), len(count_) >= 7 and FRONT.__setitem__(0, False))[0]
+    pg.keyDown = lambda k: (m_down(k), k == "ctrl" and count_.append(1), len(count_) >= lose_ and FRONT.__setitem__(0, False))[0]
     g.on_click = lambda: check(FRONT[0], f"{name_}: a click in another window")
     end_ = stash_go(g, start_, note_)
     pg.keyDown = m_down
@@ -2902,10 +3370,76 @@ for name_, new_, start_, note_, most_ in LOOPS:
     began_, sv_run, press_ = [], m.App._run, []
     if name_ != "factory":
         m.App._run = lambda *x: began_.append(1)
-    end_ = stash_go(g, start_, note_, lambda: (len(g.did) == 2 and not press_ and (press_.append(1), a.q.put(("hotkey_start",))), press_ and len(g.did) < 9 and a.run_active and began_.append(2)))
+    end_ = stash_go(g, start_, note_, lambda: (len(g.did) == mid_ and not press_ and (press_.append(1), a.q.put(("hotkey_start",))), press_ and len(g.did) < 9 and a.run_active and began_.append(2)))
     m.App._run = sv_run
     check(not began_ and len(g.did) >= most_, f"{name_}: the start key begins no other run ({began_}, {end_!r})")
 check(not a._any_run(), "nothing is going on any more")
+MAP1_, MAP2_ = TO_MAP.format(1, 1), TO_MAP.format(2, 1)
+for what_, game_, want_, slot_, left_, say_ in (
+        ("the device is open already (first map, or Threads put in by hand)", dict(atlas=True), ["activate Dread 1"], "", 4, "Dread 1"),
+        ("a map is in the slot already: that one runs", dict(atlas=True, slot=MAP2_), ["activate Dread 2"], "", 5, "Dread 2"),
+        ("the stash is open: the map doesn't go back into it", dict(stash=True), ["open", "activate Dread 1"], "", 4, "Dread 1"),
+        ("a slow device", dict(lag=1.5), ["open", "activate Dread 1"], "", 4, "Dread 1"),
+        ("another area than the one it was picked for", dict(shift=-377), ["open", "activate Dread 1"], "", 4, "Dread 1"),
+        ("another area, the device is open", dict(atlas=True, shift=181), ["activate Dread 1"], "", 4, "Dread 1"),
+        ("too far away, so the device doesn't open", dict(far=True), ["open"], "", 5, "didn't open"),
+        ("no area chosen yet", dict(area=False), ["open"], "", 5, "area"),
+        ("no area chosen yet, the Atlas is open", dict(atlas=True, area=False), [], "", 5, "area"),
+        ("the area was left again, so only the inventory is there", dict(atlas=True, area=False, bag=True), [], "", 5, "area"),
+        ("the map stays in the inventory", dict(stuck=True), ["open"], "", 5, "Activate wasn't pressed"),
+        ("Activate does nothing", dict(dead=True), ["open", "activate Dread 1"], MAP1_, 4, "still open")):
+    g = DeviceGame(BAG_, **game_)
+    end_ = stash_go(g, st_.load_device, "md_note")
+    check(g.device == want_ and g.slot == slot_ and len(g.inv) == left_ and not g.storage and say_ in end_, f"map device: {what_} ({g.device}, {g.slot[:40]!r}, {len(g.inv)}, {len(g.storage)}, {end_!r})")
+g = DeviceGame({k_: t_ for k_, t_ in BAG_.items() if "Maps" not in t_})
+end_ = stash_go(g, st_.load_device, "md_note")
+check(g.device == ["open"] and len(g.inv) == 3 and "No map" in end_, f"map device: no map in the inventory ({g.device}, {len(g.inv)}, {end_!r})")
+a.vars["md_activate"].set(False)
+g = DeviceGame(BAG_)
+end_ = stash_go(g, st_.load_device, "md_note")
+check(g.device == ["open"] and g.slot == MAP1_ and "Dread 1" in end_, f"map device: Activate is left to you ({g.device}, {g.slot[:40]!r}, {end_!r})")
+a.vars["md_activate"].set(True)
+# a dry run with the device open goes over the map and Activate, without a click
+a.vars["dry_run"].set(True)
+g, went_ = DeviceGame(BAG_, atlas=True), []
+sv_move, pg.moveTo = pg.moveTo, lambda *x, **k: (went_.append(x), sv_move(*x, **k))[1]
+end_ = stash_go(g, st_.load_device, "md_note")
+pg.moveTo = sv_move
+a.vars["dry_run"].set(False)
+check(not g.did and ACT_AT in went_ and (310, 120) in went_ and "othing was clicked" in end_, f"map device: a dry run with the device open ({len(g.did)}, {end_!r})")
+# what has to be picked before
+for keys_, say_, to_ in ((("md_x", "md_y"), "Pick the map device", 0), (("md_sx", "md_sy"), "slot", 0), (("md_ax", "md_ay"), "Activate", 0), (("md_sx", "md_sx"), "same area", 400)):
+    for k_ in keys_:
+        a.vars[k_].set(to_)
+    g = DeviceGame(BAG_)
+    end_ = stash_go(g, st_.load_device, "md_note")
+    check(not g.did and say_ in end_, f"map device: {keys_[0]} isn't picked ({len(g.did)}, {end_!r})")
+    for k_, v_ in zip(("md_x", "md_y", "md_sx", "md_sy", "md_ax", "md_ay"), DeviceGame.DEVICE + SLOT_AT + ACT_AT):
+        a.vars[k_].set(v_)
+for pic_ in ("md_title", "md_ax"):
+    os.rename(m._icon_file(pic_), m._icon_file(pic_) + ".away")
+    g = DeviceGame(BAG_)
+    end_ = stash_go(g, st_.load_device, "md_note")
+    check(not g.did and "Activate" in end_, f"map device: positions from another PC, so the roller never saw the device ({pic_}, {len(g.did)}, {end_!r})")
+    os.rename(m._icon_file(pic_) + ".away", m._icon_file(pic_))
+# this window can be over the middle of the game, where the device and the title are: it is invisible, and lets clicks through, while the loader works
+glass_, sv_attr = [], st_.attributes
+st_.attributes = lambda *x, **k: x[:1] == ("-alpha",) and glass_.append(x[1])
+for what_, game_, press_ in (("to its end", {}, None), ("the device doesn't open", dict(far=True), None), ("the stop key", {}, "stop")):
+    g = DeviceGame(BAG_, **game_)
+    seen_, glass_[:] = [], []
+    g.on_click = lambda: (seen_.append(glass_[-1:]), press_ and key_(press_)())
+    end_ = stash_go(g, st_.load_device, "md_note")
+    check(seen_ and all(x_ == [0.0] for x_ in seen_) and glass_[-1] == 1.0, f"map device, {what_}: the roller's window is invisible for the clicks and back at the end ({seen_}, {glass_}, {end_!r})")
+st_.attributes = sv_attr
+# ... and a click that would still land in the roller itself isn't made, on this page either
+sv_own, m.own_window_here = m.own_window_here, lambda: True
+for what_, new_, start_, note_ in (("map device", lambda: DeviceGame(BAG_), st_.load_device, "md_note"), ("factory", lambda: StashGame(stock_(9), orbs_(50)), st_.factory, "fa_note")):
+    g = new_()
+    end_ = stash_go(g, start_, note_)
+    check(not g.did and "own window" in end_, f"{what_}: the roller's window covers the spot ({len(g.did)}, {end_!r})")
+m.own_window_here = sv_own
+m._game_rect = sv_rect
 st_._busy = True
 check(a._any_run() and a.any_busy(), "moving your mouse pauses these loops too, and no test or price scan runs beside them")
 st_._busy = False
@@ -2987,4 +3521,47 @@ finally:
     Var.set, m.simpledialog.askstring = sv_set, sv_ask
     for k_, v_ in sv_vars.items():
         a.vars[k_].set(v_)
+# the map you were in is written when the roller is closed: the last map of every session was missing from the Map tracker
+a.vars["confirm_close"].set(False)
+os.makedirs(m.DATA_DIR, exist_ok=True)
+a.tracker.feed(m.CL.parse_line('2026/12/23 09:00:01 1 a [DEBUG Client 1] Generating level 83 area "MapWorldsGorge" with seed 7'))
+a.vars["tracker_on"].set(True)
+panel_ = [t_ for t_, _c in a._hud_map()]
+a.tracker.feed({"type": "slain", "who": "x"})
+panel_ += [t_ for t_, _c in a._hud_map()]
+check(re.fullmatch(r"Glacier  0:\d\d   0 deaths;1 map   0\.0 / hour;Glacier  0:\d\d   1 death;1 map   0\.0 / hour", ";".join(panel_)), f"the status panel over the game ({panel_})")
+# the game is closed in a map, or Track maps ticked off: the map's clock stops
+for how_ in ("the game is closed", "Track maps is ticked off"):
+    a.tracker.inside, a.tracker.entered = True, a.tracker.clock()
+    if how_.startswith("the game"):
+        open_, sv_open, log_ = [True, True, False], m.game_open, os.path.join(m.DATA_DIR, "Client.txt")
+        open(log_, "w").close()
+        m.game_open = lambda: open_.pop(0) if len(open_) > 1 else open_[0]
+        sv_find, m.CL.find_log = m.CL.find_log, lambda p_: log_
+        a.log_restart()
+        end_ = time.time() + 5
+        while time.time() < end_ and not (evs_ := drain("log_ev")):
+            time.sleep(0.05)
+        a._log_gen += 1
+        m.game_open, m.CL.find_log = sv_open, sv_find
+        check([e_[1] for e_ in evs_] == [{"type": "gone"}], f"the closed game is noticed once ({evs_})")
+        a._log_event(evs_[0][1] if evs_ else {})
+    else:
+        a.vars["tracker_on"].set(False)
+        a.tracker_switch()
+        a.vars["tracker_on"].set(True)
+    check(a.tracker.cur and not a.tracker.inside, f"{how_}: the map's clock stops ({a.tracker.cur}, {a.tracker.inside})")
+# ... and ticked on again in the same map it goes on, but not when you went somewhere else meanwhile
+for moved_ in (False, True):
+    a.tracker.inside, a.tracker.entered = True, a.tracker.clock()
+    a.vars["tracker_on"].set(False)
+    a.tracker_switch()
+    if moved_:
+        a._log_event({"type": "area", "area": "HideoutLofty", "level": 60, "seed": "9"})
+    a.vars["tracker_on"].set(True)
+    a.tracker_switch()
+    check(a.tracker.inside is not moved_, f"Track maps off and on in a map, left it meanwhile: {moved_} ({a.tracker.inside})")
+a.tracker.inside, a.tracker.entered = True, a.tracker.clock()
+a._close()
+check([(r_["area"], r_["seed"]) for r_ in m.CL.history(m.DATA_DIR)][-1:] == [("MapWorldsGorge", "7")], f"closing the roller keeps the map you were in ({m.CL.history(m.DATA_DIR)})")
 print(ok, "checks passed")

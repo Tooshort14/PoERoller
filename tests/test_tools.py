@@ -32,7 +32,8 @@ check(len(r["regal"]) == 1 and 1 not in r["regal"][0] and 20 not in r["regal"][0
 check(len(r["chaos"]) == 1 and 1 in r["chaos"][0], f"chaos {r}")
 check(S.advice(1) == "vendor" and S.advice(5) == "sell" and S.advice(None) == "?" and S.advice(500, keep_above=100) == "keep", "advice")
 check(S.ninja_name({"rarity": "Currency", "base": "Divine Orb"}) == "Divine Orb", "ninja name")
-check(S.ninja_name({"rarity": "Normal", "base": "Ambush Scarab of Containment"}) == "Ambush Scarab of Containment", "scarab")
+check(S.ninja_name({"rarity": "Normal", "cls": "Map Fragments", "base": "Ultimatum Thread"}) == "Ultimatum Thread", "a Thread")
+check(S.ninja_name({"rarity": "Normal", "cls": "Vault Keys", "base": "Voidborn Reliquary Key"}) == "Voidborn Reliquary Key", "a key: 2,105 chaos, and no price was shown")
 cur = "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n"
 g2 = S.group_items({(0, 0): cur, (0, 1): cur, (1, 0): "Item Class: Body Armours\nX", (2, 0): "Item Class: Body Armours\nX"})
 check(len(g2) == 3, f"currency stacks stay apart {g2}")

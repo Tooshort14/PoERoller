@@ -204,10 +204,10 @@ def item_label(item):
 
 
 def ninja_name(item):
-    """The name poe.ninja lists an item under, for name-priced things (currency, fragments, scarabs...)."""
+    """The name poe.ninja lists an item under, for name-priced things (currency, fragments, Threads...)."""
     if item.get("rarity") in ("Currency", "Divination Card") or item.get("cls", "") in (
-            "Stackable Currency", "Map Fragments", "Divination Cards", "Delve Stackable Socketable Currency"):
+            "Stackable Currency", "Map Fragments", "Vault Keys", "Divination Cards", "Delve Stackable Socketable Currency"):
         return item.get("base") or item.get("name")
-    if re.search(r"Scarab|Essence|Fossil|Oil|Catalyst|Delirium Orb|Resonator", item.get("base", "") or ""):
+    if re.search(r"Essence|Fossil|Oil|Catalyst|Delirium Orb|Resonator", item.get("base", "") or ""):
         return item.get("base")
     return None
