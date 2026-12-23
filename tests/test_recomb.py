@@ -1,5 +1,5 @@
 # Recombinator engine checks against the numbers in the community 3.30 post. Run: python tests/test_recomb.py
-import sys, types, os
+import sys, types, os, json
 from unittest import mock
 class W(mock.MagicMock):
     def __init__(self,*a,**k): super().__init__()
@@ -298,12 +298,105 @@ check("... physical damage has twice the weight on the attack ones", m.craft_odd
 check("claws: nothing to ask", float(m.craft_base_types("Claws") == ([], "")), 1, 0)
 subs_, first_ = m.craft_base_types("Helmets")
 check(f"helmets: base types have readable names {subs_}", float(first_ == "All base types" == subs_[0] and "Ward (Runic)" in subs_ and not any("not_for" in x for x in subs_)), 1, 0)
+# picks are saved under the sheet's own text for a row, base column included: another text there and the pick is silently gone
+# (helmets, gloves and boots, 83 rows, found before release 2026-12-23)
+import base64, zlib
+raw_ = json.loads(zlib.decompress(base64.b64decode("".join(m._CRAFT_DATA_B64))))
+names_ = {m.craft_row_key(r) for rs in m.craft_data()[0].values() for r in rs}
+gone_ = [k for r in raw_["f"] for k in (f"{r[2]}|{r[3]}|{r[4]}|{r[1]}",) if k not in names_]
+check(f"saved picks are still found ({len(gone_)} of {len(raw_['f'])} are not, e.g. {gone_[:1]})", len(gone_), 0, 0)
+# "Shorten names" looked only at the names in the list (tier 1 and 2), so its regex found lower tiers and other stats too: boots with
+# 35% movement speed were "hel", which is in "of the Whelpling" as well (298 of 1,290 stats, number check 2026-12-23)
+wrong_, unsaid_, tried_ = [], [], 0
+for ci_, cls_ in m.horti_data()["names"].items():
+    rows_ = m.craft_data()[0].get(cls_, [])
+    if cls_ in m.CRAFT_CLUSTERS or not rows_:
+        continue
+    every_ = {n for e in m.horti_data()["c"][ci_]["m"] for n in e[6]}
+    for r in (r for r in rows_ if r[2] not in ("Essence", "Veiled", "Delve (Fossil)")):
+        for tiers_ in (1, 2):
+            rx_, shared_ = m.craft_regex(rows_, {m.craft_row_key(r): "want"}, tiers_, "any", True)
+            if not rx_:
+                continue
+            tried_ += 1
+            picked_ = {m.craft_term_of(t) for t in m.craft_ts(r, tiers_)}
+            find_ = m.parse_terms(rx_, m.craft_match_text)[0][0]
+            other_ = [n for n in every_ - picked_ if find_.search(f'{{ Prefix Modifier "{n}" (Tier: 5) }}\n1 to #')]
+            if other_ or not all(find_.search(f'{{ Prefix Modifier "{n}" (Tier: 1) }}\n1 to #') for n in picked_):
+                wrong_.append((cls_, rx_, sorted(picked_), other_))
+check(f"shortened names match only the picked affixes: {len(wrong_)} of {tried_} regexes don't, e.g. {wrong_[:2]}", len(wrong_), 0, 0)
+# cluster jewels, as the game writes them: "1 Added Passive Skill is Unholy Grace \u2014 Unscalable Value" (16 of 16 notables on the owner's jewels).
+# "Unspeakable Gifts" became "uns", which is in that mark, so a run stopped at any notable (number check 2026-12-23)
+wrong_, unsaid_, tried_ = [], [], 0
+block_of_ = lambda r, t, i: (f'{{ {"Prefix" if r[3] == "P" else "Suffix"} Modifier "{t[2]}" (Tier: {i}) \u2014 Damage }}\n{t[0]}' + (" \u2014 Unscalable Value" if "Added Passive Skill is" in t[0] else ""))
+for cls_ in m.CRAFT_CLUSTERS:
+    for en_ in m.craft_data()[1][cls_]:
+        rows_ = [r for r in m.craft_data()[0][cls_] if r[1] in ("", "All") or en_ in r[1].split("; ")]
+        blocks_ = {(m.craft_row_key(r), i): block_of_(r, t, i) for r in rows_ for i, t in enumerate(r[6:10], 1) if t}
+        for r in rows_:
+            for tiers_ in ({1}, {1, 2}, {3}, {4}):
+                rx_, shared_ = m.craft_regex(rows_, {m.craft_row_key(r): "want"}, tiers_, "any", True, m.craft_data()[1][cls_])
+                find_, tried_ = m.parse_terms(rx_, m.craft_match_text)[0][0], tried_ + 1
+                mine_ = [(m.craft_row_key(r), r[6:10].index(t) + 1) for t in m.craft_ts(r, tiers_)]
+                hits_ = [k for k, b in blocks_.items() if k not in mine_ and find_.search(b)] if find_.search("\n".join(b for k, b in blocks_.items() if k not in mine_)) else []
+                if not all(find_.search(blocks_[k]) for k in mine_) or hits_ and not shared_:
+                    (unsaid_ if hits_ and all(blocks_[k].split('"')[1] in blocks_[mine_[0]] for k in hits_) else wrong_).append((cls_, en_, rx_, r[6][0][:60], hits_[:2]))
+check(f"cluster jewels: {len(wrong_)} of {tried_} regexes match other modifiers, e.g. {wrong_[:2]}", len(wrong_), 0, 0)
+check(f"... and a name that two modifiers have is said so ({len(unsaid_)} aren't, e.g. {unsaid_[:1]})", len(unsaid_), 0, 0)
 check("abyss jewels: each jewel by itself", float(m.craft_base_types("Abyss Jewels")[0][:2] == ["All base types", "Murderous Eye Jewel"]), 1, 0)
-# no base type picked: the average of those that can roll it, not of all of them (energy shield on an armour helmet is no try at all)
+# two tiers of one stat that both need item level 1 are two tiers: tier 1 alone is half of it (it was counted as both)
+block_ = row_("Abyss Jewels", "SpellBlockChanceIfHitRecently")
+check("abyss jewels: spell block after a hit, tier 1 and 2", odds_([block_], 86, sub="Hypnotic Eye Jewel", tiers=1) / odds_([block_], 86, sub="Hypnotic Eye Jewel", tiers=2), 500 / 750, 1e-9)
+check("... on a ranged jewel tier 1 is the rarer one", odds_([block_], 86, sub="Searching Eye Jewel", tiers=1) / odds_([block_], 86, sub="Searching Eye Jewel", tiers=2), 250 / 750, 1e-9)
+# the table has every jewel and flask, so a stat either has odds or can't roll
+unknown_ = [(cls_, r[4]) for cls_ in ("Jewels", "Abyss Jewels", "Utility Flasks", "Life Flasks") for r in m.craft_data()[0][cls_] if r[2] == "Regular"
+            for v in [""] + m.craft_base_types(cls_)[0] if m.craft_odds(r, 86, v) is None]
+check(f"jewels and flasks: no stat without an answer ({len(unknown_)}, {unknown_[:3]})", len(unknown_), 0, 0)
+check("abyss jewels: the stat is in the list once", sum(r[4] in ("SpellBlockChanceIfHitRecently", "AbyssSpellDodgeAndDodgeChanceIfHitRecentlyJewel") for r in m.craft_data()[0]["Abyss Jewels"]), 1, 0)
+# no base type picked: the average of those that can roll it, not of all of them (energy shield on an armour helmet is no try at all), and
+# each counts for as many bases as it has: 2 odd body armours weighed as much as 20 ordinary ones of a kind
 es_, life_ = row_("Helmets", "LocalBaseEnergyShieldAndLife"), row_("Helmets", "IncreasedLife")
-each_ = [x for x in (odds_([es_], sub=v) for v in subs_[1:]) if x]
-check(f"no base type picked: the average of the {len(each_)} that can roll it", odds_([es_]) * (len(each_) == 3), sum(each_) / len(each_), 1e-9)
-check("... the list says the same", m.craft_odds(es_, 86)[1], sum(m.craft_odds(es_, 86, v)[1] for v in subs_[1:] if m.craft_odds(es_, 86, v)[0]) / len(each_), 1e-9)
+count_ = m.craft_weights()["b"][str(classes_.index("Helmets"))]
+each_ = {v: x for v, x in ((v, odds_([es_], sub=v)) for v in subs_[1:]) if x}
+mean_ = lambda d: sum(count_[v] * x for v, x in d.items()) / sum(count_[v] for v in d)
+check(f"no base type picked: the average of the {len(each_)} that can roll it", odds_([es_]) * (len(each_) == 3), mean_(each_), 1e-9)
+check("... the list says the same", m.craft_odds(es_, 86)[1], mean_({v: m.craft_odds(es_, 86, v)[1] for v in each_}), 1e-9)
+calc_ = lambda want_, mode="any", ilvl=86, sub="", **k: m.craft_calc(want_, {m.craft_row_key(r): "want" for r in want_}, 2, mode, ilvl, sub, **k)
+check("... and the window can say which those are", float(dict(calc_([es_])["per"]) == {v: odds_([es_], sub=v, tiers=2) for v in each_}), 1, 0)
+# modifiers of one group are never together on an item, whatever their weights say (number check 2026-12-23)
+trap_, spell2_ = row_("Jewels", "TrapDamageForJewel"), row_("Jewels", "SpellDamageForJewel")
+got_ = calc_([trap_, spell2_], "all", sub="Cobalt Jewel")
+check(f"jewels: trap damage and spell damage are never together ({got_.get('error')})", float(got_["q"] == 0 and "never" in got_.get("error", "")), 1, 0)
+chaos_, light_ = row_("Staves", "GlobalIncreaseChaosSpellSkillGemLevel"), row_("Staves", "GlobalIncreaseLightningSpellSkillGemLevel")
+fin_ = lambda held, fins, mode="all", ilvl=86, sub="", tiers=2: m.craft_finish(held + fins, {m.craft_row_key(r): "want" for r in held}, fins, tiers, ilvl, sub, mode)
+check("Regal: a second modifier of the same group never lands", fin_([chaos_], [light_])["p_re"], 0, 0)
+check("... nor do two of one group from the Regal and the Exalt", fin_([row_("Staves", "IncreasedMana")], [chaos_, light_])["p_re"], 0, 0)
+# full craft on "All base types": only a base that can have every picked stat counts
+evas_, flat_ = row_("Body Armours", "LocalEvasionAndEnergyShield"), row_("Body Armours", "LocalEnergyShield")
+got_ = calc_([evas_], also=[flat_])
+check(f"full craft: no base has both, so there are no odds ({got_.get('error')})", float(got_["q"] == 0 and "base type" in got_.get("error", "") and fin_([evas_], [flat_])["p_re"] == 0), 1, 0)
+hybrid_ = row_("Body Armours", "LocalBaseEnergyShieldAndLife")
+check("... else both parts are of the bases that have both", float({v for v, _q in calc_([hybrid_], also=[flat_])["per"]} == {"Int (Energy Shield)", "Str/Dex/Int"}), 1, 0)
+# Regal odds against the planner's pools, which come from another table: every modifier of a held one's group is out of the draw
+off_, cases_ = [], 0
+for cls_ in ("Claws", "Staves", "Amulets", "Belts", "Bows", "Sceptres"):
+    pool_ = m.HortiPool(classes_.index(cls_), 0, 86)
+    rows_ = [(r, pool_.index_of(r[4], r[3])) for r in m.craft_data()[0][cls_] if r[2] == "Regular"]
+    rows_ = [(r, i) for r, i in rows_ if i is not None and pool_.entries[i][3] == m.craft_picked(r, "", 99, 86)]      # else it holds more than this row
+    for a_, i in rows_:
+        for b_, j_ in rows_:
+            if a_ is b_:
+                continue
+            left_ = sum(e[3] for k_, e in enumerate(pool_.entries) if pool_.excl[k_] != pool_.excl[i])
+            want_ = 0 if pool_.excl[i] == pool_.excl[j_] else pool_.entries[j_][3] / left_
+            got_, cases_ = m.craft_finish([a_, b_], {m.craft_row_key(a_): "want"}, [b_], 99, 86), cases_ + 1
+            if not close(got_["p_regal"], want_, 1e-6):
+                off_.append((cls_, a_[4], b_[4], got_["p_regal"], want_))
+check(f"Regal odds match the planner's pools in {cases_} pairs (off: {off_[:2]})", len(off_), 0, 0)
+# one of several is enough: the item holds only the one it hit, so the others can still come from the Regal
+life2_, mana2_, str_ = row_("Amulets", "IncreasedLife"), row_("Amulets", "IncreasedMana"), row_("Amulets", "Strength")
+one_ = [fin_([x], [str_], tiers=9)["p_regal"] for x in (life2_, mana2_)]
+check("Regal odds after ANY ONE of two stats are between those after each", float(min(one_) <= fin_([life2_, mana2_], [str_], mode="any", tiers=9)["p_regal"] <= max(one_)), 1, 0)
 # OR: a wanted stat that can't roll here (another base, a tier that needs a higher item level) doesn't take the others with it
 check("OR with a stat that can't roll on this base", odds_([life_, es_], sub="Str (Armour)"), odds_([life_], sub="Str (Armour)"), 1e-9)
 t1_ = row_("Helmets", "ColdResistance")                                    # its best tier needs item level 84

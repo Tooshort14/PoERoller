@@ -8,7 +8,14 @@ changes modifier weights. --check only says what would change.
 
 What it writes: {"v": game version,
                  "t": {item type: {base type: {influence tag or "": {"P" / "S": [[item level, weight], ...]}}}},
-                 "r": {row of the list: {base type: [influence tag or "", [[item level, weight], ...]]}}}
+                 "r": {row of the list: {base type: [influence tag or "", [[item level, weight], ...]]}},
+                 "n": {item type: [affix names and stat texts that an item of it can have and the list doesn't show]},
+                 "s": {item type: [affix names that one row of the list has, but another modifier too]},
+                 "b": {item type: {base type: how many bases it has}},
+                 "g": {item type: [{"n": [modifier groups], "w": {base type: {influence tag or "": [[item level, weight], ...]}}}]},
+                 "i": {row of the list: its number in "g"}}
+An item never has two modifiers of one group. "g" has the groups that more than one row belongs to, and the weight of every
+modifier in them.
 A modifier's weight is its spawn weight for the first tag the item has, times its generation weight (in percent) for the
 first tag the item has: attack modifiers count half on caster weapons. Path of Building works it out in the same way."""
 import ast
@@ -39,6 +46,9 @@ FAMILIES = (("str_dex_int_armour", "Str/Dex/Int"), ("str_dex_armour", "Str/Dex (
 GROUPS = {"Imbued Wand": "Caster wands", "Kinetic Wand": "Attack wands (Kinetic)", "Convoking Wand": "Minion wands (Convoking)",
           "Two-Stone Ring": "Most rings", "Bone Ring": "Minion rings (Bone)", "Judgement Staff": "Most warstaves",
           "Capacity Rod": "Experimental rods", "Bone Spirit Shield": "Minion shields (Bone)", "Granite Flask": "Most flasks"}
+# item types without weights here -> where their modifiers are
+OTHER = {"Tinctures": "tincture", "Charms": "affliction_charm", "Trinkets": "heist_trinket", "Heist Cloaks": "heist_npc",
+         "Heist Brooches": "heist_npc", "Heist Gear": "heist_npc", "Heist Tools": "heist_npc"}
 INFLUENCE = {"Shaper": "shaper", "Elder": "elder", "Crusader": "crusader", "Redeemer": "eyrie", "Hunter": "basilisk", "Warlord": "adjudicator"}
 
 
@@ -63,19 +73,53 @@ def merged(pairs):
     return sorted([lvl, w] for lvl, w in out.items())
 
 
+def domain_of(cls):
+    return ("affliction_jewel" if cls in CLUSTERS else {"Abyss Jewels": "abyss_jewel", "Jewels": "jewel"}.get(cls)
+            or OTHER.get(cls) or ("flask" if "Flask" in cls else "item"))
+
+
+def wording(text):
+    """A stat text in small letters without its numbers and the game's [Key|Shown] marks."""
+    return re.sub(r"\(?-?\d[\d.]*(?:-\d[\d.]*\))?", "#", re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", text).lower())
+
+
+def other_texts(cls, rows, mods_all, bases, influence_tags, own):
+    """What else can be in the text of a copied item: names and stat texts that the list doesn't have (lower tiers, implicits,
+    bench names), and the names of the list that belong to more than one modifier. A short piece of a name must not be in any.
+    own: the tags of each base of the item type (of each enchant on a cluster jewel)."""
+    seen = collections.Counter(n for r in rows for n in {t[2].lower() for t in r[6:10] if t and len(t) > 2 and t[2]})
+    worded = {wording(x) for r in rows for t in r[6:10] if t for x in t[0].split(" / ")}
+    names, texts = collections.defaultdict(set), set()
+    for m in mods_all.values():
+        kind = m["generation_type"]
+        if kind in ("prefix", "suffix") and m["domain"] in (domain_of(cls), "delve" if domain_of(cls) == "item" else "") and not m["is_essence_only"]:
+            if own and not any(weight(m, tags | {tag} if tag else tags) > 0 for tags in own for tag in [""] + influence_tags):
+                continue
+            names[(m["name"] or "").lower()].add(m["type"])
+        elif not (kind in ("searing_exarch_implicit", "eater_of_worlds_implicit") and any(weight(m, tags) > 0 for tags in own)):
+            continue
+        texts |= {wording(x) for x in (m["text"] or "").split("\n")}
+    for b in bases.values():
+        if b["item_class"] == CLASSES.get(cls) or OTHER.get(cls) == b.get("domain"):
+            texts |= {wording(x) for i in b["implicits"] if i in mods_all for x in (mods_all[i]["text"] or "").split("\n")}
+    if domain_of(cls) == "item":
+        names.update(dict.fromkeys(("upgraded", "of craft", "of prefixes", "suffixed"), set()))
+    return sorted((set(names) - set(seen) | texts - worded) - {""}), sorted(n for n, types in names.items() if seen[n] == 1 and len(types) > 1)
+
+
 def rollable(mod, tags, gone):
     """A modifier's weight on an item with these tags. gone: "Cannot roll Caster Modifiers" and the like (BASE_NO_TAGS)."""
     return 0 if set(gone) & set(mod["implicit_tags"]) else weight(mod, tags)
 
 
 def base_types(cls, bases, clusters, enchants, mods, no_tags):
-    """{name in the drop-down: (tags, modifier tags it can't roll)} of one item type. Bases that roll the same modifiers are
-    one entry, "" when the item type has only one."""
+    """{name in the drop-down: (tags, modifier tags it can't roll, how many bases)} of one item type. Bases that roll the same
+    modifiers are one entry, "" when the item type has only one."""
     if cls in CLUSTERS:
         base = set(next(b for b in bases.values() if b["name"] == f"{CLUSTERS[cls]} Cluster Jewel")["tags"])
         size = next(v for k, v in clusters.items() if k.endswith(CLUSTERS[cls]))
         tag = {p["name"]: p["tag"] for p in size["passive_skills"]}
-        return dict({"": (base, ())}, **{e: (base | {tag[e]}, ()) for e in enchants if e in tag})
+        return dict({"": (base, (), 1)}, **{e: (base | {tag[e]}, (), 1) for e in enchants if e in tag})
     groups = {}
     for key, b in bases.items():
         if b["item_class"] != CLASSES[cls] or "Cluster" in b["name"] or "Royale" in key or "Descent" in key:
@@ -89,7 +133,7 @@ def base_types(cls, bases, clusters, enchants, mods, no_tags):
     for (fam, _sig), bs in sorted(groups.items(), key=lambda x: -len(x[1])):
         names = sorted({n for n, _t, _g in bs})
         label = next((GROUPS[n] for n in names if n in GROUPS), "") or (fam if fam and fam not in out else ", ".join(names))
-        out["" if len(groups) == 1 else label] = bs[0][1:]
+        out["" if len(groups) == 1 else label] = bs[0][1:] + (len(names),)
     order = ["Str (Armour)", "Dex (Evasion)", "Int (Energy Shield)", "Str/Dex (Armour+Evasion)", "Str/Int (Armour+ES)", "Dex/Int (Evasion+ES)",
              "Str/Dex/Int", "Ward (Runic)"]
     return dict(sorted(out.items(), key=lambda x: order.index(x[0]) if x[0] in order else len(order)))
@@ -103,39 +147,55 @@ def build(repoe, sheet, no_tags):
         version = open(os.path.join(repoe, "..", "version.txt"), encoding="utf-8").read().strip()
     except OSError:
         version = ""
-    out = {"v": version, "t": {}, "r": {}}
+    out = {"v": version, "t": {}, "r": {}, "n": {}, "s": {}, "b": {}, "g": {}, "i": {}}
     rows = collections.defaultdict(list)
     for r in sheet["f"]:
         rows[sheet["classes"][r[0]]].append(r)
     for ci, cls in enumerate(sheet["classes"]):
-        if cls not in CLASSES and cls not in CLUSTERS:
-            continue
-        domain = "affliction_jewel" if cls in CLUSTERS else "abyss_jewel" if cls == "Abyss Jewels" else "jewel" if cls == "Jewels" else "flask" if "Flask" in cls else "item"
-        mods = [(i, m) for i, m in mods_all.items() if m["domain"] == domain and m["generation_type"] in ("prefix", "suffix")
-                and not m["is_essence_only"]]
         tags_of = (item_classes.get(CLASSES.get(cls, "Jewel")) or {}).get("influence_tags") or []
+        mods = [(i, m) for i, m in mods_all.items() if m["domain"] == domain_of(cls) and m["generation_type"] in ("prefix", "suffix")
+                and not m["is_essence_only"]]
+        types = base_types(cls, bases, clusters, sheet["ench"].get(cls) or {}, mods, no_tags) if cls in CLASSES or cls in CLUSTERS else {}
+        if types or cls in OTHER:
+            own = [x[0] for x in types.values()] if cls in CLUSTERS else [set(b["tags"]) for b in bases.values() if b["item_class"] == CLASSES.get(cls)]
+            out["n"][str(ci)], out["s"][str(ci)] = other_texts(cls, rows[cls], mods_all, bases, tags_of, own)
+        if not types:
+            continue
         infl = {name: next((t for t in tags_of if t.endswith("_" + end)), None) for name, end in INFLUENCE.items()}
-        totals = out["t"][str(ci)] = {}
-        for label, (tags, gone) in base_types(cls, bases, clusters, sheet["ench"].get(cls) or {}, mods, no_tags).items():
+        totals, groups = out["t"].setdefault(str(ci), {}), {}
+        for label, (tags, gone, count) in types.items():
+            out["b"].setdefault(str(ci), {})[label] = count
             pools = {}
             for tag in [""] + [t for t in infl.values() if t]:
                 got = []
                 for _i, m in mods:
                     w = rollable(m, tags | {tag} if tag else tags, gone)
                     if w > 0 and not (tag and weight(m, tags) > 0):          # an influence's own modifiers only
-                        got.append(("P" if m["generation_type"] == "prefix" else "S", m["type"], m["required_level"], w, m["name"]))
+                        got.append(("P" if m["generation_type"] == "prefix" else "S", m["type"], m["required_level"], w,
+                                    (-sum(abs(x["min"]) + abs(x["max"]) for x in m["stats"]), m["name"]), frozenset(m["groups"])))
                 pools[tag] = got
                 if got or not tag:
-                    totals.setdefault(label, {})[tag] = {sd: merged((lvl, w) for s, _t, lvl, w, _n in got if s == sd) for sd in "PS"}
+                    totals.setdefault(label, {})[tag] = {sd: merged((x[2], x[3]) for x in got if x[0] == sd) for sd in "PS"}
             for r in rows[cls]:
                 tag = infl.get(r[2]) if r[2] in INFLUENCE else ""
                 if tag is None or r[2] in ("Essence", "Veiled", "Delve (Fossil)"):
                     continue
-                own = merged((lvl, w) for s, typ, lvl, w, _n in pools.get(tag) or [] if s == r[3] and typ == r[4])
+                # tiers stay apart, the best of those with one item level first. The same name too: a regex can't tell them apart, so one
+                tiers = {}
+                for lvl, (_roll, name), w in sorted((lvl, roll, w) for s, typ, lvl, w, roll, _g in pools.get(tag) or [] if s == r[3] and typ == r[4]):
+                    tiers.setdefault((lvl, name), [lvl, 0])[1] += w
+                own = list(tiers.values())
                 if own:
                     names = [t[2] for t in (r[6], r[7] if len(r) > 7 else None) if t]
                     key = f"{r[0]}|{r[2]}|{r[3]}|{r[4]}|{names[0] if names else ''}"
                     out["r"].setdefault(key, {})[label] = [tag, own]
+                    of = frozenset().union(*(x[5] for x in pools[tag] if x[0] == r[3] and x[1] == r[4]))
+                    also = {t: [x for x in got if x[5] & of] for t, got in pools.items()}
+                    if any((x[0], x[1], t) != (r[3], r[4], tag) for t, got in also.items() for x in got):
+                        g = groups.setdefault(tuple(sorted(of)), {"n": sorted(of), "w": {}})
+                        g["w"][label] = {t: merged((x[2], x[3]) for x in got) for t, got in also.items() if got}
+                        out["i"][key] = list(groups).index(tuple(sorted(of)))
+        out["g"][str(ci)] = list(groups.values())
     return out
 
 
