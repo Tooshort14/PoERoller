@@ -8549,7 +8549,7 @@ class SettingsTab(ttk.Frame):
             self.prof_var.set("")
     ACTIONS = (("start", "Start", "Starts the run on the tab you are looking at."),
                ("stop", "Stop", "Stops any run, from any window."),
-               ("pause", "Pause / Resume", "Pauses and resumes the run on the tab you are looking at."))
+               ("pause", "Pause / Resume", "Pauses and resumes the run that is going, whatever page is open."))
 
     def __init__(self, parent, app):
         super().__init__(parent, style="Card.TFrame")
@@ -11046,22 +11046,21 @@ class App(tk.Tk):
                 done()
 
     def xhk_fire(self, name):
+        """One of your own keys was pressed. They press keys in the game and use the clipboard, so not in the middle of a run."""
+        if not game_in_focus() or self._any_run() and not self.pause_event.is_set():
+            return
         if name == "price":
-            if game_in_focus():
-                self.price_check()
-            return
-        if name == "device":
-            if self.vars["unsafe_on"].get() and game_in_focus():
+            self.price_check()
+        elif name == "device":
+            if self.vars["unsafe_on"].get():
                 self.stash.load_device()
-            return
-        if name == "regex":
+        elif name == "regex":
             rx = getattr(self, "lib_regex", "")
-            if rx and game_in_focus() and not self.run_active:
+            if rx:
                 threading.Thread(target=paste_search, args=(rx,), daemon=True).start()
-            return
-        if name.startswith("chat"):
+        elif name.startswith("chat"):
             cmd = str(self.vars[name + "_cmd"].get() or "").strip()
-            if cmd and game_in_focus() and not self.run_active:
+            if cmd:
                 threading.Thread(target=send_chat, args=(cmd,), daemon=True).start()
 
     # ---------- price check ----------
@@ -12199,6 +12198,7 @@ class App(tk.Tk):
     def apply_imported_settings(self, data, with_positions=False):
         """Applies a settings file: known options with the right type, plus presets. Returns a count."""
         n = 0
+        self._linking = True              # linked pages would copy every regex that is set here over the others
         for k, v in data.items():
             if k not in DEFAULTS or k not in self.vars:
                 continue
@@ -12215,6 +12215,7 @@ class App(tk.Tk):
                 n += 1
             except Exception:
                 pass
+        self._linking = False
         rp = data.get("regex_presets")
         if isinstance(rp, list):
             have = {nm for nm, _ in self.presets}
@@ -19399,6 +19400,17 @@ def keep_foreground(fn):
                 pass
 
 
+def give_back(old):
+    """What was in the clipboard before a paste goes back in. Not too soon: a game that is slow for a moment would paste that instead."""
+    if old is not None:
+        time.sleep(0.4)
+        OWN_COPY[0] = time.time()            # an item in it is no new one
+        try:
+            pyperclip.copy(old)
+        except Exception:
+            pass
+
+
 def send_chat(text):
     """Type one chat command in the game: Enter, paste, Enter. One message to the server."""
     old = None
@@ -19414,12 +19426,7 @@ def send_chat(text):
     press_keys("ctrl", "v")
     time.sleep(0.03)
     pyautogui.press("enter")
-    if old is not None:
-        try:
-            time.sleep(0.05)
-            pyperclip.copy(old)
-        except Exception:
-            pass
+    give_back(old)
 
 
 class Overlay:
@@ -20395,12 +20402,7 @@ def paste_search(text):
     time.sleep(0.05)
     press_keys("ctrl", "a")
     press_keys("ctrl", "v")
-    if old is not None:
-        time.sleep(0.05)
-        try:
-            pyperclip.copy(old)
-        except Exception:
-            pass
+    give_back(old)
 
 
 def ntfy_topic(url):

@@ -2928,9 +2928,63 @@ for tab_, name_ in ((a.craft, "craft"), (a.horti, "horti"), (a.essence, "essence
     check(not a.pause_event.is_set(), f"... and resume from the phone ({name_})")
     tab_.worker = sv_worker
 a.tabs.nametowidget = sv_get
+# the chat, search and price keys press keys in the game and use the clipboard: not in the middle of a run of any page (only a Map chaos run
+# kept them off), but they do while it is paused
+sent_, sv_keys_ = [], (m.send_chat, m.paste_search, a.price_check, a.craft.worker, m.threading.Thread)
+m.send_chat, m.paste_search, a.price_check, a.lib_regex = (lambda t: sent_.append("chat")), (lambda t: sent_.append("search")), (lambda *x: sent_.append("price")), "life"
+m.threading.Thread = type("Now", (), {"__init__": lambda s_, target=None, args=(), **k: s_.__dict__.update(go=lambda: target(*args)), "start": lambda s_: s_.go()})
+a.vars["chat1_cmd"].set("/hideout")
+for runs_, paused_, want_ in ((False, False, 3), (True, False, 0), (True, True, 3)):
+    a.craft.worker = type("Alive", (), {"is_alive": lambda s_, _r=runs_: _r})()
+    (a.pause_event.set if paused_ else a.pause_event.clear)()
+    sent_.clear()
+    for key__ in ("chat1", "regex", "price"):
+        a.xhk_fire(key__)
+    check(len(sent_) == want_, f"chat, search and price key, a run going: {runs_}, paused: {paused_} ({sent_})")
+a.pause_event.clear()
+m.send_chat, m.paste_search, a.price_check, a.craft.worker, m.threading.Thread = sv_keys_
+# what was in your clipboard comes back only when the game has had time to paste: a slow moment, and it went into the chat instead
+for call_, name_ in ((m.send_chat, "chat"), (m.paste_search, "search")):
+    slept_, sv_sleep, sv_kd, sv_cp = [], m.time.sleep, pg.keyDown, pc.copy
+    clip["text"] = "something private"
+    m.time.sleep = slept_.append
+    pg.keyDown = lambda k: k == "v" and slept_.clear()
+    pc.copy = lambda t: (slept_.append("back") if t == "something private" else None, clip.update(text=t))
+    call_("/hideout")
+    m.time.sleep, pg.keyDown, pc.copy = sv_sleep, sv_kd, sv_cp
+    check(slept_[-1] == "back" and sum(slept_[:-1]) >= 0.4 and clip["text"] == "something private", f"{name_} key: the clipboard is put back after {sum(x_ for x_ in slept_ if x_ != 'back'):.2f} s")
+    # an item you had copied before is no new one then: the Recombinator took it as its second item
+    m.OWN_COPY[0], clip["text"], a._clip_last, got_ = 0.0, "Item Class: Rings\nx", "/hideout", []
+    sv_get, sv_load, a.tabs.nametowidget, a.recomb.load_item_text = getattr(a.tabs, "nametowidget", None), a.recomb.load_item_text, lambda x: a.recomb, lambda *x: got_.append(x)
+    call_("/hideout")
+    a._clip_watch()
+    a.tabs.nametowidget, a.recomb.load_item_text = sv_get, sv_load
+    check(not got_ and clip["text"].startswith("Item Class"), f"{name_} key: the item from before isn't loaded again ({got_})")
 st_.after, m.ST.filled_cells, pg.moveTo, m.game_in_focus = sv_stash[:4]
 for k_, v_ in sv_stash[4].items():
     a.vars[k_].set(v_)
 a.regex_text.typed, a.selected, a.craft.selected = sv_stash[5:8]
 GAME[0], m._real_click = None, None
+# a saved profile comes back as it was: with "Linked tabs" on, loading one whose pages have a regex of their own gave all of them the last one
+os.makedirs(m.PROFILE_DIR, exist_ok=True)
+sv_vars = {k_: v_.get() for k_, v_ in a.vars.items()}
+sv_ask, m.simpledialog.askstring = getattr(m.simpledialog, "askstring", None), lambda *x, **k: "My: Witch"
+sv_set, regexes_ = Var.set, {"pl_regex": '"life"', "h_regex": '"mana"', "e_regex": '"cold"', "c_regex": '"fire"'}
+Var.set = lambda self, v: (sv_set(self, v), [f_() for f_ in self.__dict__.get("listeners", [])])[0]
+try:
+    a.vars["link_tabs"].set(False)
+    for k_, v_ in dict(regexes_, max_rolls=77, notify_url="https://ntfy.sh/mine", h_have_W="").items():
+        a.vars[k_].set(v_)
+    a.settings._prof_save()
+    check(a.settings._profiles() == ["My Witch"] and "ntfy" not in open(os.path.join(m.PROFILE_DIR, "My Witch.json"), encoding="utf-8").read(), f"a profile is saved, without your phone address ({a.settings._profiles()})")
+    a.vars["link_tabs"].set(True)
+    for k_, v_ in dict(c_regex='"other"', max_rolls=5, notify_url="https://ntfy.sh/new").items():
+        a.vars[k_].set(v_)
+    a.settings._prof_load()
+    got_ = {k_: a.vars[k_].get() for k_ in regexes_}
+    check(got_ == regexes_ and a.vars["max_rolls"].get() == 77 and a.vars["link_tabs"].get() is False and a.vars["notify_url"].get() == "https://ntfy.sh/new", f"... and loaded again ({got_}, {a.vars['max_rolls'].get()})")
+finally:
+    Var.set, m.simpledialog.askstring = sv_set, sv_ask
+    for k_, v_ in sv_vars.items():
+        a.vars[k_].set(v_)
 print(ok, "checks passed")

@@ -34,7 +34,7 @@
 - Price check > Your build: paste a Path of Building code or pobb.in link, and price checks show how the item compares with what you wear in that slot (life and resistances).
 - New Search regex page: ready-made stash searches (links, sockets, item level, influence and more) plus your saved map regexes. Pick one and press the paste key in the game to drop it into the search box.
 - Phone control: with an ntfy address in Phone alerts, reply stop, pause, resume or status from the ntfy app.
-- Settings > Profiles: save and load a set of settings per character or league.
+- Settings > Profiles: save and load a set of settings per character or league. (Importing settings while "Linked tabs" was on gave every page the same target regex. That is fixed too.)
 - New Map tracker page: reads the game's log file (Client.txt, read-only) for each map's time and deaths, maps per hour, and profit per strategy (cost per map and what you earned). The current map's clock shows in the status panel over the game.
 - A run pauses when someone whispers you (Map tracker, on by default), with a pop-up showing the message.
 - Dashboard > Value: type (or price on the trade site) what a passing map is worth, and see the run's profit and whether each hit pays. Start warns you when the target costs more on average than it is worth, and you can stop after a number of chaos orbs without a match.
@@ -43,7 +43,7 @@
 - New Profit finder page: every craft you priced, cost against sell price, best profit first; Recheck all refreshes the prices.
 - Price check (new Market page): hover an item in the game and press F7. It searches the official trade site for the same item (total resistances and life added up, like buyers search) and shows the price over the game, plus a price for your Merchant's Tab. Public data only, no login.
 - Over the game: pop-ups next to the mouse and a status panel in a corner while something runs. They never take the keyboard from the game; the panel lets clicks through. Settings > Over the game.
-- Hotkeys page: up to 8 keys that each send one chat command (/hideout, /exit, @last ty...).
+- Hotkeys page: up to 8 keys that each send one chat command (/hideout, /exit, @last ty...). During a run these, the price check key and the search key do nothing until you pause it.
 - Settings > Unsafe features: one switch, off by default, for the features that run long click chains on their own.
 - New look, matching PoE2 Roller: a darker menu on the left with icons and colour-coded sections (Roll maps, Craft, Plan), Settings at the bottom, and a green dot next to a page while it is running. Cards have rounded corners and titles in their section's colour; every page has a header with its section name.
 - New Home page: a banner with your saved-map count and current map odds, a tile for every page, and live numbers.
