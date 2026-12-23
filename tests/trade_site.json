@@ -1,0 +1,1673 @@
+{
+"note":"Extract of pathofexile.com/api/trade/data (filters, items, stats), fetched 2026-12-22, for tests/test_price_search.py",
+"filters":{
+"status_filters":{
+"status":[
+"available",
+"securable",
+"onlineleague",
+"online",
+"any"
+]
+},
+"type_filters":{
+"category":[
+null,
+"weapon",
+"weapon.one",
+"weapon.onemelee",
+"weapon.twomelee",
+"weapon.bow",
+"weapon.claw",
+"weapon.dagger",
+"weapon.basedagger",
+"weapon.runedagger",
+"weapon.oneaxe",
+"weapon.onesword",
+"weapon.basesword",
+"weapon.rapier",
+"weapon.onemace",
+"weapon.basemace",
+"weapon.sceptre",
+"weapon.staff",
+"weapon.basestaff",
+"weapon.warstaff",
+"weapon.twoaxe",
+"weapon.twomace",
+"weapon.twosword",
+"weapon.wand",
+"weapon.rod",
+"armour",
+"armour.chest",
+"armour.boots",
+"armour.gloves",
+"armour.helmet",
+"armour.shield",
+"armour.quiver",
+"accessory",
+"accessory.amulet",
+"accessory.belt",
+"accessory.ring",
+"accessory.trinket",
+"gem",
+"gem.activegem",
+"gem.supportgem",
+"gem.supportgemplus",
+"jewel",
+"jewel.base",
+"jewel.abyss",
+"jewel.cluster",
+"flask",
+"map",
+"map.fragment",
+"map.breachstone",
+"map.invitation",
+"map.scarab",
+"leaguestone",
+"memoryline",
+"card",
+"monster.beast",
+"monster.yellowbeast",
+"monster.redbeast",
+"heistequipment",
+"heistequipment.heistweapon",
+"heistequipment.heisttool",
+"heistequipment.heistutility",
+"heistequipment.heistreward",
+"heistmission",
+"heistmission.contract",
+"heistmission.blueprint",
+"logbook",
+"sanctum.research",
+"sanctum.relic",
+"tincture",
+"corpse",
+"idol",
+"graft",
+"wombgift",
+"enshrouded",
+"chart",
+"viscera",
+"viscera.head",
+"viscera.arm",
+"viscera.body",
+"viscera.leg",
+"currency",
+"currency.piece",
+"currency.resonator",
+"currency.fossil",
+"currency.incubator",
+"currency.heistobjective",
+"currency.omen",
+"currency.tattoo"
+],
+"rarity":[
+null,
+"normal",
+"magic",
+"rare",
+"unique",
+"uniquefoil",
+"nonunique"
+]
+},
+"weapon_filters":{
+"damage":[],
+"aps":[],
+"crit":[],
+"dps":[],
+"pdps":[],
+"edps":[]
+},
+"armour_filters":{
+"ar":[],
+"ev":[],
+"es":[],
+"ward":[],
+"block":[],
+"base_defence_percentile":[]
+},
+"socket_filters":{
+"sockets":[],
+"links":[]
+},
+"map_filters":{
+"map_tier":[],
+"map_packsize":[],
+"map_iiq":[],
+"map_iir":[],
+"map_bonus":[],
+"area_level":[],
+"map_blighted":[
+null,
+"true",
+"false"
+],
+"map_uberblighted":[
+null,
+"true",
+"false"
+],
+"map_completion_reward":[],
+"map_series":[
+null,
+"current",
+"keepers",
+"mercenary",
+"settlers",
+"necropolis",
+"azmeri",
+"ancestor",
+"crucible",
+"sanctum",
+"lake",
+"sentinel",
+"archnemesis",
+"scourge",
+"expedition",
+"ritual",
+"heist",
+"harvest",
+"delirium",
+"metamorph",
+"blight",
+"legion",
+"synthesis",
+"betrayal",
+"warfortheatlas",
+"atlasofworlds",
+"theawakening",
+"original"
+]
+},
+"misc_filters":{
+"quality":[],
+"ilvl":[],
+"gem_level":[],
+"gem_level_progress":[],
+"gem_transfigured":[
+null,
+"true",
+"false"
+],
+"gem_vaal":[
+null,
+"true",
+"false"
+],
+"gem_imbued":[
+null,
+"true",
+"false"
+],
+"fractured_item":[
+null,
+"true",
+"false"
+],
+"synthesised_item":[
+null,
+"true",
+"false"
+],
+"searing_item":[
+null,
+"true",
+"false"
+],
+"tangled_item":[
+null,
+"true",
+"false"
+],
+"identified":[
+null,
+"true",
+"false"
+],
+"unidentified_tier":[],
+"fated":[
+null,
+"true",
+"false"
+],
+"corrupted":[
+null,
+"true",
+"false"
+],
+"twice_corrupted":[
+null,
+"true",
+"false"
+],
+"mirrored":[
+null,
+"true",
+"false"
+],
+"split":[
+null,
+"true",
+"false"
+],
+"crafted":[
+null,
+"true",
+"false"
+],
+"veiled":[
+null,
+"true",
+"false"
+],
+"foreseeing":[
+null,
+"true",
+"false"
+],
+"vestigial":[
+null,
+"true",
+"false"
+],
+"memory_level":[],
+"intangibility":[],
+"stored_experience":[],
+"stack_size":[],
+"alternate_art":[
+null,
+"true",
+"false"
+],
+"foil_variation":[
+null,
+"none",
+"0",
+"voidborn",
+"1",
+"2",
+"3",
+"4",
+"5",
+"6",
+"celestial",
+"7",
+"8",
+"9",
+"10",
+"11",
+"12"
+],
+"corpse_type":[
+null,
+"eldritch",
+"demon",
+"construct",
+"undead",
+"beast",
+"humanoid"
+],
+"scourge_tier":[],
+"crucible_item":[
+null,
+"true",
+"false"
+],
+"mutated":[
+null,
+"true",
+"false"
+]
+}
+},
+"items":{
+"result":[
+{
+"id":"accessory",
+"entries":[
+{
+"type":"Onyx Amulet"
+},
+{
+"type":"Ring"
+},
+{
+"type":"Amethyst Ring"
+},
+{
+"type":"Two-Stone Ring"
+},
+{
+"type":"Unset Ring"
+},
+{
+"type":"Vermillion Ring"
+},
+{
+"type":"Unset Ring",
+"text":"The Hungry Loop Unset Ring",
+"name":"The Hungry Loop",
+"flags":{
+"unique":true
+}
+}
+]
+},
+{
+"id":"armour",
+"entries":[
+{
+"type":"Vaal Regalia"
+},
+{
+"type":"Astral Plate"
+},
+{
+"type":"Glorious Plate"
+},
+{
+"type":"Wool Shoes"
+},
+{
+"type":"Fingerless Silk Gloves"
+},
+{
+"type":"Carnal Mitts"
+},
+{
+"type":"Thwarting Gauntlets"
+},
+{
+"type":"Hubris Circlet"
+},
+{
+"type":"Royal Burgonet"
+},
+{
+"type":"Faithful Helmet"
+},
+{
+"type":"Penetrating Arrow Quiver"
+},
+{
+"type":"Primal Arrow Quiver"
+},
+{
+"type":"Glorious Plate",
+"text":"Kaom's Heart Glorious Plate",
+"name":"Kaom's Heart",
+"flags":{
+"unique":true
+}
+},
+{
+"type":"Faithful Helmet",
+"text":"Subsume the Source Faithful Helmet",
+"name":"Subsume the Source",
+"flags":{
+"unique":true
+}
+},
+{
+"type":"Golden Mask",
+"text":"Willclash Golden Mask",
+"name":"Willclash",
+"flags":{
+"unique":true
+}
+}
+]
+},
+{
+"id":"currency",
+"entries":[
+{
+"type":"Chaos Orb"
+},
+{
+"type":"Scrying Orb"
+},
+{
+"type":"10021",
+"text":"Scrying Orb (Strand)",
+"disc":"scrying_orb"
+}
+]
+},
+{
+"id":"flask",
+"entries":[
+{
+"type":"Quartz Flask"
+}
+]
+},
+{
+"id":"gem",
+"entries":[
+{
+"type":"Arc"
+},
+{
+"type":"Purity of Elements"
+},
+{
+"type":"Vaal Arc"
+},
+{
+"type":"Arc",
+"text":"Arc of Oscillating",
+"disc":"alt_y"
+},
+{
+"type":"Vaal Arc",
+"text":"Vaal Arc (Arc of Oscillating)",
+"disc":"alt_y"
+},
+{
+"type":"Arc",
+"text":"Arc of Surging",
+"disc":"alt_x"
+},
+{
+"type":"Vaal Arc",
+"text":"Vaal Arc (Arc of Surging)",
+"disc":"alt_x"
+}
+]
+},
+{
+"id":"jewel",
+"entries":[
+{
+"type":"Ghastly Eye Jewel"
+},
+{
+"type":"Cobalt Jewel"
+},
+{
+"type":"Large Cluster Jewel"
+},
+{
+"type":"Medium Cluster Jewel"
+},
+{
+"type":"Small Cluster Jewel"
+},
+{
+"type":"Crimson Jewel"
+},
+{
+"type":"Timeless Jewel"
+},
+{
+"type":"Timeless Jewel",
+"text":"Brutal Restraint Timeless Jewel",
+"name":"Brutal Restraint",
+"flags":{
+"unique":true
+}
+},
+{
+"type":"Timeless Jewel",
+"text":"Elegant Hubris Timeless Jewel",
+"name":"Elegant Hubris",
+"flags":{
+"unique":true
+}
+},
+{
+"type":"Crimson Jewel",
+"text":"Forbidden Flame Crimson Jewel",
+"name":"Forbidden Flame",
+"flags":{
+"unique":true
+}
+},
+{
+"type":"Large Cluster Jewel",
+"text":"Voices Large Cluster Jewel",
+"name":"Voices",
+"flags":{
+"unique":true
+}
+}
+]
+},
+{
+"id":"map",
+"entries":[
+{
+"type":"Mercenary Warrant"
+},
+{
+"type":"Nightmare Map"
+},
+{
+"type":"Valdo Map"
+},
+{
+"type":"Map",
+"disc":"map"
+},
+{
+"type":"10021",
+"text":"Blighted Map (Strand)",
+"disc":"blighted"
+},
+{
+"type":"10021",
+"text":"Blight-ravaged Map (Strand)",
+"disc":"uberblighted"
+},
+{
+"type":"44259",
+"text":"Blighted Map (Arcade)",
+"disc":"blighted"
+},
+{
+"type":"44259",
+"text":"Blight-ravaged Map (Arcade)",
+"disc":"uberblighted"
+},
+{
+"type":"Map",
+"text":"Acton's Nightmare Map",
+"name":"Acton's Nightmare",
+"disc":"map",
+"flags":{
+"unique":true
+}
+},
+{
+"type":"AurasMinionsTemplarSmite",
+"text":"Mercenary Warrant (Warpriest)",
+"disc":"mercenary_warrant"
+}
+]
+},
+{
+"id":"weapon",
+"entries":[
+{
+"type":"Spine Bow"
+},
+{
+"type":"Maelström Staff"
+},
+{
+"type":"Maelström Staff",
+"text":"Disintegrator Maelström Staff",
+"name":"Disintegrator",
+"flags":{
+"unique":true
+}
+}
+]
+},
+{
+"id":"heistmission",
+"entries":[
+{
+"type":"Contract: Bunker"
+}
+]
+},
+{
+"id":"logbook",
+"entries":[
+{
+"type":"Expedition Logbook"
+}
+]
+},
+{
+"id":"wombgift",
+"entries":[
+{
+"type":"Provisioning Wombgift"
+}
+]
+},
+{
+"id":"enshrouded",
+"entries":[
+{
+"type":"Enshrouded Body Armour"
+}
+]
+},
+{
+"id":"viscera",
+"entries":[
+{
+"type":"Infected Leg"
+}
+]
+}
+]
+},
+"stats":[
+{
+"id":"pseudo.pseudo_total_elemental_resistance",
+"text":"+#% total Elemental Resistance",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_total_chaos_resistance",
+"text":"+#% total to Chaos Resistance",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_total_life",
+"text":"+# total maximum Life",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_number_of_affix_mods",
+"text":"# Modifiers",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_has_shaper_influence",
+"text":"Has Shaper Influence",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_has_elder_influence",
+"text":"Has Elder Influence",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_has_crusader_influence",
+"text":"Has Crusader Influence",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_has_redeemer_influence",
+"text":"Has Redeemer Influence",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_has_hunter_influence",
+"text":"Has Hunter Influence",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_has_warlord_influence",
+"text":"Has Warlord Influence",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_has_influence_count",
+"text":"Has # Influences",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_map_more_map_drops",
+"text":"More Maps: #%",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_map_more_scarab_drops",
+"text":"More Threads: #%",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_map_more_currency_drops",
+"text":"More Currency: #%",
+"type":"pseudo"
+},
+{
+"id":"pseudo.pseudo_map_more_card_drops",
+"text":"More Divination Cards: #%",
+"type":"pseudo"
+},
+{
+"id":"explicit.stat_3299347043",
+"text":"+# to maximum Life",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3372524247",
+"text":"+#% to Fire Resistance",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3261801346",
+"text":"+# to Dexterity",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_328541901",
+"text":"+# to Intelligence",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3489782002",
+"text":"+# to maximum Energy Shield",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1509134228",
+"text":"#% increased Physical Damage",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_210067635",
+"text":"#% increased Attack Speed (Local)",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_4052037485",
+"text":"+# to maximum Energy Shield (Local)",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_983749596",
+"text":"#% increased maximum Life",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_803737631",
+"text":"+# to Accuracy Rating",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_681332047",
+"text":"#% increased Attack Speed",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1940865751",
+"text":"Adds # to # Physical Damage (Local)",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1062208444",
+"text":"#% increased Armour (Local)",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3787436548",
+"text":"Historic",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_691932474",
+"text":"+# to Accuracy Rating (Local)",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_2866361420",
+"text":"#% increased Armour",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3086156145",
+"text":"Adds # Passive Skills",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_388617051",
+"text":"#% increased Charges per use",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_2915988346",
+"text":"+#% to Fire and Cold Resistances",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3258414199",
+"text":"Added Small Passive Skills also grant: +# to Strength",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1497673356",
+"text":"Monsters deal #% extra Physical Damage as Fire",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3376488707",
+"text":"Players have #% to all maximum Resistances",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_4181072906",
+"text":"Players have #% less Recovery Rate of Life and Energy Shield",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_677564538",
+"text":"Non-Channelling Skills have +# to Total Mana Cost",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3527617737",
+"text":"Has # Abyssal Sockets",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1541224187",
+"text":"Monsters' Attacks have #% chance to Impale on Hit",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1582728645",
+"text":"Gain # Charge when you are Hit by an Enemy",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_284496119",
+"text":"Monster Level: #",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3885405204",
+"text":"Bow Attacks fire # additional Arrows",
+"type":"explicit"
+},
+{
+"id":"explicit.pseudo_timeless_jewel_cadiro",
+"text":"Commissioned # coins to commemorate Cadiro",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1778298516",
+"text":"+#% Chance to Block Attack Damage while wielding a Staff",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_4079888060",
+"text":"# Added Passive Skills are Jewel Sockets",
+"type":"explicit"
+},
+{
+"id":"explicit.pseudo_timeless_jewel_balbala",
+"text":"Denoted service of # dekhara in the akhara of Balbala",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1493091477",
+"text":"Has no Sockets",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_960081730",
+"text":"Adds # to # Physical Damage",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_2067062068",
+"text":"Projectiles Pierce # additional Targets",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1001829678",
+"text":"+#% Chance to Block Attack Damage while wielding a Staff (Staves)",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3944525413",
+"text":"1 Added Passive Skill is Feed the Fury",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1095765106",
+"text":"Players who Die in area are sent to the Void",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_778848857",
+"text":"Allies within 5 metres gain #% increased Mana Regeneration Rate",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1085446536",
+"text":"Adds # Small Passive Skills which grant nothing",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3221550523",
+"text":"Consumes Socketed Uncorrupted Support Gems when they reach Maximum Level\nCan Consume # additional Uncorrupted Support Gems",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_424549222",
+"text":"Shocks you inflict spread to other Enemies within # metre",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3423006863",
+"text":"Arrows Pierce an additional Target",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1640259660",
+"text":"Shocks you inflict spread to other Enemies within 1.5 metres",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3948776386",
+"text":"#% increased Damage per 15 Strength",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3573591118",
+"text":"Your Cold Damage can Ignite",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3865389316",
+"text":"Freezes you inflict spread to other Enemies within # metre",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1849749435",
+"text":"Enemies within 6 metres have +#% to Lightning Resistance",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1190333629|4194",
+"text":"Allocates Berserker if you have the matching modifier on Forbidden Flesh",
+"type":"explicit"
+},
+{
+"id":"explicit.indexable_support_24",
+"text":"Socketed Gems are Supported by Level # Inspiration",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_1888494262",
+"text":"Your Cold Damage can Ignite",
+"type":"explicit"
+},
+{
+"id":"explicit.stat_3640956958",
+"text":"Projectiles Pierce 2 additional Targets",
+"type":"explicit"
+},
+{
+"id":"implicit.stat_3299347043",
+"text":"+# to maximum Life",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3489782002",
+"text":"+# to maximum Energy Shield",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_2915988346",
+"text":"+#% to Fire and Cold Resistances",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3372524247",
+"text":"+#% to Fire Resistance",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3261801346",
+"text":"+# to Dexterity",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_328541901",
+"text":"+# to Intelligence",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3527617737",
+"text":"Has # Abyssal Sockets",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_691932474",
+"text":"+# to Accuracy Rating (Local)",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_2696470877",
+"text":"Area is Influenced by the Originator's Memories",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_983749596",
+"text":"#% increased maximum Life",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_681332047",
+"text":"#% increased Attack Speed",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3423006863",
+"text":"Arrows Pierce an additional Target",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_210067635",
+"text":"#% increased Attack Speed (Local)",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_284496119",
+"text":"Monster Level: #",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_2866361420",
+"text":"#% increased Armour",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_2106365538",
+"text":"#% increased Evasion Rating",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_1509134228",
+"text":"#% increased Physical Damage",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_1940865751",
+"text":"Adds # to # Physical Damage (Local)",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_124859000",
+"text":"#% increased Evasion Rating (Local)",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_1062208444",
+"text":"#% increased Armour (Local)",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3885405204",
+"text":"Bow Attacks fire # additional Arrows",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_4052037485",
+"text":"+# to maximum Energy Shield (Local)",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_4274080377",
+"text":"#% increased Damage per 100 Strength",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_803737631",
+"text":"+# to Accuracy Rating",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_1623640288",
+"text":"Freezes you inflict spread to other Enemies within # metre",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3188898882",
+"text":"Damaging Ailments inflicted by Minions deal damage #% Faster",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_424549222",
+"text":"Shocks you inflict spread to other Enemies within # metre",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_3948776386",
+"text":"#% increased Damage per 15 Strength",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_1640259660",
+"text":"Shocks you inflict spread to other Enemies within 1.5 metres",
+"type":"implicit"
+},
+{
+"id":"implicit.stat_1001829678",
+"text":"+#% Chance to Block Attack Damage while wielding a Staff (Staves)",
+"type":"implicit"
+},
+{
+"id":"imbued.pseudo_built_in_support|282207976",
+"text":"Supported by Level 1 Inspiration",
+"type":"imbued"
+},
+{
+"id":"fractured.stat_3299347043",
+"text":"+# to maximum Life",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_328541901",
+"text":"+# to Intelligence",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3372524247",
+"text":"+#% to Fire Resistance",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3261801346",
+"text":"+# to Dexterity",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_4052037485",
+"text":"+# to maximum Energy Shield (Local)",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_210067635",
+"text":"#% increased Attack Speed (Local)",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3489782002",
+"text":"+# to maximum Energy Shield",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_1509134228",
+"text":"#% increased Physical Damage",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_803737631",
+"text":"+# to Accuracy Rating",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_691932474",
+"text":"+# to Accuracy Rating (Local)",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_681332047",
+"text":"#% increased Attack Speed",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_1940865751",
+"text":"Adds # to # Physical Damage (Local)",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_1062208444",
+"text":"#% increased Armour (Local)",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_983749596",
+"text":"#% increased maximum Life",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3885405204",
+"text":"Bow Attacks fire # additional Arrows",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_2866361420",
+"text":"#% increased Armour",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_2915988346",
+"text":"+#% to Fire and Cold Resistances",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3527617737",
+"text":"Has # Abyssal Sockets",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_1778298516",
+"text":"+#% Chance to Block Attack Damage while wielding a Staff",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3258414199",
+"text":"Added Small Passive Skills also grant: +# to Strength",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_677564538",
+"text":"Non-Channelling Skills have +# to Total Mana Cost",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3944525413",
+"text":"1 Added Passive Skill is Feed the Fury",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_1497673356",
+"text":"Monsters deal #% extra Physical Damage as Fire",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3376488707",
+"text":"Players have #% to all maximum Resistances",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_4181072906",
+"text":"Players have #% less Recovery Rate of Life and Energy Shield",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_1541224187",
+"text":"Monsters' Attacks have #% chance to Impale on Hit",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_4079888060",
+"text":"# Added Passive Skills are Jewel Sockets",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_1888494262",
+"text":"Your Cold Damage can Ignite",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_3948776386",
+"text":"#% increased Damage per 15 Strength",
+"type":"fractured"
+},
+{
+"id":"fractured.stat_960081730",
+"text":"Adds # to # Physical Damage",
+"type":"fractured"
+},
+{
+"id":"enchant.stat_3086156145",
+"text":"Adds # Passive Skills",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_4079888060",
+"text":"# Added Passive Skills are Jewel Sockets",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|17",
+"text":"Added Small Passive Skills grant: Minions deal 10% increased Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|9",
+"text":"Added Small Passive Skills grant: 10% increased Attack Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|10",
+"text":"Added Small Passive Skills grant: 10% increased Spell Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|15",
+"text":"Added Small Passive Skills grant: 12% increased Cold Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|29",
+"text":"Added Small Passive Skills grant: 15% increased Critical Strike Chance",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|31",
+"text":"Added Small Passive Skills grant: 10% increased Area Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|16",
+"text":"Added Small Passive Skills grant: 12% increased Chaos Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|32",
+"text":"Added Small Passive Skills grant: 10% increased Projectile Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|22",
+"text":"Added Small Passive Skills grant: 10% increased Damage over Time",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|14",
+"text":"Added Small Passive Skills grant: 12% increased Lightning Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|26",
+"text":"Added Small Passive Skills grant: 10% increased Damage while affected by a Herald",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|54",
+"text":"Added Small Passive Skills grant: 6% increased Mana Reservation Efficiency of Skills",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|13",
+"text":"Added Small Passive Skills grant: 12% increased Fire Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|39",
+"text":"Added Small Passive Skills grant: 4% increased maximum Life",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|12",
+"text":"Added Small Passive Skills grant: 12% increased Physical Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|11",
+"text":"Added Small Passive Skills grant: 10% increased Elemental Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|40",
+"text":"Added Small Passive Skills grant: 6% increased maximum Energy Shield",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|8",
+"text":"Added Small Passive Skills grant: 12% increased Attack Damage while holding a Shield",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|42",
+"text":"Added Small Passive Skills grant: 15% increased Armour",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|30",
+"text":"Added Small Passive Skills grant: Minions have 12% increased maximum Life",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|41",
+"text":"Added Small Passive Skills grant: 6% increased maximum Mana",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|6",
+"text":"Added Small Passive Skills grant: 12% increased Damage with Two Handed Weapons",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|7",
+"text":"Added Small Passive Skills grant: 12% increased Attack Damage while Dual Wielding",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|4",
+"text":"Added Small Passive Skills grant: 12% increased Damage with Bows\nAdded Small Passive Skills grant: 12% increased Damage Over Time with Bow Skills",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|23",
+"text":"Added Small Passive Skills grant: 10% increased Effect of Non-Damaging Ailments",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|46",
+"text":"Added Small Passive Skills grant: +15% to Fire Resistance",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|19",
+"text":"Added Small Passive Skills grant: 12% increased Chaos Damage over Time",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|18",
+"text":"Added Small Passive Skills grant: 12% increased Burning Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|43",
+"text":"Added Small Passive Skills grant: 15% increased Evasion Rating",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|47",
+"text":"Added Small Passive Skills grant: +15% to Cold Resistance",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|48",
+"text":"Added Small Passive Skills grant: +15% to Lightning Resistance",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|33",
+"text":"Added Small Passive Skills grant: 12% increased Trap Damage\nAdded Small Passive Skills grant: 12% increased Mine Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|20",
+"text":"Added Small Passive Skills grant: 12% increased Physical Damage over Time",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|37",
+"text":"Added Small Passive Skills grant: 6% increased Flask Effect Duration",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|21",
+"text":"Added Small Passive Skills grant: 12% increased Cold Damage over Time",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|3",
+"text":"Added Small Passive Skills grant: Claw Attacks deal 12% increased Damage with Hits and Ailments\nAdded Small Passive Skills grant: Dagger Attacks deal 12% increased Damage with Hits and Ailments",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|34",
+"text":"Added Small Passive Skills grant: 12% increased Totem Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|1",
+"text":"Added Small Passive Skills grant: Axe Attacks deal 12% increased Damage with Hits and Ailments\nAdded Small Passive Skills grant: Sword Attacks deal 12% increased Damage with Hits and Ailments",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|2",
+"text":"Added Small Passive Skills grant: Staff Attacks deal 12% increased Damage with Hits and Ailments\nAdded Small Passive Skills grant: Mace or Sceptre Attacks deal 12% increased Damage with Hits and Ailments",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|35",
+"text":"Added Small Passive Skills grant: 12% increased Brand Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|5",
+"text":"Added Small Passive Skills grant: Wand Attacks deal 12% increased Damage with Hits and Ailments",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|28",
+"text":"Added Small Passive Skills grant: Exerted Attacks deal 20% increased Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|36",
+"text":"Added Small Passive Skills grant: Channelling Skills deal 12% increased Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|24",
+"text":"Added Small Passive Skills grant: 3% increased effect of Non-Curse Auras from your Skills",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|27",
+"text":"Added Small Passive Skills grant: Minions deal 10% increased Damage while you are affected by a Herald",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|49",
+"text":"Added Small Passive Skills grant: +12% to Chaos Resistance",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|38",
+"text":"Added Small Passive Skills grant: 10% increased Life Recovery from Flasks\nAdded Small Passive Skills grant: 10% increased Mana Recovery from Flasks",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|45",
+"text":"Added Small Passive Skills grant: 2% Chance to Block Spell Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|50",
+"text":"Added Small Passive Skills grant: +4% chance to Suppress Spell Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|44",
+"text":"Added Small Passive Skills grant: +2% Chance to Block Attack Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|55",
+"text":"Added Small Passive Skills grant: 2% increased Effect of your Curses",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_3948993189|25",
+"text":"Added Small Passive Skills grant: 2% increased Effect of your Curses",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_2954116742|22535",
+"text":"Allocates Whispers of Doom",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_983749596",
+"text":"#% increased maximum Life",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_1509134228",
+"text":"#% increased Physical Damage",
+"type":"enchant"
+},
+{
+"id":"enchant.stat_210067635",
+"text":"#% increased Attack Speed (Local)",
+"type":"enchant"
+},
+{
+"id":"crafted.stat_3299347043",
+"text":"+# to maximum Life",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_677564538",
+"text":"Non-Channelling Skills have +# to Total Mana Cost",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_3372524247",
+"text":"+#% to Fire Resistance",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_2915988346",
+"text":"+#% to Fire and Cold Resistances",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_210067635",
+"text":"#% increased Attack Speed (Local)",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_1509134228",
+"text":"#% increased Physical Damage",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_4052037485",
+"text":"+# to maximum Energy Shield (Local)",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_1062208444",
+"text":"#% increased Armour (Local)",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_3489782002",
+"text":"+# to maximum Energy Shield",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_3261801346",
+"text":"+# to Dexterity",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_1940865751",
+"text":"Adds # to # Physical Damage (Local)",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_328541901",
+"text":"+# to Intelligence",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_681332047",
+"text":"#% increased Attack Speed",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_983749596",
+"text":"#% increased maximum Life",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_691932474",
+"text":"+# to Accuracy Rating (Local)",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_803737631",
+"text":"+# to Accuracy Rating",
+"type":"crafted"
+},
+{
+"id":"crafted.stat_2866361420",
+"text":"#% increased Armour",
+"type":"crafted"
+}
+]
+}

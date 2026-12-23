@@ -217,7 +217,8 @@ check("under the lowest roll: warned", any("under the lowest tier" in x for x in
 check("tier labels", [PC.tier_label(mt) for mt in low_ms] + [PC.tier_label(PC.Match(low_ms[0].fam, 1, [], above=True))],
       ["T%d (under)" % len(low_ms[0].fam.tiers), "T1 (above)"])
 
-# --- an item copied in the game (Ctrl+Alt+C shows each roll's range after it, and a { header } per mod)
+# --- an item copied in the game: Ctrl+Alt+C shows each roll's range after it and a { heading } per mod. Only the heading
+# says that a mod is implicit, fractured or crafted: the lines have no "(fractured)" (seen in the game, 3.30.0f)
 GAME = """Item Class: Rings
 Rarity: Rare
 Vortex Loop
@@ -229,16 +230,16 @@ Level: 64
 Item Level: 84
 --------
 { Implicit Modifier \u2014 Elemental, Fire, Cold, Resistance }
-+14(12-16)% to Fire and Cold Resistances (implicit)
++14(12-16)% to Fire and Cold Resistances
 --------
 { Prefix Modifier "Rotund" (Tier: 2) \u2014 Life }
 +87(85-99) to maximum Life
 { Prefix Modifier "Thundering" (Tier: 4) \u2014 Damage, Elemental, Lightning, Attack }
 Adds 4(1-4) to 40(40-43) Lightning Damage to Attacks
 { Fractured Suffix Modifier "of the Thunderhead" (Tier: 2) \u2014 Elemental, Lightning, Resistance }
-+44(42-45)% to Lightning Resistance (fractured)
-{ Master Crafted Suffix Modifier "of Craft" \u2014 Elemental, Cold, Resistance }
-+28(26-30)% to Cold Resistance (crafted)
++44(42-45)% to Lightning Resistance
+{ Master Crafted Suffix Modifier "of Craft" (Rank: 2) \u2014 Elemental, Cold, Resistance }
++28(26-30)% to Cold Resistance
 --------
 Shaper Item
 --------
@@ -253,6 +254,12 @@ check("game copy: mods with their flags", gi.mods, [("+87 to maximum Life", set(
 g_ms, g_left = PC.match_item(gi, PC.families(pools, *PC.find_base(gi, index)[:2], gi.influences))
 check("game copy: tiers read like a build's", sorted((mt.key, mt.tier) for mt in g_ms),
       [("IncreasedLife|P|0", 2), ("LightningDamage|P|0", 4), ("LightningResistance|S|0", 2)])
+g_cr = PC.match_item(gi, PC.families(pools, *PC.find_base(gi, index)[:2], gi.influences), crafted=True)
+check("game copy: the bench craft on its own", ([mt.key for mt in g_cr[0]], g_cr[1]), (["ColdResistance|S|0"], []))
+# Ctrl+C has no headings: there the lines say it themselves
+gc = PC.game_item(re.sub(r"\{.*\}\n|\([\d-]+\)", "", GAME).replace("Fire and Cold Resistances", "Fire and Cold Resistances (implicit)")
+                  .replace("to Lightning Resistance", "to Lightning Resistance (fractured)").replace("% to Cold Resistance", "% to Cold Resistance (crafted)"))
+check("plain copy: the same item", (gc.implicits, gc.mods), (gi.implicits, gi.mods))
 plain = PC.game_item("Rarity: Magic\nVirile Coral Ring of the Whelpling\n--------\nItem Level: 70\n--------\n+25 to maximum Life\n+5 to Dexterity")
 check("game copy: a magic item's base is found in its name", (plain.rarity, plain.ilvl, len(plain.mods), PC.find_base(plain, index)[2]),
       ("magic", 70, 2, "Coral Ring"))
@@ -295,7 +302,6 @@ check("the line no rare can hold is reported", len(left) >= 1 and any("didn't ma
 # --- planner terms: the shortest run of words that finds only the wanted entry
 labels = ["+(100-114) to maximum Life", "(5-8)% increased maximum Life", "(15-26)% increased Armour",
           "(15-26)% increased Armour and Evasion", "+(46-48)% to Fire Resistance"]
-import re
 def hits(term):
     rx = re.compile(term, re.I)
     return {i for i, lab in enumerate(labels) if rx.search(lab)}
@@ -360,5 +366,218 @@ single = PC.PobBuild(PB.encode(XML.replace('<ItemSet id="1" title="Leveling"><Sl
 check("a one-set code takes the title", b3.add(single, "Late maps"), ["Late maps"])
 check("a used title gets a number", b3.add(single, "Late maps"), ["Late maps (2)"])
 check("all stages listed", len(b3.stages), 6)
+# --- real items from public 3.30 builds (pobb.in, read 2026-12-22): what they showed the reader got wrong
+def tiers_of(text, game=False):
+    it = PC.game_item(text) if game else PC.PobItem("Ring 1", text)
+    ci, vi = PC.find_base(it, index)[:2]
+    ms, left = PC.match_item(it, PC.families(pools, ci, vi, it.influences))
+    return {PC.template(mt.lines[0]): PC.tier_label(mt) for mt in ms}, left, PC.warnings(it, ms, left)
+GRASP = """Rarity: RARE
+Dragon Road
+Wyvernscale Boots
+Item Level: 85
+Implicits: 2
+23% chance to Avoid Elemental Ailments
+5% increased Action Speed
+{fractured}+54 to Dexterity
++123 to maximum Life
++46% to Lightning Resistance
++31% to Chaos Resistance
+30% increased Movement Speed
+{crafted}74% increased Armour and Evasion
+Fractured Item"""
+check("'Fractured Item' is a mark, not a mod", tiers_of(GRASP)[1], [])
+# catalyst quality is in an imported item's numbers: 66 is a 55 raised by 20% (T1), 47 a 40 (T3, not T1's 46-48)
+WOE = """Rarity: RARE
+Woe Finger
+Amethyst Ring
+Catalyst: {cat}
+CatalystQuality: 20
+Item Level: 85
+Implicits: 1
++19% to Chaos Resistance
++66 to Dexterity
++47% to Fire Resistance"""
+check("Intrinsic catalyst: only the attribute", tiers_of(WOE.replace("{cat}", "Intrinsic"))[0],
+      {"# to dexterity": "T1", "#% to fire resistance": "T1"})
+check("Prismatic catalyst: only the resistance", tiers_of(WOE.replace("{cat}", "Prismatic"))[0],
+      {"# to dexterity": "T1 (above)", "#% to fire resistance": "T3"})
+check("the player is told", any("Prismatic" in w for w in tiers_of(WOE.replace("{cat}", "Prismatic"))[2]), True)
+check("a line made in PoB has the plain roll", tiers_of(WOE.replace("{cat}", "Prismatic").replace("+47%", "{tags:resistance}{range:0.5}+(46-48)%"))[0]["#% to fire resistance"], "T1")
+# the base doubles its mods and the catalyst adds to that: 116 is a 53 raised by 120%, 66 a 30
+WRATH = """Rarity: RARE
+Wrath Charm
+Simplex Amulet
+Catalyst: Intrinsic
+CatalystQuality: 20
+Item Level: 85
+Implicits: 5
+{crafted}Allocates Discord Artisan
+-2 Prefix Modifiers allowed
+-1 Suffix Modifier allowed
+Implicit Modifiers Cannot Be Changed
+100% increased Explicit Modifier magnitudes
++66 to all Attributes
++116 to Dexterity"""
+check("Simplex Amulet", tiers_of(WRATH)[0], {"# to all attributes": "T2", "# to dexterity": "T1"})
+# copied in the game with Ctrl+Alt+C the numbers are the plain rolls, whatever the heading says they are raised by (the
+# tooltip said +63 where the copy says 53: seen in the game 2026-12-22, 3.30.0f)
+RAISED = """Item Class: Rings
+Rarity: Rare
+Woe Finger
+Amethyst Ring
+--------
+Quality (Resistance Modifiers): +20% (augmented)
+--------
+Item Level: 85
+--------
+{ Suffix Modifier "of the Wind" (Tier: 1) \u2014 Attribute }
++52(51-55) to Dexterity
+{ Suffix Modifier "of the Drake" (Tier: 3) \u2014 Elemental, Fire, Resistance  \u2014 20% Increased }
++40(36-41)% to Fire Resistance
+"""
+check("a catalysed item copied in the game", tiers_of(RAISED, True)[:2], ({"# to dexterity": "T1", "#% to fire resistance": "T3"}, []))
+check("... needs no word about its catalyst", tiers_of(RAISED, True)[2], [])
+CTRL_C = re.sub(r"\{.*\}\n|\(\d+-\d+\)", "", RAISED).replace("+40%", "+48%")
+check("Ctrl+C has the tooltip's numbers", tiers_of(CTRL_C, True)[:2], ({"# to dexterity": "T1", "#% to fire resistance": "T3"}, []))
+SIMPLEX = """Item Class: Amulets
+Rarity: Rare
+Wrath Charm
+Simplex Amulet
+--------
+Item Level: 85
+--------
+{ Implicit Modifier }
+-2 Prefix Modifiers allowed
+-1 Suffix Modifier allowed
+Implicit Modifiers Cannot Be Changed
+100% increased Explicit Modifier magnitudes
+--------
+{ Prefix Modifier "Thirsty's" (Tier: 1)  \u2014 100% Increased }
+You cannot be Hindered \u2014 Unscalable Value
+{ Suffix Modifier "of the Wind" (Tier: 1) \u2014 Attribute  \u2014 100% Increased }
++53(51-55) to Dexterity
+"""
+check("the base's own raise is in the heading too", tiers_of(SIMPLEX, True)[:2], ({"# to dexterity": "T1"}, ["You cannot be Hindered"]))
+# each heading is one mod: the prefix and the suffix with the same line stay apart, and the range names the tier
+RARITY = """Item Class: Rings
+Rarity: Rare
+Woe Finger
+Amethyst Ring
+--------
+Item Level: 85
+--------
+{ Prefix Modifier "Pirate's" (Tier: 4) \u2014 Drop }
++12(8-12)% to Item Rarity
+{ Suffix Modifier "of Excavation" (Tier: 1) \u2014 Drop }
++21(21-26)% to Item Rarity
+"""
+def sides_of(text, game=True):
+    it = PC.game_item(text) if game else PC.PobItem("Ring 1", text)
+    ci, vi = PC.find_base(it, index)[:2]
+    return [(mt.side, PC.tier_label(mt)) for mt in PC.match_item(it, PC.families(pools, ci, vi, it.influences))[0]]
+check("prefix and suffix with one line", sides_of(RARITY), [("prefix", "T4"), ("suffix", "T1")])
+
+# the reader the odds windows and cluster jewels use: it looked for "(fractured)" in the lines too
+CLUSTER = """Item Class: Jewels
+Rarity: Rare
+Carrion Heart
+Large Cluster Jewel
+--------
+Item Level: 84
+--------
+Adds 8 Passive Skills (enchant)
+2 Added Passive Skills are Jewel Sockets (enchant)
+Added Small Passive Skills grant: 12% increased Physical Damage (enchant)
+--------
+{ Prefix Modifier "Glowing" (Tier: 2) \u2014 Defences, Energy Shield }
+Added Small Passive Skills also grant: +9(6-9) to Maximum Energy Shield
+{ Fractured Suffix Modifier "of the Fox" (Tier: 1) \u2014 Attribute }
+Added Small Passive Skills also grant: +5(4-5) to Dexterity
+"""
+by_class, ench_ = m.craft_data()
+got_ = m.item_from_text(CLUSTER, by_class, ench_, "Rings")
+one_ = m.item_from_text(CLUSTER.replace("Fractured Suffix", "Suffix"), by_class, ench_, "Rings")
+check("a cluster jewel's fractured mod", (got_["cls"], [r[3] for r in got_["fractured_rows"]], one_["fractured_rows"], len(got_["rows"]) == len(one_["rows"]) > 0),
+      ("Large Cluster Jewels", ["S"], [], True))
+check("... with Ctrl+C", [r[3] for r in m.item_from_text(re.sub(r"\{.*\}\n|\([\d-]+\)", "", CLUSTER).replace("+5 to Dexterity", "+5 to Dexterity (fractured)"),
+      by_class, ench_, "Rings")["fractured_rows"]], ["S"])
+check("'Unscalable Value' isn't part of a mod", m.craft_norm_stat("1 Added Passive Skill is Blacksmith \u2014 Unscalable Value"), "# added passive skill is blacksmith")
+# --- how much a mod is raised is worked out per mod
+def shown(mods, base="Amethyst Ring", cat="", infl="", impl=()):
+    """An imported item's text: these lines as the tooltip shows them."""
+    return "\n".join(["Rarity: RARE", "Woe Finger", base] + ([infl] if infl else [])
+                     + ([f"Catalyst: {cat}", "CatalystQuality: 20"] if cat else []) + ["Item Level: 85", f"Implicits: {len(impl)}"]
+                     + list(impl) + list(mods))
+check("T1 life regeneration starts at 48.1: raised by 20% it shows 57.7", sides_of(shown(["Regenerate 57.7 Life per second"], cat="Fertile"), False), [("suffix", "T1")])
+check("... and T2 ends at 48: 57.6", sides_of(shown(["Regenerate 57.6 Life per second"], cat="Fertile"), False), [("suffix", "T2")])
+# decimals: 1.7 raised by 20% shows 2, which T6 (from 2.1) can't; 64 raised by 14% shows 73; leech counts in 0.01%
+check("a decimal that shows as a whole number", sides_of(shown(["Regenerate 2 Life per second"], cat="Fertile"), False), [("suffix", "T7")])
+check("... at the top of a tier", sides_of(shown(["Regenerate 73 Life per second"], cat="Fertile").replace("CatalystQuality: 20", "CatalystQuality: 14"), False), [("suffix", "T1")])
+check("... and in finer steps than its range", sides_of(shown(["0.22% of Physical Attack Damage Leeched as Life"], cat="Fertile").replace("CatalystQuality: 20", "CatalystQuality: 14"), False), [("suffix", "T1")])
+check("a number of the wording isn't raised", sides_of(shown(["1% increased Damage per 15 Dexterity"], "Onyx Amulet", "Sinistral", "Shaper Item"), False), [("prefix", "T1")])
+check("... though the base doubles the roll in front of it", sides_of(shown(["2% increased Damage per 15 Dexterity"], "Simplex Amulet", "", "Shaper Item",
+      ["100% increased Explicit Modifier magnitudes"]), False), [("prefix", "T1")])
+# the catalyst raises suffixes only: 58 is 28 + 25 raised to 30 or 27 + 26 raised to 31, both at their best tier
+check("a line that adds up a raised and a plain mod", sides_of(shown(["+58% to Item Rarity"], cat="Dextral"), False), [("prefix", "T1"), ("suffix", "T1")])
+# a base's own slots count when lines are read: five suffixes fit on a Ratcheting Ring, and one with four isn't warned about
+RATCHET = shown(["+47% to Fire Resistance", "+47% to Cold Resistance", "+47% to Lightning Resistance", "+53 to Dexterity", "+32% to Chaos Resistance"],
+                "Ratcheting Ring")
+it = PC.PobItem("Ring 1", RATCHET)
+fams_ = PC.families(pools, *PC.find_base(it, index)[:2])
+ms, left = PC.match_item(it, fams_, m.horti_max_affixes("Rings", "Ratcheting Ring"))
+check("five suffixes on a Ratcheting Ring", ([PC.tier_label(mt) for mt in ms], left), (["T1"] * 5, []))
+check("... and no 'a rare holds 3'", PC.warnings(it, ms, left, caps=(0, 6)), [])
+it.base = "Simplex Amulet"
+check("but two prefixes on a Simplex Amulet are one too many", [w for w in PC.warnings(it, [mt for mt in g_ms if mt.side == "prefix"], [], caps=(1, 2))],
+      ["2 prefixes: this base holds 1. These can't all be on one item: untick one."])
+check("the planner reads them all", len(m.plan_item_read(re.sub("^Rarity: RARE.*?Implicits: 0", "Item Class: Rings\nRarity: Rare\nWoe Finger\nRatcheting Ring\n--------\nItem Level: 85\n--------",
+      RATCHET, flags=re.S), m.HortiPool(23, 0, 85), 23, 0)[0]), 5)
+# bases that take another number of prefixes and suffixes were worked out as 3 and 3
+check("affix slots of a base", [m.horti_max_affixes("Amulets", b) for b in ("Simplex Amulet", "Focused Amulet", "Onyx Amulet")]
+      + [m.horti_max_affixes("Rings", b) for b in ("Cogwork Ring", "Geodesic Ring", "Composite Ring", "Manifold Ring", "Ratcheting Ring", "Helical Ring")]
+      + [m.horti_max_affixes("Jewels")], [(1, 2), (2, 1), (3, 3), (2, 4), (4, 2), (6, 0), (4, 1), (0, 6), (1, 4), (2, 2)])
+check("a rare can't have more mods than slots", (m.horti_k_dist("Amulets", "Simplex Amulet"), m.horti_k_dist("Rings", "Helical Ring")),
+      ({3: 1.0}, {4: 8 / 12, 5: 4 / 12}))
+rp = m.HortiPool(23, 0, 84, ())
+common = dict(tag="fire", trials=4000, min_trials=4000, k_dist=m.horti_k_dist("Rings", "Composite Ring"), max_p=6, max_s=0)
+check("Composite Ring: no suffix, not even the guaranteed fire one",
+      m.horti_simulate(rp, "reforge", {"FireResistance": None}, **common)["p"], 0.0)
+tally = [0] * rp.n
+m.horti_simulate(rp, "reforge", {"IncreasedLife": None}, tally=tally, **common)
+check("only prefixes", sum(n for n, e in zip(tally, rp.entries) if e[1] == "S"), 0)
+# --- the Atlas bases were missing from the lists: a build's Vermillion Ring had no base at all
+def base_of(name, *props):
+    return PC.find_base(PC.PobItem("Ring 1", "\n".join(["Rarity: RARE", "Woe Finger", name, *props, "Item Level: 85", "Implicits: 0"])), index)
+check("Atlas bases", [base_of(b) for b in ("Vermillion Ring", "Convoking Wand", "Fingerless Silk Gloves", "Bone Helmet", "Artillery Quiver")],
+      [(23, 0, "Vermillion Ring"), (8, 1, "Convoking Wand"), (19, 2, "Fingerless Silk Gloves"), (17, 4, "Bone Helmet"), (16, 0, "Artillery Quiver")])
+check("... with their level", [m.base_info()[b][0] for b in ("Vermillion Ring", "Steel Ring", "Blue Pearl Amulet", "Vanguard Belt")], [80, 78, 77, 73])
+# three bases share the name Two-Toned Boots: the defences tell which (Path of Building does the same)
+check("Two-Toned Boots", [base_of("Two-Toned Boots", *p_)[1:] for p_ in (("Armour: 126", "Evasion: 126"), ("Armour: 126", "Energy Shield: 28"),
+      ("Evasion: 126", "Energy Shield: 28"), ())] + [base_of("Two-Toned Boots (Armour/Evasion)")[1:]],
+      [(3, "Two-Toned Boots (Armour/Evasion)"), (4, "Two-Toned Boots (Armour/Energy Shield)"), (5, "Two-Toned Boots (Evasion/Energy Shield)"),
+       (4, "Two-Toned Boots (Armour/Energy Shield)"), (3, "Two-Toned Boots (Armour/Evasion)")])
+BOOTS = """Item Class: Boots
+Rarity: Magic
+Stout Two-Toned Boots of the Lizard
+--------
+Evasion Rating: 126
+Energy Shield: 28
+--------
+Item Level: 85
+--------
+{ Suffix Modifier "of the Lizard" (Tier: 10) \u2014 Attribute }
++9(8-12) to Dexterity
+"""
+check("... copied in the game", PC.find_base(PC.game_item(BOOTS), index), (20, 5, "Two-Toned Boots (Evasion/Energy Shield)"))
+# the game's explanation of a mod can go over two lines
+AVATAR = RAISED + """{ Suffix Modifier "of Fire" (Tier: 1) }
+Avatar of Fire
+(50% of Physical, Cold and Lightning Damage Converted to Fire Damage.
+Deal no Non-Fire Damage)
+"""
+check("an explanation over two lines is no mod", [t for t, _f in PC.game_item(AVATAR).mods], [t for t, _f in PC.game_item(RAISED).mods] + ["Avatar of Fire"])
+tq = m.TR.finished_query("Two-Toned Boots (Armour/Evasion)", "Boots", [], 0, m.TR.StatIndex({"entries": []}))[0]
+check("the trade site has one name for them", tq["query"]["type"], "Two-Toned Boots")
 print("ALL PASSED" if ok else "FAILURES")
 sys.exit(0 if ok else 1)

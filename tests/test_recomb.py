@@ -241,6 +241,78 @@ p1 = m.horti_simulate(fpp, "chaos", {"ColdResistance": {1}}, need=1, trials=1200
 check("Prismatic: T1 cold res is still 1 in 8 of any cold res", p1 / pa, 1 / 8, 0.012)
 # --- a pool entry is found by its own name: an influenced copy of a normal group gets its influence in the name, so
 # the planner can tell "attack speed" from the Shaper one (both were looked up as the last entry before)
+# Attack modifiers come up half as often on caster weapons (generation weights in the game data, RePoE 3.30.0.6; Path of Building
+# multiplies them in the same way). Sums of all weights at item level 100, worked out from that data
+def weights_(cls_, base_, ilvl_=100):
+    ci_ = next(int(k) for k, n in m.horti_data()["names"].items() if n == cls_)
+    vi_ = next(i for i, v in enumerate(m.horti_data()["c"][str(ci_)]["v"]) if base_ in v[1])
+    return m.HortiPool(ci_, vi_, ilvl_, (), base_)
+
+
+for cls_, base_, pre_, suf_ in (("Rune Daggers", "Ezomyte Dagger", 65582, 64190), ("Sceptres", "Void Sceptre", 68444, 67905),
+                                ("Wands", "Imbued Wand", 64986, 66842), ("Staves", "Eclipse Staff", 78020, 78575)):
+    p_ = weights_(cls_, base_)
+    check(f"{cls_}: weight of all prefixes", sum(x[3] for x in p_.entries if x[1] == "P"), pre_, 0.5)
+    check(f"{cls_}: weight of all suffixes", sum(x[3] for x in p_.entries if x[1] == "S"), suf_, 0.5)
+of_ = lambda p_, g: next(x[3] for x in p_.entries if x[0] == g)
+check("attack modifiers: half on a caster wand", of_(weights_("Wands", "Imbued Wand"), "LocalPhysicalDamagePercent"),
+      of_(weights_("Wands", "Somatic Wand"), "LocalPhysicalDamagePercent") / 2, 0)
+check("... in full on a claw", of_(weights_("Claws", "Imperial Claw"), "LocalPhysicalDamagePercent"), of_(weights_("Wands", "Kinetic Wand"), "LocalPhysicalDamagePercent"), 0)
+check("... and on a warstaff", of_(weights_("Warstaves", "Judgement Staff"), "LocalPhysicalDamagePercent"), 2 * of_(weights_("Warstaves", "Eventuality Rod"), "LocalPhysicalDamagePercent"), 0)
+
+# The Alteration odds of the item regex editor have a weights table of their own (tools/build_alt_odds.py). It was from an older game
+# version than the planner's pools, which come from the same game data: on every base the two have to add up to the same
+m.craft_data()
+alt_, classes_ = m.craft_weights()["t"], m._craft_cache["classes"]
+check("Alteration odds: weights of game version 3.30", float(str(m.craft_weights().get("v"))[:4] == "3.30"), 1, 0)
+off_, n_ = [], 0
+for ci_, c_ in m.horti_data()["c"].items():
+    for vi_, v_ in enumerate(c_["v"]):
+        for base_ in v_[1]:
+            p_ = m.HortiPool(int(ci_), vi_, 100, (), base_)
+            sums_ = tuple(sum(e[3] for e in p_.entries if e[1] == s_) for s_ in "PS")
+            n_ += 1
+            if base_ != "Avian Slippers" and sums_ not in {tuple(sum(w for _l, w in t_.get("", {}).get(s_, [])) for s_ in "PS") for t_ in alt_[ci_].values()}:
+                off_.append((classes_[int(ci_)], base_, sums_))
+check(f"Alteration odds: same total weights as the planner's pools on {n_} bases {off_[:4]}", len(off_), 0, 0)
+
+
+def row_(cls, typ, side=None, src="Regular"):
+    return next(r for r in m.craft_data()[0][cls] if r[4] == typ and r[2] == src and side in (None, r[3]))
+
+
+def odds_(rows, mode="any", ilvl=86, sub="", tiers=9):
+    return m.craft_calc(rows, {m.craft_row_key(r): "want" for r in rows}, tiers, mode, ilvl, sub).get("q", 0)
+
+
+check("Alteration odds: Dexterity on claws has half its old weight", m.craft_odds(row_("Claws", "Dexterity"), 100)[0], 4500, 0)
+check("... an influence's modifier takes the weights of its own item type", m.craft_odds(row_("Belts", "MaximumLifeIncreasePercent", src="Elder"), 100)[0],
+      sum(e[3] for e in m.HortiPool(24, 0, 100, (2,)).entries if e[5] == 2 and e[0].startswith("MaximumLifeIncreasePercent")), 0)
+minion_, attack_, spell_ = row_("Wands", "MinionDamageOnWeapon"), row_("Wands", "LocalPhysicalDamagePercent"), row_("Wands", "WeaponSpellDamage")
+subs_, first_ = m.craft_base_types("Wands")
+check("wands: the editor asks which kind and starts with caster wands", float(len(subs_) == 3 and first_ == "Caster wands" == subs_[0]), 1, 0)
+named_ = {k: next(x for x in subs_ if x.startswith(k)) for k in ("Caster", "Attack", "Minion")}
+check("... minion modifiers can only roll on the minion ones", float([bool(m.craft_odds(minion_, 86, named_[k])[0]) for k in ("Caster", "Attack", "Minion")] == [False, False, True]), 1, 0)
+check("... spell damage can't roll on the attack ones", float([bool(m.craft_odds(spell_, 86, named_[k])[0]) for k in ("Caster", "Attack", "Minion")] == [True, False, True]), 1, 0)
+check("... physical damage has twice the weight on the attack ones", m.craft_odds(attack_, 86, named_["Attack"])[0], 2 * m.craft_odds(attack_, 86, named_["Caster"])[0], 1)
+check("claws: nothing to ask", float(m.craft_base_types("Claws") == ([], "")), 1, 0)
+subs_, first_ = m.craft_base_types("Helmets")
+check(f"helmets: base types have readable names {subs_}", float(first_ == "All base types" == subs_[0] and "Ward (Runic)" in subs_ and not any("not_for" in x for x in subs_)), 1, 0)
+check("abyss jewels: each jewel by itself", float(m.craft_base_types("Abyss Jewels")[0][:2] == ["All base types", "Murderous Eye Jewel"]), 1, 0)
+# no base type picked: the average of those that can roll it, not of all of them (energy shield on an armour helmet is no try at all)
+es_, life_ = row_("Helmets", "LocalBaseEnergyShieldAndLife"), row_("Helmets", "IncreasedLife")
+each_ = [x for x in (odds_([es_], sub=v) for v in subs_[1:]) if x]
+check(f"no base type picked: the average of the {len(each_)} that can roll it", odds_([es_]) * (len(each_) == 3), sum(each_) / len(each_), 1e-9)
+check("... the list says the same", m.craft_odds(es_, 86)[1], sum(m.craft_odds(es_, 86, v)[1] for v in subs_[1:] if m.craft_odds(es_, 86, v)[0]) / len(each_), 1e-9)
+# OR: a wanted stat that can't roll here (another base, a tier that needs a higher item level) doesn't take the others with it
+check("OR with a stat that can't roll on this base", odds_([life_, es_], sub="Str (Armour)"), odds_([life_], sub="Str (Armour)"), 1e-9)
+t1_ = row_("Helmets", "ColdResistance")                                    # its best tier needs item level 84
+check("... or at this item level", odds_([life_, t1_], ilvl=70, sub="Str (Armour)", tiers=1), odds_([life_], ilvl=70, sub="Str (Armour)", tiers=1), 1e-9)
+check("... unless none of them can", odds_([t1_], ilvl=70, sub="Str (Armour)", tiers=1), 0, 0)
+check("AND with a stat that can't roll: no odds", odds_([row_("Helmets", "ColdResistance"), es_], "all", sub="Str (Armour)"), 0, 0)
+# a flask is made with Alterations too
+check("flasks have odds", float((m.craft_odds(next(r for r in m.craft_data()[0]["Utility Flasks"] if r[2] == "Regular"), 86) or (0,))[0] > 0), 1, 0)
+
 p_sh = m.HortiPool(cls_g := {n: int(k) for k, n in m.horti_data()["names"].items()}["One Hand Swords"], 0, 86, {1, 2})
 check("every entry is found by its own name", 1.0 if all(p_sh.by_group[e[0]] == i for i, e in enumerate(p_sh.entries)) else 0.0, 1.0, 0)
 check("the normal entry keeps its group name", 1.0 if any(e[0] == "IncreasedAttackSpeed" and e[5] == 0 for e in p_sh.entries)
@@ -310,6 +382,15 @@ w_one = ohs.entries[ohs.by_group[want_one]][3]
 check("influence exalt: a group on the item is out of the pool, every copy of it",
       m.plan_infl_exalt_p(ohs, [[want_one]], {}, [hyb], [], 1, 3), w_one / tot_right, 1e-9)
 check("influence exalt: that pool is 9100", float(tot_right), 9100.0, 0)
+# it fills an open slot: with three prefixes on the ring only a suffix can come, with three suffixes no suffix can
+def cru_total(sides, on=()):
+    bl = {cru.excl[cru.by_group[g]] for g in on}
+    return sum(x[3] for i, x in enumerate(cru.entries) if x[5] == 3 and x[1] in sides and cru.excl[i] not in bl)
+pre3, suf3 = ([x[0] for x in cru.entries if x[1] == s_ and not x[5] and x[0] != "CriticalStrikeChanceIncrease"][:3] for s_ in "PS")
+check("influence exalt: three prefixes on the item", m.plan_infl_exalt_p(cru, crit, {}, pre3, [], 1, 3), 1500 / cru_total("S", pre3), 1e-9)
+check("influence exalt: three suffixes on it", 1.0 if m.plan_infl_exalt_p(cru, crit, {}, suf3, [], 1, 3) is None else 0.0, 1.0, 0)
+check("influence exalt: a base without prefixes", m.plan_infl_exalt_p(cru, crit, {}, [], [], 1, 3, slots=(0, 6)), 1500 / cru_total("S"), 1e-9)
+check("influence exalt: the two sides together", float(cru_total("PS")), 10400.0, 0)
 # a mod already on the item (fractured, or kept) meets a floor only at an accepted tier. Ring life (3.30.0.6):
 # T4 is +(55-69), so a fractured +60 life is T4 and can't meet "T1 only"; rings have no other life mod
 GAME_RING = ("Item Class: Rings\nRarity: Rare\nX\nTwo-Stone Ring\n--------\nItem Level: 84\n--------\n"

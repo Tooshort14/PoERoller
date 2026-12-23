@@ -76,6 +76,7 @@ STATS = {"result": [
     {"id": "pseudo", "label": "Pseudo", "entries": [
         {"id": "pseudo.pseudo_total_elemental_resistance", "text": "+#% total Elemental Resistance", "type": "pseudo"},
         {"id": "pseudo.pseudo_total_life", "text": "+# total maximum Life", "type": "pseudo"},
+        {"id": "pseudo.pseudo_has_hunter_influence", "text": "Has Hunter Influence", "type": "pseudo"},
         {"id": "pseudo.pseudo_total_chaos_resistance", "text": "+#% total to Chaos Resistance", "type": "pseudo"}]},
     {"id": "explicit", "label": "Explicit", "entries": [
         {"id": "explicit.stat_life", "text": "+# to maximum Life", "type": "explicit"},
@@ -100,14 +101,14 @@ for txt in (RING_ADV, RING_PLAIN):
     q, used, skipped = T.build_query(it, idx, pct=90)
     f = {x["id"]: x for x in q["query"]["stats"][0]["filters"]}
     check(f["pseudo.pseudo_total_elemental_resistance"]["value"]["min"] == int((36 + 44) * 0.9), "ele res pseudo")
-    check(f["pseudo.pseudo_total_life"]["value"]["min"] == int(75 * 0.9), "life pseudo")
+    check(f["pseudo.pseudo_total_life"]["value"]["min"] == 68, "life pseudo: 90% of 75 is 67.5, so 68 or more")
     check(f["explicit.stat_phys"]["value"]["min"] == int(10 * 0.9), "phys avg")
     check("explicit.stat_fire" not in f and "explicit.stat_life" not in f, "pseudo lines not doubled")
     check(not skipped, f"skipped {skipped}")
 it = T.parse_item(RING_ADV)
 check(it["influences"] == ["Hunter"], "influence")
 q, _u, _s = T.build_query(it, idx)
-check(q["query"]["filters"]["misc_filters"]["filters"]["hunter_item"] == {"option": "true"}, "hunter filter")
+check("pseudo.pseudo_has_hunter_influence" in [f["id"] for f in q["query"]["stats"][0]["filters"]], "hunter filter")
 it = T.parse_item(RING_PLAIN)
 check(it["corrupted"], "corrupted")
 u = T.parse_item(UNIQUE)
@@ -120,8 +121,8 @@ check(c["base"] == "Divine Orb" and c["stack"] == 3, f"currency {c['base']} {c['
 q, _u, _s = T.build_query(c, idx)
 check(q["query"]["type"] == "Divine Orb" and "stats" not in q["query"] or q["query"]["stats"] == [], "currency query")
 # local preference
-check(idx.find("120% increased Physical Damage", local=True) == ["explicit.stat_ipd_local"], "local")
-check(idx.find("120% increased Physical Damage", local=False) == ["explicit.stat_ipd"], "global")
+check(idx.find("120% increased Physical Damage", side="weapon") == ["explicit.stat_ipd_local"], "local")
+check(idx.find("120% increased Physical Damage", side="armour") == ["explicit.stat_ipd"], "global")
 # prices
 rates = {"Divine Orb": 200.0}
 check(T.to_chaos({"amount": 2, "currency": "divine"}, rates) == 400, "divine conv")
@@ -251,11 +252,13 @@ f_ = T.parse_item(FLASK)
 check(f_["base"] == "Quartz Flask" and f_["name"] == "Alchemist's Quartz Flask of the Cheetah", f"magic base {f_['base']!r}")
 import poe1_tools
 check(poe1_tools.item_label(f_) == "Alchemist's Quartz Flask of the Cheetah", "the stash list shows a magic item's full name")
-check(T.build_query(f_, ix_n)[0]["query"].get("type") == "Quartz Flask", "a magic item is searched on its base")
+ix_f = T.StatIndex({"entries": [{"id": "e", "text": "#% increased effect", "type": "explicit"},
+                                {"id": "m", "text": "#% increased Movement Speed during Effect", "type": "explicit"}]})
+check(T.build_query(f_, ix_f)[0]["query"].get("type") == "Quartz Flask", "a magic item is searched on its base")
 half_ = T.parse_item(FLASK.replace('"of the Cheetah"', '"of the Owl"'))
-check("type" not in T.build_query(half_, ix_n)[0]["query"], "an affix that isn't in the name: no guess at the base")
+check("type" not in T.build_query(half_, ix_f)[0]["query"], "an affix that isn't in the name: no guess at the base")
 f2_ = T.parse_item(FLASK.replace('{ Prefix Modifier "Alchemist\'s" (Tier: 1) }\n', "").replace(" \u2014 Speed }", "}").replace("{ Suffix", "( Suffix").replace("1)}", "1))"))
-check("type" not in T.build_query(f2_, ix_n)[0]["query"], "without the names the base stays out of the search")
+check("type" not in T.build_query(f2_, ix_f)[0]["query"], "without the names the base stays out of the search")
 # a joke listing is not a price: one offer of 1 chaos for 100 Divines showed "sell at 0.01, -100%" (live 2026-12-21)
 check(T.flip_quote([(200, 1, 4)], [(100, 1, 9)], fair=232) is None, "flip: an offer far from the poe.ninja value is ignored")
 fq2 = T.flip_quote([(200, 1, 4), (1, 1, 1), (210, 1, 2)], [(100, 1, 9), (1, 220, 9), (1, 215, 9)], fair=232)
@@ -265,4 +268,12 @@ ix_a = T.StatIndex({"entries": [{"id": "explicit.arrows", "text": "Bow Attacks f
 q_a, f_a, m_a = T.finished_query("Spine Bow", "Bows", [["Bow Attacks fire an additional Arrow"]], 1, ix_a)
 check(not m_a and q_a["query"]["stats"][0]["filters"][0].get("value") == {"min": 1}, f"an additional = 1 additional ({q_a['query']['stats']}, {m_a})")
 check(T.parse_static({"result": [{"id": "Currency", "entries": [{"id": "divine", "text": "Divine Orb"}]}]}) == {"Divine Orb": "divine"}, "static")
+# one listing far below the others isn't counted, but it is said: it may be bait or a bargain (live 2026-12-22: "cheapest
+# 99 c" with one at 35 c)
+sm = T.price_summary([35, 99, 150, 150, 226])
+check(sm["min"] == 99 and sm["bait"] == 35 and T.price_summary([90, 99, 150, 150])["bait"] is None, f"the left-out listing ({sm})")
+check(T.price_summary([0.04, 5, 5, 5, 6])["bait"] == 0.04, "a listing for next to nothing is named too")
+check(T.fmt_chaos(0.04) == T.fmt_chaos(0.0) == "under 0.1 c" and T.fmt_chaos(0.06) == "0.1 c", f"it never looks free ({T.fmt_chaos(0.04)})")
+# the site calls a Jeweller's Orb "jewellers" (its price filter and api/trade/data/static): those listings weren't counted
+check(T.to_chaos({"amount": 10, "currency": "jewellers"}, {"Jeweller's Orb": 0.1}) == 1.0, "a price in Jeweller's Orbs")
 print("ALL PASSED")

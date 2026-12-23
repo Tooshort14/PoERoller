@@ -1,6 +1,7 @@
 """Stash and inventory helpers that work from the screen: cell positions, telling empty cells from items in a
 screenshot, grouping the cells a big item covers, chaos / regal recipe sets, and what to do with each item.
 Pure logic (no clicks); the app does the moving and copying."""
+import math
 import re
 
 import poe1_trade as TR
@@ -24,12 +25,14 @@ def cell_size(first, last, cols, rows):
 
 
 def filled_cells(img, centers, origin, size, thr=9.0):
-    """Cells that look like they hold something: the middle of the cell is not flat dark background.
+    """Cells that look like they hold something: the middle of the cell isn't flat dark background, or it is tinted
+    (the game's blue behind an item, red when you can't wear it; an empty cell is grey: live 2026-12-22).
     img: a PIL screenshot whose top-left is `origin` on screen. Returns a set of (row, col)."""
     from PIL import ImageStat
     ox, oy = origin
     w, h = size
     out = set()
+    img = img.convert("RGB")
     g = img.convert("L")
     for key, (x, y) in centers.items():
         bx, by = int(x - ox), int(y - oy)
@@ -38,43 +41,86 @@ def filled_cells(img, centers, origin, size, thr=9.0):
         if box[2] <= box[0] or box[3] <= box[1]:
             continue
         st = ImageStat.Stat(g.crop(box))
-        if st.stddev[0] >= thr or st.mean[0] >= 60:
+        rgb = ImageStat.Stat(img.crop(box)).mean
+        if st.stddev[0] >= thr or st.mean[0] >= 60 or max(rgb) - min(rgb) >= 6:
             out.add(key)
     return out
 
 
-ONE_CELL = ("Stackable Currency", "Rings", "Amulets", "Jewels", "Abyss Jewels", "Maps", "Map Fragments",
-            "Divination Cards", "Skill Gems", "Support Gems", "Delve Stackable Socketable Currency", "Incubators",
-            "Misc Map Items", "Heist Targets", "Memories", "Sanctum Research", "Embers of the Allflame",
-            "Tinctures", "Corpses", "Charms")
+# Cells wide and high, from the game's own data (RePoE base_items.json, 3.30, read 2026-12-22). Where a class has bases of
+# several sizes and the name doesn't tell which, it is the widest and highest of them.
+ONE_CELL = ("Stackable Currency", "Rings", "Amulets", "Jewels", "Abyss Jewels", "Maps", "Map Fragments", "Misc Map Items", "Chart",
+            "Divination Cards", "Skill Gems", "Support Gems", "Incubators", "Memories", "Sanctum Research", "Embers of the Allflame",
+            "Charms", "Trinkets", "Contracts", "Blueprints", "Expedition Logbooks", "Heist Brooches", "Wombgifts", "Breachstones",
+            "Vault Keys", "Cursed Ducat", "Incursion Items", "Labyrinth Items", "Labyrinth Trinkets", "Labyrinth Map Items",
+            "Leaguestones", "Atlas Upgrade Items", "Metamorph Samples", "Archnemesis Mods", "Gold", "Currency")
+SIZES = {"Body Armours": (2, 3), "Quivers": (2, 3), "Helmets": (2, 2), "Gloves": (2, 2), "Boots": (2, 2), "Claws": (2, 2),
+         "Belts": (2, 1), "Daggers": (1, 3), "Rune Daggers": (1, 3), "Wands": (1, 3), "Thrusting One Hand Swords": (1, 4),
+         "Fishing Rods": (1, 4), "Life Flasks": (1, 2), "Mana Flasks": (1, 2), "Hybrid Flasks": (1, 2), "Utility Flasks": (1, 2),
+         "Tinctures": (1, 2), "Heist Cloaks": (2, 2), "Heist Gear": (2, 2), "Heist Tools": (2, 2), "Viscera": (2, 2),
+         "Sentinels": (2, 2), "Sanctified Relics": (1, 2), "Corpses": (3, 2), "Relics": (4, 4), "Idols": (3, 3), "Pieces": (3, 2),
+         "Enshrouded Items": (2, 2), "One Hand Axes": (2, 3), "One Hand Maces": (2, 3), "One Hand Swords": (2, 3), "Sceptres": (2, 3)}
+SIZES.update(dict.fromkeys(ONE_CELL, (1, 1)))
+NAMED = ((".*/Enshrouded (Body Armour|Quiver)", (2, 3)), (".*/Primitive .* Resonator", (1, 1)), (".*/Potent .* Resonator", (1, 2)),
+         (".*/(Powerful|Prime) .* Resonator", (2, 2)), (".*/Grand .* Artifact|Map Fragments/Divine Vessel", (1, 2)),
+         (".*/(Exceptional .* Artifact|Message in a Bottle)", (2, 2)), ("Shields/.*(Buckler|Spiked Shield).*", (2, 2)),
+         ("Shields/.*(Kite|Round|Spirit) Shield.*", (2, 3)))                   # class/name
 
 
-def one_cell(text):
-    m = re.search(r"^Item Class: (.+)$", text or "", re.M)
-    return bool(m and m.group(1).strip() in ONE_CELL)
+def item_size(text):
+    """(cells wide, cells high) of a copied item; (2, 4), the largest equipment there is, for a class not listed here."""
+    head = [l.strip() for l in (text or "").splitlines()[:4]] or [""]
+    cls = head[0].replace("Item Class: ", "")
+    for name, size in NAMED:
+        if any(re.fullmatch(name, f"{cls}/{l}") for l in head):
+            return size
+    return SIZES.get(cls, (2, 4))
+
+
+def split_cells(cells, size, blank):
+    """The fewest items of this size that cover these cells, as lists of their cells. The topmost, leftmost cell is an
+    item's corner, unless one left of it gave no answer (blank(cell)): then that one can be."""
+    (w, h), best, tries = size, [], [3000]
+
+    def cover(rest, done):
+        tries[0] -= 1
+        if best and (tries[0] < 0 or len(done) + math.ceil(len(rest) / (w * h)) >= len(best)):
+            return
+        if not rest:
+            best[:] = done
+            return
+        r, c = min(rest)
+        for left in range(c, c - w, -1):
+            box = {(r + i, left + j) for i in range(h) for j in range(w)}
+            if left == c or all(x in rest or blank(x) for x in box):
+                cover(rest - box, done + [sorted(rest & box)])
+    cover(frozenset(cells), [])
+    return best
 
 
 def group_items(texts):
     """{(row, col): copied text} -> [{"text", "cells", "first"}]: neighbouring cells with the same text are one
-    item (a two-by-four armour answers the copy on every cell it covers). Things that always fill one cell
-    (currency, rings, maps...) are never joined, so two equal stacks side by side stay two."""
+    item (a two-by-four armour answers the copy on every cell it covers), or several identical ones when they are more
+    than its size. Things that always fill one cell (currency, rings, maps...) are never joined."""
     seen, items = set(), []
     for key in sorted(texts):
         if key in seen or not texts[key]:
             continue
         group, todo = [], [key]
         seen.add(key)
-        if one_cell(texts[key]):
-            items.append({"text": texts[key], "cells": [key], "first": key})
-            continue
+        size = item_size(texts[key])
         while todo:
             r, c = todo.pop()
             group.append((r, c))
-            for n in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            for dr, dc, long in ((1, 0, size[1] > 2), (-1, 0, size[1] > 2), (0, 1, size[0] > 2), (0, -1, size[0] > 2)) if size != (1, 1) else ():
+                n = r + dr, c + dc
+                if long and not texts.get(n):             # a cell in the middle of an item that gave no answer
+                    n = r + 2 * dr, c + 2 * dc
                 if n not in seen and texts.get(n) == texts[key]:
                     seen.add(n)
                     todo.append(n)
-        items.append({"text": texts[key], "cells": sorted(group), "first": min(group)})
+        items += [{"text": texts[key], "cells": part, "first": part[0]}
+                  for part in split_cells(group, size, lambda x: min(x) >= 0 and not texts.get(x))]
     return items
 
 
@@ -149,7 +195,7 @@ def advice(chaos, vendor_below=2.0, keep_above=None):
 def item_label(item):
     if not item:
         return "?"
-    if item.get("rarity") in ("Rare", "Unique") and item.get("name"):
+    if item.get("rarity") in ("Rare", "Unique") and item.get("name", "") not in ("", item.get("base")):
         return f"{item['name']} ({item['base']})"
     if item.get("rarity") == "Magic" and item.get("name"):
         return item["name"]

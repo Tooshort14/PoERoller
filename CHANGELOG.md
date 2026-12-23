@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Keep the orb in hand (Map chaos, Alteration, Orb spam): the roller holds Shift, so the orb stays on the cursor and every further orb is one click on the item, about 0.8 instead of 1.1 seconds each. With an Alteration in hand it uses an Orb of Augmentation with Alt + click. Both are on and have a tick box. While it runs, pause before you click anything yourself: your click would use the orb.
+- Orb stacks are read before an orb is clicked. An empty stack or the wrong orb stops the run before any click, so the item is never picked up instead.
+- Safer pauses: after a pause, or when another window was in front, the orb stack and the item are read again before the next orb. If you put another item in the slot meanwhile, it is checked first. No click and no copy key goes to another window.
+- New Build crafter page (Plan): load a Path of Building code or pobb.in link, pick a stage and an item, and see the tier of every modifier, summed lines worked out. "Plan this item" hands it to the Craft planner with a tier floor for each modifier.
+- Craft planner: a tier floor for every wanted stat (T1 only, T2 or better...). Names, tiers and rolls come from the game's own text (3.30).
+- Craft planner and odds windows know the bases with rules of their own (Simplex and Focused Amulet, Cogwork, Geodesic, Cryonic Ring, attack wands and others), 20 Atlas bases that were missing, and that Harvest's "add and remove" can't be used on influenced items.
+- Alteration odds in the item regex editor use the modifier weights of game version 3.30. They were from an older version, so many weapon and shield odds were off by 10 to 50%, some by much more. Wands, rings, jewels, shields and warstaves have a base type drop-down where their bases roll different modifiers, and flasks have odds now.
+- Attack modifiers count half on wands, sceptres, staves and rune daggers, as in the game, in every odds window and in the Craft planner.
+- With OR, a wanted stat that can't roll on a base or at the item level no longer makes the odds of the others 0. With no base type picked, the odds are the average of the bases that can roll it.
+- Recombinator: since patch 3.30.0e a crafted modifier on both items no longer helps. Odds, routes and tips use the new rule.
+- Fossil weights follow the wiki's exact table, and influenced copies of a modifier are kept apart from the normal ones.
+- Price check compares what a buyer would search for: cluster jewels (enchant, passives, notables), transfigured and Vaal gems, maps, Valdo maps, timeless and Forbidden jewels, Foulborn uniques, fractured and influenced items, weapon damage and defences. It says which lines it compared and which the trade site doesn't know.
+- "What does it sell for?" searches at the lowest rolls your plan accepts, and shows no price when a wanted stat can't be searched or no exchange rate is known.
+- A missing price is unknown, never 0. A budget that can't count what a try costs is refused at the start.
+- Map chaos: the last orb's map is judged before the run stops at its limit; gear left in a selected slot is skipped, never rerolled; Delirium Orb rolls no longer count towards your own Chaos Orb odds.
+- A hit counts as a match when the run stops right after it (budget, orb limit, no Regal Orb). "Own results" count every time the target came up.
+- "Augment, then check" uses no orb on an item that already has two modifiers, and checks that the target is still there afterwards.
+- The stop key works on the number pad and while Shift is held.
 - Essence / Chaos: Chaos spam is now Orb spam: any orb that rerolls the item works, including Eldritch Embers and Ichors for Eldritch implicits and Eldritch Chaos / Exalted Orbs.
 - Unsafe: Factory (Stash tools) fills the inventory from the open stash tab, runs Map chaos or Alteration crafting on the whole inventory, empties the results into a done tab, and repeats until the tab is empty.
 - Unsafe: Load the map device (Stash tools, or one key on the Hotkeys page) opens the device and puts in the first map and your scarabs from the inventory, then presses Activate if you want.

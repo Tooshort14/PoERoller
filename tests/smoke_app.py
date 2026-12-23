@@ -79,6 +79,9 @@ class Box(W):
     def get(self):
         return str(self.var.get())
 
+    def set(self, value):
+        self.var.set(value)
+
 
 ttk.Menubutton = W
 tk.Text = Text
@@ -94,7 +97,13 @@ def offline(*a, **k):
 
 
 urllib.request.urlopen = offline
+import time
 import chaos_map_ui as m
+# the program's own clock runs 40 times as fast in this file: nearly all of its time is waiting for the pretend game
+FAST, clock0 = 40, time.time()
+m.time = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("__")})
+m.time.time = lambda: clock0 + (time.time() - clock0) * FAST
+m.time.sleep = lambda secs: time.sleep(secs / FAST)
 
 home = tempfile.mkdtemp(prefix="poeroller-")          # never the real settings, logs or samples
 for name in [n for n in dir(m) if n.endswith(("_FILE", "_CACHE", "_DIR")) and isinstance(getattr(m, n), str)]:
@@ -131,9 +140,11 @@ for regex, line, want in (('"pack size"', "12% increased Pack Size", True), ('"!
 
 # a run on a pretend map: each Chaos Orb gives the next line. The mouse position matters, as in the game: a
 # right-click on an empty orb cell holds nothing, and a left-click on the item with nothing held picks the item up.
+# With Shift down the orb stays on the cursor, letting go of Shift drops it, a click with an empty hand does nothing, and
+# a right-click on the stack drops it too (all tried in PoE1 3.30.0f, 2026-12-22).
 ORB, MAP = (10, 10), (50, 50)
 keys_down, events, hotkeys_sent = set(), [], []
-GAME = [None]
+GAME, HOLD = [None], [False]          # HOLD: runs keep the orb in hand (Shift), see "the orb stays in hand"
 
 
 def currency(name, n):
@@ -153,13 +164,14 @@ class Game:
         if self.on_click:
             self.on_click()
         events.append((button, frozenset(keys_down)))
+        shift = "shift" in keys_down
         if button == "right":
-            self.held = self.near(self.orb_at) and self.stack > 0
+            self.held = self.near(self.orb_at) and self.stack > 0 and not shift
         elif self.near(self.item_at):
             if self.held:
-                self.held, self.orbs, self.stack = False, self.orbs + 1, self.stack - 1
+                self.held, self.orbs, self.stack = shift and self.stack > 1, self.orbs + 1, self.stack - 1
                 self.at = min(self.at + 1, len(self.lines) - 1)
-            else:
+            elif not shift:
                 self.lifted = True                       # nothing held: the click picks the item up
 
     def copy(self):
@@ -177,7 +189,15 @@ def key_down(k):
         GAME[0].copy()
 
 
-pg.keyDown, pg.keyUp = key_down, keys_down.discard
+def key_up(k):
+    if pg.FAILSAFE and GAME[0] and GAME[0].mouse == (0, 0):       # as the real pyautogui: no key goes up from the corner
+        raise pg.FailSafeException("corner")
+    keys_down.discard(k)
+    if k == "shift" and GAME[0]:
+        GAME[0].held = False
+
+
+pg.keyDown, pg.keyUp = key_down, key_up
 pg.hotkey = lambda *keys: hotkeys_sent.append(keys)
 pg.moveTo = lambda x=None, y=None, *a, **k: GAME[0] and setattr(GAME[0], "mouse", (x, y))
 pg.press = lambda *a, **k: None
@@ -205,7 +225,7 @@ def roll(game, **more):
     a.stop_event.clear()
     a.vars["focus_guard"].set(False)
     drain()
-    cfg = {"chaos": ORB, "map": MAP, "max_rolls": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
+    cfg = {"hold": HOLD[0], "chaos": ORB, "map": MAP, "max_rolls": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
            "mode": "single", "inv1": (0, 0), "inv2": (110, 40), "cols": 12, "rows": 5, "per_map": 20, "slots": set(),
            "debug": False, "pre": "Any", "suf": "Any", "wp": "Off", "ws": "Off", "wmode": "Either", "wpieces": []}
     a._run(m.parse_terms('"pack size"')[0], dict(cfg, **more))
@@ -242,7 +262,7 @@ NEVER = [f"bad {i}" for i in range(40)]
 
 def done_text():
     d = drain()
-    return str(d[-1][1] if d[-1][0] != "essence" else d[-1][2]) if d else ""
+    return str(d[-1][1] if d[-1][0] == "done" else d[-1][2]) if d else ""
 
 
 # ---- every orb stack is read before its orb is clicked (from the PoE2 app, seen in the game 2026-12-21) ----
@@ -304,7 +324,7 @@ def ess_run(game, **more):
     a.stop_event.clear()
     a.pause_event.clear()
     drain()
-    cfg = {"ess": ORB, "scour": (30, 30), "item": MAP, "max": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
+    cfg = {"hold": HOLD[0], "ess": ORB, "scour": (30, 30), "item": MAP, "max": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
            "adv": False, "focus": False, "regex": '"pack size"', "settle": 0, "mode": "direct", "chaos": True,
            "fx_on": False, "budget": None}
     cfg.update(more)
@@ -454,7 +474,7 @@ def horti_go(game, fixup=None, **more):
 
 
 def one_exalt(result):
-    def fx_(app, cfg, text, pos_t, matches, read, use_orb, log, paused, live=None):
+    def fx_(app, cfg, text, pos_t, matches, read, use_orb, log, paused, live=None, enough=None):
         live["exalt"] = 1
         return result, text, 0, 1
     return fx_
@@ -680,6 +700,45 @@ pl._run_sig, pl._busy, pl._res, pl._priced = pl._plan_sig(), True, {"opts": [], 
 pl._poll()
 check(calls_ == ["render"] and pl.craft_spec()["wanted"] == [["x"]], f"nothing changed: the plan stays ({calls_})")
 pl._plan, pl._render, pl._auto_plan_later = sv_
+# bases with rules of their own (Simplex Amulet: 1 prefix, 2 suffixes, raised rolls): the Recombinator's table was measured
+# on items with room for 3 and 3, and a finished craft is priced at the plain rolls. Both say so
+SIMPLEX_ = ("Item Class: Amulets\nRarity: Rare\nX\n{}\n--------\nItem Level: 84\n--------\n{{ Prefix Modifier \"Virile\" (Tier: 1) }}\n"
+            "+100(90-100) to maximum Life\n{{ Suffix Modifier \"of Magma\" (Tier: 1) }}\n+47(46-48)% to Fire Resistance\n")
+pl, rt, put_ = a.planner, a.recomb, []
+sv_put, rt._put = rt._put, put_.append
+for base_, want_ in (("Simplex Amulet", True), ("Onyx Amulet", False)):
+    rt._clear()
+    for which_ in "AB":
+        rt.load_item_text(SIMPLEX_.format(base_), which_)
+    rt.rows[0]["want"].set(True)
+    rt._calc()
+    said_ = "\n".join(t for t, _tag in put_[-1])
+    check(("Simplex Amulet takes 1 prefix and 2 suffixes" in said_) == want_ and "in the pool" in said_, f"Recombinator, two {base_}s ({said_[-300:]})")
+rt._clear()
+rt._put = sv_put
+worth_, sv_val, sv_cfg = {}, a.craft_value, pl.worth_lbl.config
+a.craft_value, pl.worth_lbl.config = (lambda spec, done: done({"value": 100.0, "cost": 40.0})), lambda **k: worth_.update(k)
+for base_, want_ in (("Simplex Amulet", True), ("Onyx Amulet", False)):
+    pl._priced = {"cls": "Amulets", "base": base_, "ilvl": 84, "wanted": [["x"]], "need": 1, "cost": 40, "how": "h", "regex": "r", "v": 2}
+    pl._worth()
+    check("profit ~60c" in worth_["text"] and ("raises its modifiers" in worth_["text"]) == want_, f"sell price on a {base_} ({worth_['text']})")
+a.craft_value, pl.worth_lbl.config, pl._priced = sv_val, sv_cfg, None
+row_ = {}
+sv_v = a.craft_value
+a.craft_value, pl.worth_lbl.config = (lambda spec, done: done({"value": None, "cost": 40.0, "listed": 40, "no_rate": "No price in chaos: poe.ninja gave no rate for what they ask."})), lambda **k: row_.update(k)
+pl._priced = {"cls": "Rings", "base": "Ruby Ring", "ilvl": 84, "wanted": [["x"]], "need": 1, "cost": 40, "how": "h", "regex": "r", "v": 2}
+pl._worth()
+check("no rate" in row_["text"], f"sell price: listings in Divine Orbs without a rate aren't 'none listed' ({row_['text']})")
+a.craft_value, pl._priced = sv_v, None
+sv_ = a.trade, a._league, a._trade_lists, a._currency_rates, m.TR.finished_query, a.after, m.threading.Thread
+a.trade = type("S", (), {"search": lambda s_, q, lg, n=10: (40, [{"amount": 2, "currency": "divine"}] * 10, "id")})()
+a._league, a._trade_lists, a._currency_rates = (lambda: "x"), (lambda: (None, None)), (lambda lg: {})
+m.TR.finished_query, a.after = (lambda *x, **k: ({"query": {}}, ["x"], [])), (lambda ms, f=None, *x: f and f(*x))
+m.threading.Thread = type("Now", (), {"__init__": lambda s_, target=None, args=(), daemon=None, **k: setattr(s_, "t", target), "start": lambda s_: s_.t()})
+got_ = []
+a.craft_value({"base": "Ruby Ring", "cls": "Rings", "wanted": [["x"]], "need": 1}, got_.append)
+a.trade, a._league, a._trade_lists, a._currency_rates, m.TR.finished_query, a.after, m.threading.Thread = sv_
+check(got_[0]["value"] is None and "no rate" in got_[0].get("no_rate", ""), f"... the search says so ({got_[0].get('no_rate')})")
 # only the game's own window counts as the game: a browser tab about it, or PoE2, must not get the clicks
 check(m.is_game_title("Path of Exile") and not m.is_game_title("Path of Exile 2")
       and not m.is_game_title("Trade - Path of Exile - Google Chrome"), "only the game's own window title counts")
@@ -688,8 +747,8 @@ check(m.is_game_title("Path of Exile") and not m.is_game_title("Path of Exile 2"
 st_ = next(w for w in vars(a).values() if hasattr(w, "cell_grid") and hasattr(w, "scan"))
 sv_f, sv_q, sv_t = m.game_in_focus, m.quick_copy, m.threading.Thread
 class Now_:
-    def __init__(self, target=None, **k): self.t = target
-    def start(self): self.t()
+    def __init__(self, target=None, args=(), **k): self.t, self.args = target, args
+    def start(self): self.t(*self.args)
 reads_, focus_ = [], []
 m.quick_copy = lambda app, wait=0.3: reads_.append(1) or ""
 m.threading.Thread = Now_
@@ -709,8 +768,1156 @@ said_.clear()
 st_.scan()
 check(0 < len(reads_) < 144 and any("active window" in t for t in said_), f"the game lost: reading stops ({len(reads_)})")
 m.game_in_focus, m.quick_copy, m.threading.Thread, m.GAME_WAIT_S = sv_f, sv_q, sv_t, sv_wait
+# the price check: what it asks the trade site, and what it tells the player
+SITE_ = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "trade_site.json"), encoding="utf-8"))
+asked_, found_, pops_ = [], [], []
+sv_lists = (m.TR.load_stats, m.TR.load_items, a.trade, a._currency_rates, a._league, a.overlay.popup, m.threading.Thread)
+class Site_:
+    """The trade site: answers each search with the next number of listings in found_."""
+    def search(self, q, league, n=10):
+        asked_.append(json.loads(json.dumps(q))["query"])
+        total = found_.pop(0)
+        return total, [{"amount": 5, "currency": "chaos"}] * min(total, n), "id"
+a.trade, a._currency_rates, a._league = Site_(), (lambda lg: {"Divine Orb": 200.0}), (lambda: "Test")
+m.TR.load_stats = lambda *x, **k: {"entries": SITE_["stats"]}
+m.TR.load_items = lambda *x, **k: m.TR.parse_items(SITE_["items"])
+a.overlay.popup = lambda title, rows, *x, **k: pops_.append((title, [t for t, _c in rows]))
+m.threading.Thread = Now_
+def price_(text, *found):
+    asked_.clear(), pops_.clear()
+    found_[:] = found
+    a._lists = None
+    a.price_check(text)
+    while True:
+        try:
+            kind_, res_ = a.q.get_nowait()
+        except Exception:
+            break
+        if kind_ == "price_result":
+            a._price_result(res_)
+    return res_
+FLAME_ = ("Item Class: Jewels\nRarity: Unique\nForbidden Flame\nCrimson Jewel\n--------\nItem Level: 84\n--------\n"
+          "{ Unique Modifier }\nAllocates Berserker if you have the matching modifier on Forbidden Flesh\n")
+r_ = price_(FLAME_, 7)
+check(len(asked_) == 1 and asked_[0]["stats"] and r_["total"] == 7, f"price check: a unique of the same version ({asked_})")
+check(not any("good roll" in t for t in pops_[-1][1]), f"a unique without rolls: nothing left out ({pops_})")
+price_(FLAME_ + "+58(0-60) to maximum Life\n", 7)
+check(any("good roll" in t for t in pops_[-1][1]), f"the pop-up says rolls aren't compared ({pops_})")
+check(a.price.history[-1]["price"].endswith(" ?") and not a.price.history[-2]["price"].endswith("?"), f"and the history marks it ({a.price.history[-2:]})")
+r_ = price_(FLAME_, 0, 31)
+check(len(asked_) == 2 and not asked_[1]["stats"] and r_["total"] == 31, f"nobody sells that version: any version ({asked_})")
+check(any("any version" in t for t in pops_[-1][1]) and "%22stats%22%3A%5B%5D" in r_["link"], f"and the player is told ({pops_}, {r_['link'][:90]})")
+r_ = price_("Item Class: Rings\nRarity: Rare\nA\nAmethyst Ring\n--------\nItem Level: 84\n--------\n+75 to maximum Life\n"
+            "Some new stat 5\n", 3)
+check(any("Not compared: Some new stat 5" in t for t in pops_[-1][1]), f"the pop-up names what was left out ({pops_})")
+# prices the app can't turn into chaos (poe.ninja gave no rates) aren't "no listings", and one left out as bait is named
+class Paid_(Site_):
+    prices = [{"amount": 2, "currency": "divine"}] * 8
+    def search(self, q, league, n=10):
+        return 40, self.prices[:n], "id"
+RING_ = "Item Class: Rings\nRarity: Rare\nA\nAmethyst Ring\n--------\nItem Level: 84\n--------\n+75 to maximum Life\n"
+sv_site, sv_rates = a.trade, a._currency_rates
+a.trade = Paid_()
+price_(RING_)
+check("2.0 div" in pops_[-1][1][0], f"prices in Divine Orbs ({pops_})")
+a._currency_rates = lambda lg: {}
+price_(RING_)
+check("40 listed" in pops_[-1][1][0] and "poe.ninja" in pops_[-1][1][0] and a.price.history[-1]["price"] == "?", f"no rates: it says so ({pops_}, {a.price.history[-1]})")
+a.trade.prices = [{"amount": 30, "currency": "chaos"}] * 2 + [{"amount": 2, "currency": "divine"}] * 8
+price_(RING_)
+check("30 c" in pops_[-1][1][0] and any("8 of the 10 cheapest" in t for t in pops_[-1][1]) and a.price.history[-1]["price"].endswith("?"), f"some without a rate ({pops_})")
+a._currency_rates = sv_rates
+a.trade.prices = [{"amount": n_, "currency": "chaos"} for n_ in (35, 99, 150, 150, 226)]
+price_(RING_)
+check(any("35 c" in t for t in pops_[-1][1]), f"a listing left out as too cheap to be true is named ({pops_})")
+a.trade = sv_site
+# the pop-up opens beside the mouse, over the next items. While it covers one the game doesn't see the mouse there and
+# copies the item before: Physical to Lightning showed Ancestral Call's price (live 2026-12-22)
+class Pop_:
+    def destroy(self): events_.append("closed")
+events_, sv_keys, sv_copy = [], m.press_copy, pc.copy
+m.press_copy = lambda adv: (events_.append("copied"), clip.update(text=FLAME_))
+a.overlay.pops = [Pop_()]
+found_[:] = [7]
+a.price_check()
+check(events_ == ["closed", "copied"] and a.overlay.pops == [], f"the last pop-up closes before the next item is copied ({events_})")
+# a busy clipboard keeps the last item's text: no price rather than that item's
+clip["text"], asked_[:] = FLAME_, []
+pc.copy = lambda t: 1 / 0
+drain()
+m.press_copy = lambda adv: None
+a.price_check()
+res_ = [mm for mm in drain("price_result")]
+check(not asked_ and res_ and "clipboard" in res_[-1][1].get("error", ""), f"the clipboard can't be emptied: no price ({asked_}, {res_})")
+check(m.quick_copy(a) == "", "nor does the stash reader take the old text")
+m.press_copy, pc.copy = sv_keys, sv_copy
+m.TR.load_items = lambda *x, **k: 1 / 0
+r_ = price_("Item Class: Rings\nRarity: Rare\nA\nAmethyst Ring\n--------\nItem Level: 84\n--------\n+75 to maximum Life\n", 3)
+check(not r_.get("error") and r_["total"] == 3, f"without the list of names a ring still has a price ({r_.get('error')})")
+r_ = price_("Item Class: Utility Flasks\nRarity: Magic\nOdd Thing\n--------\nItem Level: 84\n", 3)
+check(asked_ and asked_[0]["filters"]["type_filters"]["filters"].get("category") == {"option": "flask"}, "an unknown base: its category")
+r_ = price_("Item Class: Odd Things\nRarity: Magic\nOdd Thing\n--------\nItem Level: 84\n", 3)
+check(not asked_ and "which base" in r_.get("error", ""), f"no base and no category: no price, not the cheapest item there is ({r_})")
+# pricing a stash tab: the site's limit is waited out. The items after it silently had no price
+m.TR.load_items = lambda *x, **k: m.TR.parse_items(SITE_["items"])
+a._lists = None
+class Busy_(Site_):
+    """Refuses the second search until its pause is over, or for an hour."""
+    pause, wait_until, n = 0.2, 0.0, 0
+    clock = staticmethod(time.time)
+    def search(self, q, league, n=10):
+        self.n += 1
+        if self.n == 2:
+            self.wait_until = time.time() + self.pause
+        if time.time() < self.wait_until:
+            raise m.TR.RateLimited("wait")
+        return 9, [{"amount": 5, "currency": "chaos"}], "id"
+def tab_(pause):
+    a.trade, a.trade.pause = Busy_(), pause
+    items_ = [{"item": m.TR.parse_item(f"Item Class: Rings\nRarity: Rare\nR{i}\nAmethyst Ring\n--------\nItem Level: 84\n")}
+              for i in range(3)]
+    said_.clear()
+    st_._price(items_, True, 2.0)
+    return [it["price"] for it in items_]
+sv_nin, m._ninja_exchange = m._ninja_exchange, (lambda *x: {})
+sv_after, st_.after = st_.after, (lambda ms, f=None, *x: f and f())
+sv_cfg, st_.scan_note.config = st_.scan_note.config, (lambda **k: said_.append(k.get("text", "")))
+sv_trade, a.trade = a.trade, None
+a.stop_event.clear()
+check(tab_(0.2) == [5.0] * 3 and any("carrying on in" in t for t in said_), f"stash prices: a short limit is waited out ({said_})")
+check(tab_(3600) == [5.0, None, None] and "2 items have no price" in st_.price_gap, f"a long one ends the pricing and says so ({st_.price_gap})")
+# "vendor" only for a price of the item itself: not for another version of a unique, one with unread modifiers, or money
+a.trade = Site_()
+m._ninja_exchange = lambda *x: {"Orb of Alteration": 0.2, "Divine Orb": 200.0}
+asked_.clear()
+found_[:] = [0, 9, 9, 9]
+its_ = [{"item": m.TR.parse_item(t)} for t in (
+    FLAME_, "Item Class: Rings\nRarity: Rare\nA\nAmethyst Ring\n--------\nItem Level: 84\n--------\n+75 to maximum Life\nSome new stat 5\n",
+    "Item Class: Rings\nRarity: Rare\nA\nAmethyst Ring\n--------\nItem Level: 84\n--------\n+75 to maximum Life\n",
+    "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 1/20\n",
+    "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 1/20\n")]
+st_._price(its_, True, 10.0)
+check([(it["price"], it["adv"]) for it in its_] == [(5.0, "?"), (5.0, "?"), (5.0, "vendor"), (1.0, "keep"), (200.0, "sell")],
+      f"stash advice ({[(it['price'], it['adv']) for it in its_]})")
+# a unique is priced whatever its rolls, so a cheap one that has rolls can still be a good one (review 2026-12-22)
+found_[:] = [9, 9]
+UNI_ = "Item Class: Jewels\nRarity: Unique\nForbidden Flame\nCrimson Jewel\n--------\nItem Level: 84\n--------\n{ Unique Modifier }\n"
+its_ = [{"item": m.TR.parse_item(t), "text": t} for t in (UNI_ + "+58(0-60) to maximum Life\n", UNI_ + "Allocates Berserker if you have the "
+                                                          "matching modifier on Forbidden Flesh\n")]
+st_._price(its_, True, 10.0)
+check([it["adv"] for it in its_] == ["?", "vendor"], f"a unique with rolls is never 'vendor' ({[it['adv'] for it in its_]})")
+# nor is a map, contract or logbook, whose modifiers aren't compared at all
+found_[:] = [9] * 4
+its_ = [{"item": m.TR.parse_item(t), "text": t} for t in (
+    "Item Class: Maps\nRarity: Rare\nPain Desire\nMap (Tier 16)\n--------\nAtlas Drops: +55% (augmented)\n--------\nItem Level: 84\n--------\n"
+    "{ Prefix Modifier \"Burning\" (Tier: 1) }\nMonsters deal 100(90-110)% extra Physical Damage as Fire\n",
+    "Item Class: Contracts\nRarity: Rare\nX\nContract: Bunker\n--------\nArea Level: 83\n--------\nItem Level: 83\n",
+    "Item Class: Expedition Logbooks\nRarity: Rare\nX\nExpedition Logbook\n--------\nArea Level: 83\n--------\nItem Level: 83\n", RING_)]
+st_._price(its_, True, 10.0)
+check([(it["price"], it["adv"], bool(it.get("other"))) for it in its_] == [(5.0, "?", True)] * 3 + [(5.0, "vendor", False)],
+      f"a map, contract or logbook is never 'vendor' ({[(it['price'], it['adv'], it.get('other')) for it in its_]})")
+# a price of another version, or of only a part of the modifiers, is marked wherever it is shown
+row_ = []
+sv_ins, st_.tree.insert = st_.tree.insert, (lambda *x, values=(), **k: row_.append(values[2]))
+st_._show([{"item": m.TR.parse_item(FLAME_), "price": 3.0, "adv": "sell", "other": o_, "first": (0, 0), "cells": [(0, 0)], "idx": n_}
+           for n_, o_ in enumerate((True, False))], 2.0)
+st_.tree.insert = sv_ins
+check(row_ == ["3.0 c ?", "3.0 c"], f"stash list ({row_})")
+a.price.history = []
+for extra_ in ({"note": "x"}, {"skipped": ["x"]}, {"no_rate": "x"}, {}):
+    a.price.show(dict({"name": "X", "summary": {"low": 3.0, "min": 3.0, "median": 3.0, "n": 1}, "total": 9}, **extra_))
+check([h["price"][-1] for h in a.price.history] == ["?", "?", "?", "c"], f"price history ({[h['price'] for h in a.price.history]})")
+a.price.history = []
+a.trade, m._ninja_exchange, st_.after, st_.scan_note.config = sv_trade, sv_nin, sv_after, sv_cfg
+# the planner's sell price for a cluster jewel: "Enchant: Bow Damage" is no base, the jewel and its enchant are
+rows_ = []
+found_[:] = [4]
+asked_.clear()
+a.after, sv_after = (lambda ms, f=None, *x: f and f(*x)), a.after
+a.craft_value({"cls": "Large Cluster Jewels", "base": "Enchant: Bow Damage", "need": 1, "ilvl": 84,
+               "wanted": [["1 Added Passive Skill is Feed the Fury"]]}, rows_.append)
+check(rows_ and rows_[0].get("value") == 5.0 and asked_[0]["type"] == "Large Cluster Jewel", f"planner: cluster jewel price ({rows_}, {asked_})")
+check("enchant.stat_3948993189|4" in [f["id"] for s_ in asked_[0]["stats"] for f in s_["filters"]], f"planner: with its enchant ({asked_})")
+check(m.sell_terms(rows_[0]) == "lowest accepted rolls, any number of passives" and m.sell_terms({"cls": "Rings"}) == "lowest accepted rolls",
+      "planner: the price says what it is for")
+a.craft_value({"cls": "Small Cluster Jewels", "base": "Enchant: Dexterity", "need": 1, "ilvl": 84,
+               "wanted": [["1 Added Passive Skill is Feed the Fury"]]}, rows_.append)
+check(rows_[-1].get("value") is None and "Dexterity" in str(rows_[-1].get("missing")), f"planner: an enchant the site doesn't list has no price ({rows_[-1]})")
+a.after = sv_after
+m.TR.load_stats, m.TR.load_items, a.trade, a._currency_rates, a._league, a.overlay.popup, m.threading.Thread = sv_lists
+a._lists = None
 st_.after, st_.scan_note.config = sv_after, sv_cfg
 a.vars["focus_guard"].set(sv_guard)
+# an item you copy in the game goes into the planner while it is open. A price check copied one too, and that replaced "Your
+# item" (live 2026-12-22); so did the stash reader and a run
+sv_keys, sv_load, sv_aft = m.press_keys, a.planner.load_item_text, a.after
+sv_wc, got_ = a.vars["watch_clip"].get(), []
+a.tabs.nametowidget, a.planner.load_item_text, a.after = (lambda x: a.planner), got_.append, (lambda *x: "after#1")
+a.vars["watch_clip"].set(True)
+def copies_(name):
+    """What the copy keys bring; the watcher looks right then, as it can in the window."""
+    def keys(*k):
+        clip["text"] = f"Item Class: Rings\nRarity: Rare\n{name}\nAmethyst Ring\n--------\nItem Level: 84\n"
+        a._clip_watch()
+    return keys
+copies_("Yours")()
+check(len(got_) == 1, f"planner: an item you copied ({got_})")
+a.stop_event.clear()
+for name_, own_ in (("price check", a.price_check), ("stash", lambda: m.quick_copy(a)), ("run", lambda: m.read_clip(a, True))):
+    m.press_keys = copies_(name_)
+    own_()
+    a._clip_watch()
+check(len(got_) == 1, f"planner: not one the app copied ({got_[1:]})")
+time.sleep(0.3)
+copies_("Yours too")()
+check(len(got_) == 2, "planner: your next one again")
+m.press_keys, a.planner.load_item_text, a.after = sv_keys, sv_load, sv_aft
+del a.tabs.nametowidget
+a.vars["watch_clip"].set(sv_wc)
+drain()
+# the game's own explanation of a mod can go over two lines. No line of it is something a search should find
+KEY_ = ("Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n--------\nItem Level: 84\n--------\n{ Suffix Modifier \"of Fire\" (Tier: 1) }\nAvatar of Fire\n"
+        "(50% of Physical, Cold and Lightning Damage Converted to Fire Damage.\nDeal no Non-Fire Damage)\n{ Prefix Modifier \"Virile\" (Tier: 1) }\n+78(70-79) to maximum Life\n")
+for f_ in (m.normalize_item_text, m.craft_match_text):
+    check("Physical" not in f_(KEY_) and "Non-Fire" not in f_(KEY_) and "Avatar of Fire" in f_(KEY_) and "maximum Life" in f_(KEY_), f"{f_.__name__}: {f_(KEY_)!r}")
+check([x["text"] for x in m.recomb_parse_item(KEY_)] == ["Avatar of Fire", "+78(70-79) to maximum Life"], f"Recombinator: {m.recomb_parse_item(KEY_)}")
+check([t for _k, t in m.adv_mod_blocks(KEY_)] == ["Avatar of Fire", "+78(70-79) to maximum Life"], f"wanted counts: {m.adv_mod_blocks(KEY_)}")
+# the ready-made search for Tier 16 maps finds them the way the game writes it (live 2026-12-22: it found none)
+T16_ = "Item Class: Maps\nRarity: Rare\nAncient Bearings\nMap (Tier 16)\n--------\nAtlas Drops: +61% (augmented)\n--------\nItem Level: 83\n"
+lib_ = next(x for x in m.REGEX_LIBRARY if x[1] == "Tier 16 maps")[2]
+check(all(t.search(T16_) for t in m.parse_terms(lib_)[0]), f"Tier 16 maps ({lib_})")
+# the boxes over the game: the click-through style goes on the outer window, which Windows only has once it is shown.
+# Set before, it went on the inner one and nothing was ever drawn (live 2026-12-22)
+order_ = []
+sv_top, sv_na = tk.Toplevel, m.win_noactivate
+class Top_(W):
+    def deiconify(self): order_.append("shown")
+tk.Toplevel, m.win_noactivate = Top_, (lambda w, clickthrough=False: order_.append("style"))
+m.Highlight(a).show([(1, 1, 9, 9)])
+tk.Toplevel, m.win_noactivate = sv_top, sv_na
+check(order_ == ["shown", "style"], f"highlight boxes: shown first, then made click-through ({order_})")
+# a Horticrafting dry run uses no lifeforce: none comes off "Lifeforce you have", and none is said to be used (live
+# 2026-12-22: "Lifeforce used: 200 Vivid")
+h_ = a.horti
+cost_ = m.HORTI_CRAFTS[max(0, h_.craft_cb.current())]["cost"]
+k_life = next(iter(cost_))
+said_ = []
+sv_life, h_.life_lbl.config = h_.life_lbl.config, (lambda **k: said_.append(k.get("text", "")))
+for dry_, left_ in ((True, "100000"), (False, str(100000 - 4 * cost_[k_life]))):
+    m.DRY["on"], h_.crafts = dry_, 4
+    a.vars["h_have_" + k_life].set("100000")
+    h_.handle(("crafts", 4, {k_life: 4 * cost_[k_life]}))
+    h_._spend_life()
+    check(a.vars["h_have_" + k_life].get() == left_, f"lifeforce left after a {'dry ' if dry_ else ''}run ({a.vars['h_have_' + k_life].get()})")
+m.DRY["on"] = False
+check("used" not in said_[0] and "Lifeforce used" in said_[1], f"and what the page says ({said_})")
+h_.life_lbl.config = sv_life
+a.vars["h_have_" + k_life].set("")
+# the wheel scrolls the page over a number box or a drop-down too (they don't react to it themselves)
+sf_ = m.ScrollFrame(W())
+moved_ = []
+sf_._bar_on = True
+sf_.canvas.yview_scroll = lambda n, what: moved_.append(n)
+for cls_ in ("TSpinbox", "TCombobox", "Frame"):
+    box_ = W()
+    box_.winfo_class, box_.master = (lambda c=cls_: c), sf_
+    sf_.winfo_containing = lambda *x, b=box_: b
+    sf_._wheel(type("Ev", (), {"x_root": 1, "y_root": 1, "delta": -120})())
+check(moved_ == [1, 1, 1], f"the wheel over a number box, a drop-down and the page ({moved_})")
+
+
+# clicking the Pause button (or any other window) takes the game out of front: a copy at that moment brings nothing.
+# The run ended with "EMPTY" or "ORB CHECK" instead of pausing (live 2026-12-22)
+class Blink(Game):
+    def __init__(self, *lines, at=2, pause=True, **k):
+        super().__init__(*lines, **k)
+        self.copies, self.blink, self.pause, self.away = 0, at, pause, 0
+
+    def copy(self):
+        self.copies += 1
+        if self.copies == self.blink:
+            self.away = 3                                # looks at the window before the player is back
+            if self.pause:
+                a.pause_event.set()
+        elif not self.away:
+            super().copy()
+
+    def front(self):
+        self.away = max(0, self.away - 1)
+        if not self.away:
+            a.pause_event.clear()
+        return not self.away
+
+
+def alt_go(game, **more):
+    GAME[0] = game
+    m._real_click = game.click
+    a.stop_event.clear()
+    a.pause_event.clear()
+    while not a.q.empty():
+        a.q.get_nowait()
+    a.craft.counts = dict.fromkeys(m.CRAFT_COUNT_KEYS, 0)
+    cfg = {"hold": HOLD[0], "slots": [("Item", MAP, None)], "orbs": dict.fromkeys(m.CRAFT_COUNT_KEYS, ORB), "max": dict.fromkeys(m.CRAFT_COUNT_KEYS, 20),
+           "action": "stop", "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0, "adv": False, "smart": False, "prep": False,
+           "orb_check": True, "focus": False, "target_class": "", "regex": "", "final_regex": "", "settle": 0, "settle_p": 0, "settle_s": 0,
+           "sides": "", "have": {}, "budget": None}
+    cfg.update(more)
+    a.craft._run(m.parse_terms('"pack size"')[0], [], cfg)
+    return game.orbs, done_text()
+
+
+MAGIC_ = "Item Class: Rings\nRarity: Magic\nRing\n--------\n{}\n"
+n, msg = alt_go(Game("bad 1", "bad 2", HIT, "ruined", name="Orb of Alteration", text=MAGIC_))
+check(n == 2 and "target hit" in msg, f"Alteration run ({n}, {msg!r})")
+sv_f = m.game_in_focus
+m.game_in_focus = lambda: GAME[0].front() if isinstance(GAME[0], Blink) else True
+sv_guard = a.vars["focus_guard"].get()
+for pause_ in (True, False):
+    for at_ in (1, 2, 3, 4):
+        why_ = f"copy {at_}, {'paused' if pause_ else 'another window'}"
+        g = Blink("bad 1", "bad 2", HIT, "ruined", at=at_, pause=pause_, name="Orb of Alteration", text=MAGIC_)
+        n, msg = alt_go(g, focus=True)
+        check(n == 2 and "target hit" in msg and not g.lifted, f"Alteration, {why_}: waits and goes on ({n}, {msg!r})")
+        g = Blink("bad 1", "bad 2", HIT, "ruined", at=at_, pause=pause_)
+        check(ess_run(g, focus=True) == 2 and not g.lifted, f"Orb spam, {why_} ({g.orbs}, {done_text()!r})")
+        g = Blink("bad 1", "bad 2", HIT, "ruined", at=at_, pause=pause_)
+        GAME[0], m._real_click = g, g.click
+        a.vars["focus_guard"].set(True)
+        sv_set = a.vars["focus_guard"].set
+        a.vars["focus_guard"].set = lambda v: None        # roll() turns the guard off
+        roll(g)
+        a.vars["focus_guard"].set = sv_set
+        check(g.orbs == 2 and not g.lifted, f"Map chaos, {why_} ({g.orbs})")
+g = HortiGame(*NEVER)
+class BlinkHorti(Blink, HortiGame):
+    pass
+g = BlinkHorti("bad 1", "bad 2", HIT, "ruined", at=2)
+_g, txt = horti_go(g, focus=True)
+check(g.crafts == 2 and "Matched after 2 crafts" in txt, f"Horticrafting, paused during a read ({g.crafts}, {txt[-160:]})")
+# stop still stops at once, whatever is being waited for
+g = Blink(*NEVER, at=3, name="Orb of Alteration", text=MAGIC_)
+g.front = lambda: a.stop_event.set()
+n, msg = alt_go(g, focus=True)
+check(n <= 1 and "topped" in msg, f"stopped while it waits ({n}, {msg!r})")
+
+
+# a wait is also when the player can put another item in the slot. It has to be read before anything is used on it: an
+# orb landed on an item the run had never seen (numbers review 2026-12-22)
+class Swap(Game):
+    """The player pauses at read number `at` (with the key, or by clicking another window, and then that copy brings
+    nothing), puts `second` in the slot and resumes. blind: orbs that landed on it before it was read; wasted: all."""
+    def __init__(self, *lines, at=2, key=False, second=HIT, **k):
+        super().__init__(*lines, **k)
+        self.copies, self.pause_at, self.key, self.second = 0, at, key, second
+        self.away, self.swapped, self.seen, self.blind, self.wasted = 0, False, True, 0, 0
+
+    def swap(self):
+        self.swapped, self.seen, self.lines, self.at = True, False, (self.second, "ruined", "ruined again"), 0
+
+    def copy(self):
+        self.copies += 1
+        if self.copies == self.pause_at:
+            a.pause_event.set()
+            if not self.key:                        # with the key: see player_back
+                self.away = 3
+                return
+        elif self.away:
+            return
+        super().copy()
+        if self.near(self.item_at) and clip["text"]:
+            self.seen = True
+
+    def front(self):
+        if self.away:
+            self.away -= 1
+            if self.away == 1:
+                self.swap()
+            elif not self.away:
+                a.pause_event.clear()
+        return not self.away
+
+    def used(self):
+        return self.orbs + getattr(self, "crafts", 0)
+
+    def click(self, *args, **k):
+        was = self.used()
+        super().click(*args, **k)
+        if self.swapped and self.used() > was:
+            self.wasted += 1
+            self.blind += not self.seen
+
+
+import threading
+
+
+class SwapHorti(Swap, HortiGame):
+    pass
+
+
+def player_back(slot_):
+    """The run has stopped for a pause made with the key: the player swaps the item now and resumes a moment later."""
+    g_ = GAME[0]
+    if isinstance(g_, Swap) and (g_.key or g_.swapped):
+        threading.Timer(0.005, lambda: (g_.swapped or g_.swap(), a.pause_event.clear())).start()
+    elif hasattr(g_, "back"):
+        threading.Timer(0.005, lambda: (g_.back(), a.pause_event.clear())).start()
+    sv_resume(slot_)
+
+
+sv_resume, m.Slot.wait_resume = m.Slot.wait_resume, player_back
+
+
+def map_go(g, **more):
+    """Map chaos with the "game in front" check on (roll() turns it off)."""
+    a.vars["focus_guard"].set(True)
+    keep, a.vars["focus_guard"].set = a.vars["focus_guard"].set, lambda v: None
+    GAME[0] = g
+    a.pause_event.clear()
+    while not a.q.empty():
+        a.q.get_nowait()
+    roll(g, **more)
+    a.vars["focus_guard"].set = keep
+    said = []
+    while not a.q.empty():
+        said.append(a.q.get_nowait())
+    return next(("Matched" if x[0] == "match" else str(x[1]) for x in reversed(said) if x[0] in ("match", "done", "inv_done")), "")
+
+
+def ess_end(g, **more):
+    ess_run(g, focus=True, **more)
+    return done_text()
+
+
+ADV_ = "Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n--------\nItem Level: 84\n--------\n{}\n"
+LIFE_, FIRE_, STR_ = ('{ Prefix Modifier "Virile" (Tier: 1) }\n+100(100-114) to maximum Life', '{ Suffix Modifier "of Magma" (Tier: 1) }\n+47(46-48)% to Fire Resistance',
+                      '{ Suffix Modifier "of the Titan" (Tier: 1) }\n+52(51-55) to Strength')
+FX_ = {"fx_on": True, "fx_ann_pos": [ORB], "fx_exa_pos": [ORB], "fx_keep": 0, "fx_pre": 0, "fx_suf": 0, "fx_ann": 5, "fx_exa": 5,
+       "fx_miss": 1, "fx_annx": False, "adv": True, "regex": '"maximum life" "fire res"'}
+m.game_in_focus = lambda: GAME[0].front() if isinstance(GAME[0], (Blink, Swap)) else True
+for key_ in (False, True):
+    for at_ in range(1, 7):
+        why_ = f"another item put in at read {at_}, paused by {'key' if key_ else 'button'}"
+        for name_, g, go_ in (
+                ("Map chaos", Swap(*NEVER, at=at_, key=key_), map_go),
+                ("Orb spam", Swap(*NEVER, at=at_, key=key_), ess_end),
+                ("Alteration", Swap(*NEVER, at=at_, key=key_, name="Orb of Alteration", text=MAGIC_), lambda g: alt_go(g, focus=True)[1]),
+                ("Horticrafting", SwapHorti(*NEVER, at=at_, key=key_), lambda g: horti_go(g, focus=True)[1]),
+                ("Annul fix-up", Swap("bad", "\n".join((LIFE_, FIRE_, STR_)), "\n".join((LIFE_, FIRE_, STR_)), at=at_, key=key_, name="Orb of Annulment",
+                                      text=ADV_, second="\n".join((LIFE_, FIRE_))), lambda g: ess_end(g, max=2, **FX_))):
+            end_ = go_(g)
+            check(g.swapped or name_ == "Annul fix-up" and at_ > 5, f"{name_}, {why_}: the test reached its pause ({g.copies} reads)")
+            check(not g.swapped or not g.wasted and "atch" in end_ or "target hit" in end_, f"{name_}, {why_}: the finished item is read first and kept ({g.wasted} orbs on it, {g.blind} blind, {end_!r})")
+        for act_ in ("regal_exalt", "regal_exalt_check", "annul_to"):
+            g = Swap("bad 1", HIT, HIT + " after one orb", HIT + " after two orbs", at=at_, key=key_, second="another item", text=MAGIC_,
+                     name="Orb of Alteration, Regal Orb, Exalted Orb, Orb of Annulment, Orb of Scouring")
+            _n, end_ = alt_go(g, focus=True, action=act_, orb_check=False, max=dict.fromkeys(m.CRAFT_COUNT_KEYS, 3))
+            check(not g.blind, f"Alteration, {act_}, {why_}: never an orb on an unread item ({g.blind}, {end_!r})")
+# the same item still there after the pause: nothing is lost, and Orb spam keeps a finished item it is started on
+g = Swap("bad 1", "bad 2", HIT, "ruined", at=4, second="bad 1")
+check("atch" in map_go(g) or g.used() > 1, f"Map chaos goes on after the pause ({g.used()})")
+g = Game(HIT, "ruined")
+check(ess_run(g) == 0 and "atch" in done_text(), f"Orb spam started on a finished item: nothing is used ({g.orbs})")
+
+
+# another window in front with text selected in it: Ctrl+C copies that text, and the run took it for the item
+class Foreign(Blink):
+    def copy(self):
+        super().copy()
+        if self.copies == self.blink:
+            clip["text"] = "selected text in the browser"
+
+
+class ForeignHorti(Foreign, HortiGame):
+    pass
+
+
+for at_ in (1, 2, 3, 4):
+    for name_, g, go_ in (("Map chaos", Foreign("bad 1", HIT, "the hit is gone", "bad 3", at=at_, pause=False), map_go),
+                          ("Orb spam", Foreign("bad 1", HIT, "the hit is gone", "bad 3", at=at_, pause=False), ess_end),
+                          ("Alteration", Foreign("bad 1", HIT, "the hit is gone", at=at_, pause=False, name="Orb of Alteration", text=MAGIC_), lambda g: alt_go(g, focus=True)[1]),
+                          ("Horticrafting", ForeignHorti("bad 1", HIT, "the hit is gone", "bad 3", at=at_, pause=False), lambda g: horti_go(g, focus=True)[1])):
+        end_ = go_(g)
+        check(g.lines[g.at] == HIT, f"{name_}, another window's text at read {at_}: the hit is kept ({g.lines[g.at]!r}, {end_[-120:]!r})")
+# Stop while a run waits: no more keys go to the window in front, and the run says that it was stopped
+for name_, g, go_ in (("Map chaos", Blink(*NEVER, at=3), map_go), ("Orb spam", Blink(*NEVER, at=3), ess_end),
+                      ("Alteration", Blink(*NEVER, at=3, name="Orb of Alteration", text=MAGIC_), lambda g: alt_go(g, focus=True)[1]),
+                      ("Horticrafting", BlinkHorti(*NEVER, at=3), lambda g: horti_go(g, focus=True)[1])):
+    g.front = lambda g=g: (a.stop_event.set(), False)[1] if g.away else True
+    end_ = go_(g)
+    check(g.copies == 3 and "topped" in end_[-160:], f"{name_} stopped while it waits: no more copies ({g.copies - 3}), says so ({end_[-160:]!r})")
+
+
+# second review, 2026-12-22. Back in the game a moment after Resume: the copy keys went to the other window, but the game is
+# in front again before the wait for the text is over. That was taken for an empty slot and ended the run
+class Miss(Game):
+    def __init__(self, *lines, at=2, **k):
+        super().__init__(*lines, **k)
+        self.copies, self.miss = 0, at
+
+    def copy(self):
+        self.copies += 1
+        if self.copies != self.miss:
+            super().copy()
+
+
+class MissHorti(Miss, HortiGame):
+    pass
+
+
+for at_ in (1, 2, 3, 4, 5):
+    for name_, g, go_ in (("Map chaos", Miss("bad 1", "bad 2", HIT, "ruined", at=at_), map_go), ("Orb spam", Miss("bad 1", "bad 2", HIT, "ruined", at=at_), ess_end),
+                          ("Alteration", Miss("bad 1", "bad 2", HIT, "ruined", at=at_, name="Orb of Alteration", text=MAGIC_), lambda g: alt_go(g, focus=True)[1]),
+                          ("Horticrafting", MissHorti("bad 1", "bad 2", HIT, "ruined", at=at_), lambda g: horti_go(g, focus=True)[1])):
+        end_ = go_(g)
+        check(g.lines[g.at] == HIT and ("atch" in end_ or "target hit" in end_), f"{name_}: copy {at_} brought nothing once ({g.lines[g.at]!r}, {end_[-120:]!r})")
+# the game in another language: only its item text says so (Horticrafting and Orb spam worked with it before)
+GERMAN = "Gegenstandsklasse: Ringe\nSeltenheit: Selten\nX\nRubinring\n--------\n{}\n"
+_g, end_ = horti_go(HortiGame("bad 1", HIT, "ruined", text=GERMAN))
+check("Matched after 1 crafts" in end_, f"Horticrafting with a German game ({end_[-160:]!r})")
+for text_, want_ in (("Gegenstandsklasse: Stapelbare Währung\nSeltenheit: Währung\nChaossphäre\n--------\nStapelgröße: 1.234/5.000\n--------\nx: 3/4", (1234, "Chaossphäre")),
+                     ("Classe d'objet : Objets monétaires empilables\nRareté : Objet monétaire\nOrbe du chaos\n--------\nTaille de la pile : 7/20\n", (7, "Orbe du chaos")),
+                     (GERMAN.format("+20 zu maximalem Leben"), (0, "X")),
+                     ("Gegenstandsklasse: Gemmen\nSeltenheit: Gemme\nFeuerball\n--------\nFeuer, Zauber\nStufe: 20\n--------\nErfahrung: 1.234.567/2.345.678\n", (0, "Feuerball")), ("selected text: 3/4 of it", (0, "")), ("", (0, ""))):
+    check(m.orb_stack(text_) == want_, f"an orb stack in another language ({m.orb_stack(text_)}, {want_})")
+
+
+class German(Game):
+    def copy(self):
+        super().copy()
+        clip["text"] = clip["text"].replace("Item Class: Stackable Currency\nRarity: Currency", "Gegenstandsklasse: Stapelbare Währung\nSeltenheit: Währung").replace("Stack Size", "Stapelgröße")
+
+
+g = German("bad 1", HIT, "ruined", text=GERMAN)
+n = ess_run(g)
+check(n == 1 and "Matched after" in done_text(), f"Orb spam with a German game ({n})")
+g = German(HIT, "ruined", text=GERMAN)
+n = ess_run(g)
+check(n == 0 and "already matches" in done_text(), f"... and a finished item is kept there too ({n})")
+
+
+class TwoOrbs(Swap):
+    """An essence at ORB and a Scouring Orb at (30, 30); the lines are whole items."""
+    def click(self, *args, button="left", **k):
+        if button == "right" and abs(self.mouse[0] - 30) <= 4:
+            events.append((button, frozenset(keys_down)))
+            self.held = "shift" not in keys_down
+        else:
+            super().click(*args, button=button, **k)
+
+    def copy(self):
+        if abs(self.mouse[0] - 30) <= 4 and self.copies + 1 != self.pause_at and not self.away:
+            self.copies += 1
+            clip["text"] = currency("Orb of Scouring", 20)
+        else:
+            super().copy()
+
+
+# essences that only work on Normal items: the item is scoured in between. One put in while the scoured one is read is new too
+ITEM_ = "Item Class: Rings\nRarity: {}\nX\nRuby Ring\n--------\n{}\n"
+for key_ in (False, True):
+    for at_ in range(1, 9):
+        g = TwoOrbs(*[ITEM_.format(*x) for x in (("Rare", "bad 1"), ("Normal", ""), ("Rare", "bad 2"), ("Normal", ""), ("Rare", "bad 3"), ("Normal", ""), ("Rare", "bad 4"))],
+                    at=at_, key=key_, second=ITEM_.format("Rare", HIT), text="{}", name="Wailing Essence of Greed")
+        ess_run(g, focus=True, chaos=False, mode="scour", max=3)
+        end_ = done_text()
+        check(g.swapped and not g.wasted and "atche" in end_, f"Essence with Scouring, a finished item put in at read {at_}, {'key' if key_ else 'button'} ({g.wasted} orbs on it, {end_!r})")
+# the essence's own stack is read like everything else: while another window was in front it wasn't, and every try was scoured
+g = Blink(*[ITEM_.format("Rare", x) for x in ("bad 1", "bad 2", HIT, "ruined")], at=1, pause=False, text="{}", name="Deafening Essence of Greed")
+ess_run(g, focus=True, chaos=False, mode="auto")
+end_ = done_text()
+check("0 scours" in end_ and "Matched after 2" in end_, f"Essence, started while another window was in front ({end_!r})")
+# "already matches" is about the item that is there now
+g = Swap(HIT, "ruined", at=1, key=True, second="bad 1")
+end_ = ess_end(g)
+check("already matches" not in end_ and g.used() > 0, f"Orb spam: the finished item was taken out in the pause ({end_!r}, {g.used()})")
+# a budget that runs out ends the run after the item is looked at, not before
+sv_prices = {k_: a.vars[k_].get() for k_ in ("c_price_mode", "c_price_alt", "c_price_regal", "c_price_exalt")}
+a.vars["c_price_mode"].set("each")
+a.vars["c_price_alt"].set("0.1")
+a.vars["c_price_regal"].set("1")
+a.vars["c_price_exalt"].set("8")
+g = Game("bad 1", "bad 2", HIT, HIT + " after the Regal", text=MAGIC_, name="Orb of Alteration, Regal Orb")
+n, end_ = alt_go(g, action="regal", budget=1.2, orb_check=False)
+check(n == 3 and "target hit after 2 Alterations" in end_ and "Budget reached" in end_, f"budget reached with the Regal Orb: the finished item is reported ({n}, {end_!r})")
+g = Game("bad 1", "bad 2", HIT, "ruined", text=MAGIC_, name="Orb of Alteration, Regal Orb")
+n, end_ = alt_go(g, action="regal", budget=0.2, orb_check=False)
+check(n == 2 and "Regal" in end_ and "Budget reached" in end_, f"budget reached before the Regal Orb: the run says what is left to do ({n}, {end_!r})")
+h_ = m.history_load()[-1]
+check((h_["result"], h_["hits"]) == ("MATCH", 1) and HIT in h_["items"], f"... and that the target was hit ({h_['result']}, {h_['hits']})")
+# "own results for this target" count every time the target came up, whatever was done with it: "keep every hit" counted 1 hit a run
+def own_go(game, **more):
+    """(Alterations, hits) that a run adds to the own results."""
+    got_ = []
+    sv_add, sv_q, m.results_add = m.results_add, a.q, lambda tab, key, tries, hits: got_.append((tries, hits))
+    said_ = []
+    a.q = type("Q", (), {"put": lambda s_, x: said_.append(x), "empty": lambda s_: True, "get_nowait": sv_q.get_nowait})()
+    try:
+        alt_go(game, **more)
+        for x in said_:
+            if x[0] == "craft":
+                a.craft.handle(x[1:])
+    finally:
+        m.results_add, a.q = sv_add, sv_q
+    return got_[-1]
+
+
+MIX_ = "Item Class: Rings\n{}\n"
+NORMAL_, MAG_ = "Rarity: Normal\nRing\n--------\nplain", "Rarity: Magic\nRing\n--------\n"
+g = Game(MAG_ + "bad", MAG_ + HIT, NORMAL_, MAG_ + "bad", MAG_ + HIT, NORMAL_, MAG_ + "bad", MAG_ + "bad", text=MIX_, name="Orb of Alteration")
+got_ = own_go(g, action="scour", orb_check=False, max=dict(dict.fromkeys(m.CRAFT_COUNT_KEYS, 20), scour=2, alt=1), stall=9)
+check(got_ == (3, 2), f"own results, keep every hit: 2 hits in 3 Alterations ({got_})")
+got_ = own_go(Game("bad 1", "bad 2", HIT, "ruined", text=MAGIC_, name="Orb of Alteration"))
+check(got_ == (2, 1), f"own results, stop at the hit ({got_})")
+class StopAtHit(Game):
+    """Stop is pressed when the item is copied with the target on it."""
+    def copy(self):
+        super().copy()
+        if HIT in clip["text"]:
+            a.stop_event.set()
+
+
+g = StopAtHit("bad 1", "bad 2", HIT, "ruined", text=MAGIC_, name="Orb of Alteration")
+n, end_ = alt_go(g, action="regal", orb_check=False)
+h_ = m.history_load()[-1]
+check(n == 2 and h_["result"] == "STOPPED" and (h_["hits"] == 1) == ("target" in end_), f"stopped right at a hit: the history has it when the run saw it ({n}, {end_!r}, {h_['hits']})")
+got_ = own_go(Game("bad 1", "bad 2", "bad 3", text=MAGIC_, name="Orb of Alteration", stack=2), orb_check=False)
+check(got_ == (2, 0), f"own results, no hit ({got_})")
+g = Game("bad 1", "bad 2", HIT, "ruined", text=MAGIC_, name="Orb of Alteration")
+n, end_ = alt_go(g, action="regal", orb_check=False, orbs=dict(dict.fromkeys(m.CRAFT_COUNT_KEYS, ORB), regal=(30, 30)))
+h_ = m.history_load()[-1]
+check(n == 2 and "arget hit" in end_ and "Regal Orb" in end_ and h_["hits"] == 1, f"the same when there is no Regal Orb ({n}, {end_!r}, {h_['hits']})")
+g = Game(MAG_ + "bad", MAG_ + HIT, "Rarity: Rare\nRing\n--------\n" + HIT + "\nnew modifier", "ruined", text=MIX_, name="Orb of Alteration, Regal Orb")
+n, end_ = alt_go(g, action="regal_exalt", orb_check=False, orbs=dict(dict.fromkeys(m.CRAFT_COUNT_KEYS, ORB), exalt=(30, 30)))
+h_ = m.history_load()[-1]
+check(n == 2 and "arget hit" in end_ and "Exalted Orb" in end_ and "new modifier" in h_["items"], f"no Exalted Orb after the Regal: the item as it is now ({n}, {end_!r}, {h_['items'][-40:]!r})")
+g = Game("bad 1", "bad 2", HIT, "ruined", text=MAGIC_, name="Orb of Alteration, Regal Orb")
+n, end_ = alt_go(g, action="regal", orb_check=False, have={"regal": 0})
+check(n == 2 and "arget hit" in end_ and m.history_load()[-1]["hits"] == 1, f"... or none left under In stash ({n}, {end_!r})")
+g = Game(*NEVER, text=MAGIC_, name="Orb of Alteration", stack=3)
+n, end_ = alt_go(g, orb_check=False)
+check(n == 3 and "arget hit" not in end_ and m.history_load()[-1]["hits"] == 0, f"... but not without a hit ({end_!r})")
+g = Game(*NEVER, text=MAGIC_, name="Orb of Alteration")
+n, end_ = alt_go(g, budget=0.5, orb_check=False)
+check(n == 5 and "Budget reached" in end_, f"a budget is never passed ({n}, {end_!r})")
+# an Annulment or Exalted Orb of a fix-up counts from the click, also when Stop comes right after it
+for name_, run_ in (("Orb spam", lambda g, f_: ess_run(g, **dict(FX_, fx_exa_pos=[(30, 30)], regex='"maximum life" "fire res"'))),
+                    ("Horticrafting", lambda g, f_: horti_go(g, **dict(FX_, fx_exa_pos=[(30, 30)], regex='"maximum life" "fire res"')))):
+    g = (TwoOrbs if name_ == "Orb spam" else type("TwoHorti", (TwoOrbs, HortiGame), {}))(*[ADV_.format(x) for x in (LIFE_, LIFE_ + "\n" + STR_, "bad 2", "bad 3")], at=99, text="{}", name="Chaos Orb")
+    g.on_click = lambda g=g: g.held and abs(g.mouse[0] - 50) <= 4 and g.at >= (1 if name_ == "Orb spam" else 0) and a.stop_event.set()
+    real_copy = g.copy
+    g.copy = lambda g=g, real_copy=real_copy: clip.update(text=currency("Exalted Orb", 20)) if abs(g.mouse[0] - 30) <= 4 else real_copy()
+    run_(g, None)
+    h_ = m.history_load()[-1]["counts"]
+    exa_ = g.used() - (h_.get("orb") or 0) - (h_.get("crafts") or 0)
+    check(exa_ == h_["exalt"] == 1, f"{name_}: Stop right after a fix-up's Exalted Orb ({exa_} used, {h_})")
+# the fix-up's last affordable orb finishes the item: it is kept, and nothing more is used
+for name_, run_ in (("Orb spam", ess_run), ("Horticrafting", horti_go)):
+    g = (TwoOrbs if name_ == "Orb spam" else type("TwoHorti", (TwoOrbs, HortiGame), {}))(
+        *[ADV_.format(x) for x in ("bad 1", LIFE_, LIFE_ + "\n" + FIRE_, "ruined", "ruined again")][name_ != "Orb spam":], at=99, text="{}", name="Chaos Orb")
+    real_copy = g.copy
+    g.copy = lambda g=g, real_copy=real_copy: clip.update(text=currency("Exalted Orb", 20)) if abs(g.mouse[0] - 30) <= 4 else real_copy()
+    out_ = run_(g, **dict(FX_, fx_exa_pos=[(30, 30)], regex='"maximum life" "fire res"', budget=8.0))
+    end_ = out_[1] if isinstance(out_, tuple) else done_text()
+    check("Matched after" in end_ and "1 exalts" in end_ and "ruined" not in g.lines[g.at], f"{name_}: the budget's last orb finishes the item ({end_[-200:]!r})")
+for k_, v_ in sv_prices.items():
+    a.vars[k_].set(v_)
+# a map put in during a pause is not one of the run's results
+a.stop_event.clear()
+sv_add, kept_ = m.sample_add, []
+m.sample_add = kept_.append
+for at_ in range(1, 8):
+    g = Swap(*NEVER, at=at_, second="put in by the player")
+    map_go(g)
+    check(g.swapped and not any("put in by" in t for t in kept_), f"map samples: only maps the run rolled ({at_}, {[t[-24:] for t in kept_][-4:]})")
+check(any("bad 1" in t for t in kept_), "map samples: those are kept")
+m.sample_add = sv_add
+# the last orb's map is looked at too: at the orb limit, and with "stop after N orbs without a match" (Dashboard)
+# Delirium Orbs reroll maps too, but one suffix is always theirs: such a map says nothing about Chaos Orbs, so it isn't one
+# of the samples the map odds are counted on (live 2026-12-22)
+MAP_ADV_ = ("Item Class: Maps\nRarity: Rare\nVoid Navigation\nMap (Tier 14)\n--------\nAtlas Drops: +42% (augmented)\n--------\nItem Level: 83\n--------\n"
+            "{ Prefix Modifier \"Parrying\" (Tier: 1) }\nMonsters have +50% chance to Block Attack Damage\n"
+            "{ Suffix Modifier \"of Exposure\" (Tier: 1) }\nPlayers have -20% to all maximum Resistances\n")
+MAD_ = "{ Rare-only Suffix Modifier \"of Madness\" }\nPlayers in Area are 100% Delirious \u2014 Unscalable Value\nDelirium Reward Type: Jewellery \u2014 Unscalable Value\n"
+check(len(m.map_sample(MAP_ADV_)["m"]) == 2, "a map rolled with a Chaos Orb is a sample")
+check(m.map_sample(MAP_ADV_ + MAD_) is None, "one rolled with a Delirium Orb isn't")
+sv_rows = m.SAMPLES["rows"]
+with open(m.SAMPLES_FILE, "w", encoding="utf-8") as f_:
+    for mods_ in ([["P", ["a"]]], [["S", ["players in area are #% delirious", "delirium reward type: jewellery"]]]):
+        f_.write(json.dumps({"t": "T14", "st": {}, "m": mods_}) + "\n")
+m.SAMPLES["rows"] = None
+check([r_["m"] for r_ in m.samples_load()] == [[["P", ["a"]]]], f"... nor when it's in the file already ({m.samples_load()})")
+os.remove(m.SAMPLES_FILE)
+m.SAMPLES["rows"] = sv_rows
+
+
+class Bag(Game):
+    """Maps next to each other in the inventory, each with its own lines."""
+    def __init__(self, *maps, **k):
+        super().__init__("", **k)
+        self.maps = [[list(x), 0] for x in maps]
+
+    def here(self):
+        return next((x for i, x in enumerate(self.maps) if abs(self.mouse[0] - 10 * i) <= 4 and abs(self.mouse[1]) <= 4), None)
+
+    def click(self, *args, button="left", **k):
+        x = self.here()
+        if button == "left" and x:
+            events.append((button, frozenset(keys_down)))
+            if self.held:
+                self.held, self.orbs, self.stack, x[1] = "shift" in keys_down, self.orbs + 1, self.stack - 1, min(x[1] + 1, len(x[0]) - 1)
+            else:
+                self.lifted = self.lifted or "shift" not in keys_down
+        else:
+            super().click(*args, button=button, **k)
+
+    def copy(self):
+        x = self.here()
+        if x:
+            clip["text"] = ITEM.format(x[0][x[1]])
+        else:
+            super().copy()
+
+
+four_ = ("bad 1", "bad 2", "bad 3", HIT, "ruined")
+g = Game(*four_)
+end_ = map_go(g, max_rolls=3)
+check(g.orbs == 3 and end_ == "Matched", f"the map after the last orb of the limit is looked at ({g.orbs}, {end_!r})")
+bag_ = {"mode": "inventory", "slots": {(0, 0), (0, 1)}}
+g = Bag(four_, NEVER)
+end_ = map_go(g, max_rolls=3, **bag_)
+check(g.orbs == 3 and "Roll limit reached at Slot 1,2. 1 match(es)" in end_, f"... in the inventory too ({g.orbs}, {end_!r})")
+a.vars["dry_stop"].set(3)
+a._dry_note()
+g = Game(*four_)
+end_ = map_go(g)
+check(g.orbs == 3 and end_ == "Matched", f"stop after 3 orbs without a match: the third one's map is looked at ({g.orbs}, {end_!r})")
+g = Game(*NEVER)
+end_ = map_go(g)
+check(g.orbs == 3 and "3 Chaos Orbs in a row without a match" in end_, f"... then it stops ({g.orbs}, {end_!r})")
+g = Bag(four_, NEVER)
+end_ = map_go(g, **bag_)
+check(g.orbs == 6 and "3 Chaos Orbs in a row" in end_ and "1 match(es), 6 chaos" in end_, f"... and a match starts the count again ({g.orbs}, {end_!r})")
+a.vars["dry_stop"].set(0)
+a._dry_note()
+# "Your own results": each run counts once
+a.essence._ess_n = 3
+sv_thread, m.threading.Thread = m.threading.Thread, type("Idle", (), {"__init__": lambda s_, **k: None, "start": lambda s_: None, "is_alive": lambda s_: False})
+a.vars["e_regex"].set('"pack size"')
+a.essence.start()
+check(a.essence._ess_n == 0, f"own results: a new run starts at 0 ({a.essence._ess_n})")
+m.threading.Thread = sv_thread
+a.essence._run_ui(False) if hasattr(a.essence, "_run_ui") else None
+m.game_in_focus = sv_f
+a.vars["focus_guard"].set(sv_guard)
+a.pause_event.clear()
+a.stop_event.clear()
+# ----- the orb stays in hand: Shift is held after the right-click, so each further orb is one click on the item -----
+m.shift_down = lambda: "shift" in keys_down
+
+
+def picks():
+    """Right-clicks of the last run, and whether Shift was down at every click on the item."""
+    out = sum(b == "right" for b, _k in events), all("shift" in k for b, k in events if b == "left")
+    events.clear()
+    return out
+
+
+def pages(*lines, cls=Game, **k):
+    """(page, pretend game, run) for the three pages that repeat one orb. A run returns the message it ends with."""
+    return (("Map chaos", cls(*lines, **k), map_go), ("Orb spam", cls(*lines, **k), ess_end),
+            ("Alteration", cls(*lines, name="Orb of Alteration", text=MAGIC_, **k), lambda g, **c: alt_go(g, focus=True, **c)[1]))
+
+
+def found(end):
+    return "atch" in end or "target hit" in end
+
+
+HOLD[0] = True
+m.game_in_focus = lambda: GAME[0].front() if isinstance(GAME[0], (Blink, Swap)) else True
+for name_, g, go_ in pages(*four_):
+    events.clear()
+    end_ = go_(g)
+    n_, all_ = picks()
+    check(g.orbs == 3 and n_ == 1 and all_ and not g.lifted and found(end_), f"{name_}, orb in hand: 3 orbs, 1 right-click ({g.orbs}, {n_}, {all_}, {end_!r})")
+    check(not keys_down, f"{name_}, orb in hand: Shift is let go at the end ({keys_down})")
+for name_, g, go_ in pages(*NEVER, stack=3):
+    end_ = go_(g)
+    check(g.orbs == 3 and not g.lifted and ("stack ran out" in end_ or "used up" in end_) and not keys_down, f"{name_}, orb in hand: out of orbs ({g.orbs}, lifted={g.lifted}, {end_!r})")
+for name_, g, go_ in pages(*NEVER):
+    g.on_click = lambda g=g: g.orbs >= 3 and a.stop_event.set()
+    end_ = go_(g)
+    check(g.orbs <= 4 and "topped" in end_ and not keys_down, f"{name_}, orb in hand: Stop ({g.orbs}, {end_!r}, {keys_down})")
+# the mouse in a corner of the screen ends the run, and Shift goes up although pyautogui sends no keys from there
+sv_move = pg.moveTo
+
+
+def corner(x=None, y=None, *a_, **k_):
+    if GAME[0].orbs >= 2:
+        GAME[0].mouse = (0, 0)
+        raise pg.FailSafeException("corner")
+    sv_move(x, y)
+
+
+pg.moveTo = corner
+for name_, g, go_ in pages(*NEVER):
+    end_ = go_(g)
+    check(g.orbs == 2 and "corner" in end_ and not keys_down and pg.FAILSAFE, f"{name_}, orb in hand: corner abort ({g.orbs}, {end_!r}, {keys_down})")
+pg.moveTo = sv_move
+
+
+# paused, or another window in front: Shift goes up first (it would act on that window), and the orb is picked up anew after it
+class Watch(Blink):
+    stuck = False
+
+    def front(self):
+        was, back_ = self.away, super().front()
+        self.stuck = self.stuck or was and back_ and "shift" in keys_down
+        return back_
+
+
+for pause_ in (True, False):
+    for at_ in range(1, 7):
+        for name_, g, go_ in pages(*four_, cls=Watch, at=at_, pause=pause_):
+            events.clear()
+            end_ = go_(g)
+            n_, all_ = picks()
+            check(g.orbs == 3 and not g.lifted and all_ and n_ <= 2 and not g.stuck and found(end_), f"{name_}, orb in hand, away at read {at_} (paused: {pause_}): goes on "
+                  f"({g.orbs}, {n_} right-clicks, lifted={g.lifted}, Shift stayed down: {g.stuck}, {end_!r})")
+# another item put in during the pause: the same promises as without Shift
+for key_ in (False, True):
+    for at_ in range(1, 7):
+        for name_, g, go_ in pages(*NEVER, cls=Swap, at=at_, key=key_):
+            end_ = go_(g)
+            check(g.swapped and not g.wasted and not g.lifted and found(end_), f"{name_}, orb in hand, another item put in at read {at_} ({g.wasted} orbs on it, lifted={g.lifted}, {end_!r})")
+
+
+# the pause also counts in the middle of an orb: another item put in after the last read never gets it. Without the orb in
+# hand that holds until the right-click; after it the orb is on the cursor, and it's used at once
+class Mid(Swap):
+    """The player pauses at mouse move number `at`, and the other item is in the slot from that moment."""
+    def __init__(self, *lines, **k):
+        super().__init__(*lines, **k)
+        self.moves, self.at_move, self.pause_at, self.to_orb = 0, self.pause_at, 0, None
+
+    @property
+    def mouse(self):
+        return self.__dict__.get("m_", (0, 0))
+
+    @mouse.setter
+    def mouse(self, v):
+        self.__dict__["m_"] = v
+        if "moves" in self.__dict__ and v != (0, 0):
+            self.moves += 1
+            if self.moves == self.at_move:
+                self.to_orb = self.near(self.orb_at)
+                a.pause_event.set()
+                self.swap()
+
+
+for hold_ in (True, False):
+    HOLD[0], seen_ = hold_, 0
+    for at_ in range(1, 17):
+        for name_, g, go_ in pages(*NEVER, cls=Mid, at=at_):
+            end_ = go_(g)
+            if hold_ or g.to_orb:
+                seen_ += 1
+                check(g.swapped and not g.wasted and not g.lifted and found(end_), f"{name_}, orb in hand: {hold_}, paused at mouse move {at_}, another item there: no orb on it ({g.wasted}, lifted={g.lifted}, {end_!r})")
+    check(seen_ >= (48 if hold_ else 9), f"enough moments were tried ({seen_})")
+HOLD[0] = True
+
+
+# another window comes to the front in the middle of a run: it gets no click and no copy keys (Ctrl+Shift+C opens a browser's
+# developer tools), and Shift goes up at once
+class Elsewhere(Game):
+    """Another window is in front from mouse move number `at` on, for a second and a half."""
+    def __init__(self, *lines, at=2, **k):
+        super().__init__(*lines, **k)
+        self.moves, self.at_move, self.until, self.stray, self.typed, self.shift = 0, at, 0, 0, 0, 0
+
+    mouse = property(lambda self: self.__dict__.get("m_", (0, 0)), lambda self, v: self.moved(v))
+
+    def moved(self, v):
+        self.__dict__["m_"] = v
+        if "at_move" in self.__dict__ and v != (0, 0):
+            self.moves += 1
+            if self.moves == self.at_move:
+                self.until = m.time.time() + 1.5
+
+    def front(self):
+        away_ = m.time.time() < self.until
+        self.shift += away_ and "shift" in keys_down
+        return not away_
+
+    def click(self, *args, **k):
+        self.stray += not self.front()
+        super().click(*args, **k)
+
+    def copy(self):
+        if self.front():
+            super().copy()
+        else:
+            self.typed += 1
+
+
+sv_front = m.game_in_focus
+m.game_in_focus = lambda: GAME[0].front() if isinstance(GAME[0], (Blink, Swap, Elsewhere)) else True
+for hold_ in (True, False):
+    HOLD[0] = hold_
+    for at_ in range(1, 15):
+        for name_, g, go_ in pages(*four_, cls=Elsewhere, at=at_):
+            end_ = go_(g)
+            check(not g.stray and not g.typed and g.shift <= 2 and g.orbs == 3 and not g.lifted and found(end_) and not keys_down, f"{name_}, orb in hand: {hold_}, another window at mouse move {at_}: "
+                  f"nothing goes there ({g.stray} clicks, {g.typed} copies, Shift seen down {g.shift}x, {g.orbs} orbs, lifted={g.lifted}, {end_!r}, {keys_down})")
+# a window that comes and goes right when the keys would be pressed, several reads in a row: the run waits, it doesn't take the slot for empty
+sv_keys = m.copy_keys
+for name_, g, go_ in pages(*four_):
+    n_ = [0]
+
+    def shy(app, adv):
+        n_[0] += 1
+        if 3 <= n_[0] <= 7:
+            app.reading = None
+            return False
+        return sv_keys(app, adv)
+
+    m.copy_keys = shy
+    end_ = go_(g)
+    check(g.orbs == 3 and found(end_) and not g.lifted, f"{name_}: another window at 5 copies in a row ({g.orbs} orbs, {end_!r})")
+m.copy_keys = sv_keys
+m.game_in_focus = sv_front
+HOLD[0] = True
+
+
+class Tap(Game):
+    """The player presses and lets go of the real Shift key: the orb is gone from the cursor."""
+    def copy(self):
+        super().copy()
+        if self.orbs == 2 and not getattr(self, "tapped", False):
+            self.tapped, self.held = True, False
+            keys_down.discard("shift")
+
+
+class Lost(Game):
+    """The orb falls off the cursor without the program noticing: the next click changes nothing."""
+    def copy(self):
+        super().copy()
+        if self.orbs == 1 and not getattr(self, "fell", False):
+            self.fell, self.held = True, False
+
+
+for cls_, why_ in ((Tap, "the player's own Shift key"), (Lost, "a click that changed nothing is followed by a new right-click")):
+    for name_, g, go_ in pages(*four_, cls=cls_):
+        events.clear()
+        end_ = go_(g)
+        n_, all_ = picks()
+        check(g.orbs == 3 and n_ == 2 and all_ and not g.lifted and found(end_), f"{name_}, orb in hand: {why_} ({g.orbs}, {n_}, lifted={g.lifted}, {end_!r})")
+m.shift_down = lambda: False
+for name_, g, go_ in pages(*four_):
+    end_ = go_(g)
+    check(g.orbs == 3 and not g.lifted and found(end_) and not keys_down, f"{name_}: Shift never stays down on this PC, so each orb is picked up ({g.orbs}, lifted={g.lifted}, {end_!r})")
+m.shift_down = lambda: "shift" in keys_down
+g = Bag(four_, four_)
+events.clear()
+end_ = map_go(g, **bag_)
+check(g.orbs == 6 and picks() == (1, True) and "2 match(es)" in end_, f"a bag of maps: one right-click for all of them ({g.orbs}, {end_!r})")
+# an essence with Scouring in between uses two orbs in turn, so none is kept in hand; one that rerolls the Rare is
+g = TwoOrbs(*[ITEM_.format(*x) for x in (("Rare", "bad 1"), ("Normal", ""), ("Rare", "bad 2"), ("Normal", ""), ("Rare", HIT), ("Normal", "ruined"))], at=99, text="{}", name="Wailing Essence of Greed")
+events.clear()
+end_ = ess_end(g, chaos=False, mode="scour")
+check("Matched after 2 essences and 2 scours" in end_ and sum(b == "right" for b, _k in events) == 4 and not any(k for _b, k in events), f"essence with Scouring: no Shift ({end_!r}, {events[:4]})")
+g = Game(*[ITEM_.format("Rare", x) for x in four_], text="{}", name="Deafening Essence of Greed")
+events.clear()
+end_ = ess_end(g, chaos=False, mode="auto")
+check(g.orbs == 3 and picks() == (1, True) and "Matched after 3 essences" in end_, f"a Deafening Essence stays in hand ({g.orbs}, {end_!r})")
+
+
+# Alteration page: with an Alteration in hand, Alt + click uses an Orb of Augmentation (PoE wiki; tried in the game 2026-12-22)
+class Swapper(Game):
+    """The lines are whole items; one that ends with AUG is only reached with an Augmentation. alt_key: what Alt + click does:
+    "aug" (the game's setting), "alt" (the player gave that swap to another key) or "none"."""
+    def __init__(self, *lines, alt_key="aug", augs=5, **k):
+        self.hand = ""
+        super().__init__(*lines, name="Orb of Alteration", text="{}", **k)
+        self.alt_key, self.augs, self.done = alt_key, augs, []
+
+    held = property(lambda self: bool(self.hand), lambda self, v: v or setattr(self, "hand", ""))
+
+    def at_augs(self):
+        return abs(self.mouse[0] - 30) <= 4 and abs(self.mouse[1] - 30) <= 4
+
+    def click(self, *args, button="left", **k):
+        events.append((button, frozenset(keys_down)))
+        shift = "shift" in keys_down
+        if button == "right":
+            self.hand = "" if shift else "alt" if self.near(self.orb_at) and self.stack else "aug" if self.at_augs() and self.augs else ""
+        elif self.near(self.item_at) and self.hand:
+            kind = self.alt_key if self.hand == "alt" and "alt" in keys_down else self.hand
+            if kind != "none":
+                self.done.append(kind)
+                self.stack, self.augs = self.stack - (kind == "alt"), self.augs - (kind == "aug")
+                nxt = self.lines[self.at + 1].endswith("AUG\n")
+                self.at += (2 if nxt else 1) if kind == "alt" else int(nxt)
+            self.hand = self.hand if shift else ""
+        elif self.near(self.item_at) and not shift:
+            self.lifted = True
+
+    def copy(self):
+        if self.at_augs():
+            clip["text"] = currency("Orb of Augmentation", self.augs) if self.augs else clip["text"]
+        else:
+            super().copy()
+
+
+def ring_(*mods, end=""):
+    return "Item Class: Rings\nRarity: Magic\nRing\n--------\nItem Level: 84\n--------\n" + "".join(x + "\n" for x in mods) + end
+
+
+DEX_, ALT_AUG = '{ Suffix Modifier "of the Fox" (Tier: 6) }\n+24(23-27) to Dexterity', {"adv": True, "smart": True, "smart_pair": True, "smart_open": True, "target_class": "Rings", "orb_check": False}
+STEPS_ = (ring_(DEX_), ring_(STR_), ring_(LIFE_), ring_(LIFE_, FIRE_, end="AUG\n"), ring_(DEX_), ring_(LIFE_), ring_(LIFE_, FIRE_, end="AUG\n"), ring_(STR_), ring_(DEX_))
+
+
+drain_ = []          # the kinds of message the last run sent
+
+
+def aug_go(g, **more):
+    GAME[0], m._real_click = g, g.click
+    a.stop_event.clear()
+    a.pause_event.clear()
+    drain()
+    events.clear()
+    a.craft.counts = dict.fromkeys(m.CRAFT_COUNT_KEYS, 0)
+    cfg = {"hold": True, "hold_alt": True, "slots": [("Item", MAP, None)], "max": dict.fromkeys(m.CRAFT_COUNT_KEYS, 20), "action": "stop", "stall": 3, "dmin": 0.0, "dmax": 0.0,
+           "countdown": 0, "prep": False, "focus": True, "regex": "", "final_regex": "", "settle": 0, "settle_p": 0, "settle_s": 0, "sides": "", "have": {}, "budget": None,
+           "orbs": dict(dict.fromkeys(m.CRAFT_COUNT_KEYS, ORB), augment=(30, 30))}
+    more = dict(ALT_AUG, **more)
+    rx_, final_ = more.pop("rx", '"maximum life" "fire res"'), more.pop("final", "")
+    a.craft._run(m.parse_terms(rx_, m.craft_match_text)[0], m.parse_terms(final_, m.craft_match_text)[0] if final_ else [], dict(cfg, **more))
+    said_ = []
+    while not a.q.empty():
+        said_.append(a.q.get_nowait())
+    drain_[:] = [x[1] for x in said_ if x[0] == "craft"]
+    return next((str(x[2]) for x in reversed(said_) if x[:2] == ("craft", "done")), ""), {k: v for k, v in a.craft.counts.items() if v}
+
+
+g = Swapper(*STEPS_)
+end_, n_ = aug_go(g)
+check(g.done == ["alt", "alt", "aug"] and n_ == {"alt": 2, "augment": 1} and "target hit" in end_ and picks()[0] == 1 and not g.lifted and not keys_down,
+      f"Alt + click: an Augmentation without leaving the item ({g.done}, {n_}, {end_!r}, {keys_down})")
+g = Swapper(*STEPS_)
+end_, n_ = aug_go(g, hold_alt=False)
+check(g.done == ["alt", "alt", "aug"] and n_ == {"alt": 2, "augment": 1} and "target hit" in end_ and picks()[0] == 2, f"... ticked off: the Augmentation is picked up ({g.done}, {n_}, {end_!r})")
+# the game lets the player give that swap to another key: Alt + click then uses an Alteration. Seen once, it isn't tried again
+g = Swapper(*STEPS_, alt_key="alt")
+end_, n_ = aug_go(g)
+check(g.done == ["alt", "alt", "alt", "alt", "aug"] and n_ == {"alt": 4, "augment": 1} and "target hit" in end_ and not g.lifted, f"Alt is another key in the game: noticed and counted right ({g.done}, {n_}, {end_!r})")
+g = Swapper(*STEPS_, alt_key="none")
+end_, n_ = aug_go(g)
+check(g.done == ["alt", "alt", "aug"] and n_ == {"alt": 2, "augment": 1} and "target hit" in end_ and not g.lifted, f"Alt + click does nothing: the Augmentation is picked up instead ({g.done}, {n_}, {end_!r})")
+# "Augment, then check" uses the orb on the finished item: never by Alt + click before that has worked once in this run, and only when
+# there is room for a modifier (numbers review 2026-12-22: Alt + click on another key rerolled the hit, and the run said MATCH)
+ONE_ = (ring_(DEX_), ring_(LIFE_), ring_(LIFE_, FIRE_, end="AUG\n"), ring_(STR_), ring_(DEX_), ring_(STR_))
+TWO_ = (ring_(DEX_), ring_(LIFE_, STR_), ring_(DEX_), ring_(STR_), ring_(LIFE_), ring_(LIFE_, FIRE_, end="AUG\n"), ring_(DEX_))
+for key_ in ("aug", "alt", "none"):
+    for hold_ in (True, False):
+        g = Swapper(*ONE_, alt_key=key_)
+        end_, n_ = aug_go(g, rx='"maximum life"', action="augment", hold=hold_, smart=False)
+        check(g.done == ["alt", "aug"] and n_ == {"alt": 1, "augment": 1} and "done after" in end_ and "maximum Life" in g.lines[g.at], f"augment the hit, Alt + click is {key_}, orb in hand: {hold_} ({g.done}, {n_}, {end_!r})")
+        g = Swapper(*TWO_, alt_key=key_)
+        end_, n_ = aug_go(g, rx='"maximum life"', action="augment", hold=hold_, smart=False)
+        check(g.done == ["alt"] and n_ == {"alt": 1} and "room" in end_ and "arget hit" in end_ and not drain_.count("no_alt") and m.history_load()[-1]["hits"] == 1,
+              f"a hit with two modifiers has no room for a third: no orb is used on it (Alt + click is {key_}, {hold_}: {g.done}, {n_}, {end_!r}, {drain_})")
+g = Swapper(*TWO_)
+end_, n_ = aug_go(g, rx='"maximum life"', action="augment", final="fire res", smart=False)
+check(g.done == ["alt", "alt", "alt", "alt", "aug"] and "done after" in end_ and n_ == {"alt": 4, "augment": 1}, f"... with a final regex it goes on until both are there ({g.done}, {n_}, {end_!r})")
+# once Alt + click has worked in the run, the hit gets it too
+PROVED_ = (ring_(LIFE_), ring_(LIFE_, STR_, end="AUG\n"), ring_(DEX_), ring_(DEX_, STR_, end="AUG\n"), ring_(LIFE_), ring_(LIFE_, FIRE_, end="AUG\n"), ring_(STR_))
+for key_, rights_ in (("aug", 4), ("alt", None)):
+    g = Swapper(*PROVED_, alt_key=key_)
+    end_, n_ = aug_go(g, rx='"maximum life" "fire res"', action="stop")
+    check("target hit" in end_ if key_ == "aug" else "maximum Life" in g.lines[g.at] or "target hit" not in end_, f"smart Augmentations, Alt + click is {key_} ({g.done}, {n_}, {end_!r})")
+# the target has to be on the item still when the run says that it's done
+g = Swapper(ring_(DEX_), ring_(LIFE_, STR_), ring_(STR_), ring_(DEX_), ring_(LIFE_), ring_(LIFE_))
+end_, n_ = aug_go(g, rx='"maximum life"', action="annul", hold=False, smart=False, max=dict.fromkeys(m.CRAFT_COUNT_KEYS, 2))
+check("done after" not in end_ or "maximum Life" in g.lines[g.at], f"an Annulment that takes the target away is no match ({g.done}, {end_!r}, {g.lines[g.at][-60:]!r})")
+
+
+# with a final regex that one decides: annulling "life and fire resistance" down to "life" takes a part of the target away on purpose
+g = Swapper(ring_(DEX_), ring_(LIFE_, FIRE_), ring_(LIFE_), ring_(STR_), ring_(DEX_))
+end_, n_ = aug_go(g, action="annul", final="maximum life", hold=False, smart=False)
+check("done after" in end_ and g.at == 2, f"annul down to the final regex ({g.done}, {end_!r})")
+# a target whose final regex missed is no hit any more when the budget, the limit or the orbs end the run
+g = Swapper(ring_(DEX_), ring_(LIFE_), ring_(LIFE_, STR_, end="AUG\n"), ring_(DEX_), ring_(STR_), stack=1)
+end_, n_ = aug_go(g, rx='"maximum life"', action="augment", final="fire res", hold=False, smart=False)
+h_ = m.history_load()[-1]
+check(g.done == ["alt", "aug"] and h_["result"] != "MATCH" and h_["hits"] == 0, f"final regex missed, then no more Alterations: no match ({g.done}, {h_['result']}, {end_!r})")
+
+
+# the mouse in the corner between Alt and its click, and another item put in right after an Alt + click that worked
+class AltCorner(Swapper):
+    def click(self, *args, **k):
+        if "alt" in keys_down:
+            self.mouse = (0, 0)
+            raise pg.FailSafeException("corner")
+        super().click(*args, **k)
+
+
+g = AltCorner(*STEPS_)
+end_, n_ = aug_go(g)
+check("corner" in end_ and not keys_down, f"corner abort at the Alt + click: every key goes up ({keys_down}, {end_!r})")
+
+
+class SwapAfterAlt(Swapper):
+    def copy(self):
+        if self.done and self.done[-1] == "aug" and not getattr(self, "paused_", False):
+            self.paused_ = True
+            a.pause_event.set()                        # player_back presses Resume and puts the other item in
+        else:
+            super().copy()
+
+    def back(self):
+        self.lines = self.lines[:self.at] + (ring_(STR_, end="other item\n"),) + self.lines[self.at + 1:]
+
+
+g = SwapAfterAlt(*(STEPS_[:4] + (ring_(DEX_), ring_(STR_), ring_(DEX_), ring_(STR_), ring_(DEX_))))
+end_, n_ = aug_go(g, max=dict.fromkeys(m.CRAFT_COUNT_KEYS, 5))
+check(n_ == {"alt": 5, "augment": 1} and "no_alt" not in drain_, f"another item put in right after a working Alt + click: counted right, and the swap stays on ({n_}, {g.done}, {drain_})")
+g = Swapper(*STEPS_, augs=0)
+end_, n_ = aug_go(g)
+check("aug" not in g.done and "Augmentation" in end_ and not g.lifted, f"no Augmentation left: nothing is clicked for it ({g.done}, {end_!r})")
+HOLD[0] = False
+g = Game(*four_)
+events.clear()
+roll(g)
+check(not any("shift" in k for _b, k in events) and picks()[0] == 3, "without the tick box: a right-click for every orb, never Shift")
+# the tick box: off in a dry run, and without the check that the game is in front (Shift would stay down in another window)
+a.vars["hold_orb"].set(True)
+a.vars["focus_guard"].set(True)
+said_ = []
+check(a.hold_on(lambda t, c=None: said_.append(t)) is True and not said_, "keep the orb in hand: on")
+a.vars["focus_guard"].set(False)
+check(a.hold_on(lambda t, c=None: said_.append(t)) is False and "active window" in said_[0], f"... needs the check that the game is in front ({said_})")
+a.vars["focus_guard"].set(True)
+a.vars["dry_run"].set(True)
+check(a.hold_on(lambda t, c=None: None) is False, "... not in a dry run")
+a.vars["dry_run"].set(False)
+a.vars["hold_orb"].set(m.DEFAULTS["hold_orb"])
+check(m.DEFAULTS["hold_orb"] and m.DEFAULTS["hold_alt"], "both are on unless the player unticks them (owner, 2026-12-22: on once it's proven in the game)")
+# with Shift (or Ctrl) held a key's character changes: the Stop key is found by the key itself
+sv_ch, m.key_char = m.key_char, lambda vk: {0x31: "1", 0x51: "q", 0xBA: ";"}.get(vk, "")
+got_ = [m.hk_of_key(type("K", (), {"char": ch_, "vk": vk_})()) for ch_, vk_ in (("!", 0x31), ("Q", 0x51), ("\x11", 0x51), (":", 0xBA), ("z", 0x5A), ("1", 0x61))]
+check(got_ == ["1", "q", "q", ";", "z", "1"], f"keys are found with Shift or Ctrl down ({got_})")
+m.key_char = sv_ch
+sv_hk, a.hk = a.hk, dict(a.hk, stop="1", pause="f10")
+sv_hand = a.hand
+for held_, want_ in ((True, True), (False, False)):
+    a.stop_event.clear()
+    a.hand = type("Hand", (), {"orb": (1, 1) if held_ else None, "tick": lambda s_: None})()
+    a._on_key(type("K", (), {"name": "end"})())
+    check(a.stop_event.is_set() == want_, f"number pad 1 as the Stop key, Shift held by the run: {held_} ({a.stop_event.is_set()})")
+a.hk, a.hand = sv_hk, sv_hand
+m.game_in_focus, m.Slot.wait_resume = sv_f, sv_resume
+a.pause_event.clear()
+a.stop_event.clear()
 # dry run left on from last time: the Alteration page says so as soon as it opens (live 2026-12-21: the label was
 # filled in before it existed, so it stayed empty until the box was ticked again)
 real_config, seen_text = W.config, []
@@ -754,6 +1961,238 @@ pl._load_class()
 a.vars["pl_regex"].set('"maximum life"')
 pl._set_floor("maximum life", 0)
 check(m.plan_floors(a.vars["pl_floors"].get()) == {}, "Any tier clears the floor")
+# ----- the base you pick -----
+# the list starts on the best ordinary base (Focused Amulet takes other slots than nearly every amulet), and your own pick
+# is kept by its name: only its group's number was, so a restart and the other tabs made a Simplex Amulet a Focused one
+def on_base(name, class_="Amulets"):
+    pl.cls_var.set(class_)
+    pl._class_changed()
+    check(pl.base_cb.choose(name) is not None, f"{name} is in the list")
+    pl._base_picked()
+pl.cls_var.set("Amulets")
+pl._class_changed()
+check(pl.base_cb.name() == "Blue Pearl Amulet", f"the first base is an ordinary one ({pl.base_cb.name()})")
+on_base("Simplex Amulet")
+sig_ = pl._plan_sig()
+check(a.vars["pl_base"].get() == "Simplex Amulet", f"your base is kept by name ({a.vars['pl_base'].get()})")
+pl._load_class(keep_base=True)
+check(pl.base_cb.name() == "Simplex Amulet", f"... over a restart ({pl.base_cb.name()})")
+a.vars["h_o_class"].set("Amulets")
+a.vars["h_o_base"].set("Simplex Amulet")
+odds_ = m.HortiOddsWindow(a.horti)
+check(odds_.base_cb.name() == "Simplex Amulet" and a.vars["h_o_base"].get() == "Simplex Amulet", f"... and in the odds windows ({odds_.base_cb.name()})")
+a.vars["pl_base"].set("Focused Amulet")
+pl.pull()
+check(pl.base_cb.name() == "Focused Amulet" and pl._plan_sig() != sig_, f"a base picked there comes back, and is planned again ({pl.base_cb.name()})")
+pl.cls_var.set("Gloves")
+a.vars["pl_base"].set("2")
+pl._load_class(keep_base=True)
+check(pl.base_cb.name() == "Warlock Gloves", f"a number from older settings still means its group ({pl.base_cb.name()})")
+a.vars["pl_class"].set("Rings")
+a.vars["pl_base"].set("Cogwork Ring")
+a.recomb.s_cls.set("Rings")
+a.recomb._s_class(first=True)
+check(a.recomb.s_base_cb.name() == "Cogwork Ring", f"the Recombinator starts on it too ({a.recomb.s_base_cb.name()})")
+# an Atlas base and its influences are read from the item (it had no base, so the last item's stayed)
+real_get = pl.item_box.get
+pl.item_box.get = lambda *x: ("Item Class: Rings\nRarity: Rare\nX\nVermillion Ring\n--------\nItem Level: 86\n--------\n+70 to maximum Life\n--------\nShaper Item\n")
+pl._read_box()
+check((pl.base_cb.name(), a.vars["h_o_inf1"].get()) == ("Vermillion Ring", True), f"a Shaper Vermillion Ring ({pl.base_cb.name()}, {a.vars['h_o_inf1'].get()})")
+pl.item_box.get = real_get
+a.vars["h_o_inf1"].set(False)
+pl._clear_item()
+
+# ----- what a special base changes in a plan -----
+jobs_, put_ = [], []
+sv_ = (m.run_plan, m.planner_prices, m.threading.Thread, pl.after, pl._put, pl._auto_plan_later)
+m.planner_prices = lambda lg="", **k: {"errors": [], "fossil": {}, "reson": {}, "ess": {}, "frac": 50.0, "life": None, "league": ""}
+def run_plan_(j, progress=None):
+    jobs_.append(j)
+    return sv_[0](j, progress)
+m.run_plan, m.threading.Thread = run_plan_, Now_
+pl.after, pl._put, pl._auto_plan_later = (lambda ms, f=None, *x: f and f(*x)), put_.append, (lambda *x: None)
+def plan_(regex, need=0):
+    put_.clear()
+    a.vars["pl_regex"].set(regex)
+    a.vars["pl_need"].set(need)
+    pl._reparse()
+    pl._plan()
+    return "\n".join(t for t, _tag in put_[-1])
+on_base("Simplex Amulet")
+sv_sim, ess_ = m.horti_simulate, []
+m.horti_simulate = lambda pool, *x, **k: (ess_.append(k["k_dist"]) if k.get("craft") == "essence" else None) or sv_sim(pool, *x, **k)
+said_ = plan_('"to dexterity"')
+m.horti_simulate = sv_sim
+check(ess_ and all(k_ == {3: 1.0} for k_ in ess_), f"planner: an essence fills its three slots ({ess_[:2]})")
+check(jobs_ and (jobs_[-1]["mp"], jobs_[-1]["ms"], jobs_[-1]["kd"]) == (1, 2, {3: 1.0}), f"planner: the base's own slots ({[(j['mp'], j['ms'], j['kd']) for j in jobs_]})")
+check("takes 1 prefix and 2 suffixes" in said_ and not any("Fracture" in o_["cat"] for o_ in pl._res["opts"]),
+      "planner: it says so, and offers no Fracturing Orb on three mods")
+said_ = plan_('"to maximum life" "increased maximum energy shield"')
+check(not pl._res["opts"] and "takes 1 prefix and 2 suffixes" in said_, f"planner: two prefixes can't be made on it, and the reason is there ({said_[:300]})")
+on_base("Cryonic Ring", "Rings")
+said_ = plan_('"to fire resistance"')
+check("Cryonic Ring" in said_ and "can't roll" in said_ and not pl._res["opts"], f"planner: no fire mods on a Cryonic Ring ({said_[:300]})")
+said_ = plan_('"to cold resistance"')
+check(pl._res["opts"] and "Cryonic Ring can't roll" in said_, f"... but cold ones ({said_[:200]})")
+# "Add a new modifier and remove another" is for non-Influenced items (the craft's own text)
+def on_item(infl):
+    a.vars["h_o_inf1"].set(infl)
+    pl.have, pl.frac_group, pl.have_tiers, pl.have_crafted = ["IncreasedLife", "Dexterity"], None, {}, []
+    plan_('"to maximum life" "to fire resistance"')
+    pl._clear_item()
+    return [o_["title"] for o_ in pl._res["opts"] if "remove another" in o_["title"]]
+on_base("Opal Ring", "Rings")
+check(on_item(False) and not on_item(True), "planner: add and remove isn't offered on an influenced item")
+a.vars["h_o_inf1"].set(False)
+# the app has no Redeemer mods (yet): on such an item they take slots too, so its odds are too good. It says so
+on_base("Onyx Amulet")
+a.vars["h_o_inf4"].set(True)
+check("no Redeemer mods" in plan_('"to dexterity"'), "planner: missing influence mods are named")
+said_ = plan_('"to maximum life" "to maximum mana" "to maximum energy shield" "increased maximum energy shield"')
+check(not pl._res["opts"] and "no Redeemer mods" in said_, f"... also when nothing works ({len(pl._res['opts'])}, {said_[:300]})")
+a.vars["h_o_inf4"].set(False)
+a.vars["h_o_inf1"].set(True)
+said_ = plan_('"to dexterity"')
+check("no Shaper mods" not in said_, "planner: Shaper mods are there")
+# Fracturing Orbs: "Cannot be used on Influenced or Fractured items" (their text, PoE wiki)
+check(not any("Fracture" in o_["cat"] for o_ in pl._res["opts"]) and "Fracturing Orb" in said_ and "influenced" in said_, f"planner: no Fracturing Orb on an influenced item, and why ({said_[-400:]})")
+a.vars["h_o_inf1"].set(False)
+said_ = plan_('"to dexterity"')
+check(any("Fracture" in o_["cat"] for o_ in pl._res["opts"]), "planner: on a plain one it is offered")
+on_base("Astrolabe Amulet")
+said_ = plan_('"to dexterity"')
+check("all six influences" in said_ and "no Redeemer or Hunter or Warlord mods" in said_ and jobs_[-1]["infl"] == [1, 2, 3, 4, 5, 6]
+      and not any("Fracture" in o_["cat"] for o_ in pl._res["opts"]), f"planner: an Astrolabe Amulet has every influence ({said_[:400]})")
+m.run_plan, m.planner_prices, m.threading.Thread, pl.after, pl._put, pl._auto_plan_later = sv_
+
+# ----- the same in the odds windows -----
+def odds_on(cls_, base, win=m.HortiOddsWindow, tab=None):
+    a.vars["h_o_class"].set(cls_)
+    a.vars["h_o_base"].set(base)
+    w = win(tab or a.horti)
+    w.shown = []
+    w._show = lambda big, lines: w.shown.append((big, "\n".join(t for t, _tag in lines)))
+    w.after = lambda ms, f=None, *x: f and f(*x)
+    return w
+sv_t, m.threading.Thread = m.threading.Thread, Now_
+sv_sim, sims_ = m.horti_simulate, []
+def sim_(pool, *x, **k):
+    sims_.append(dict(k, pool=pool))
+    k.update(trials=20000, min_trials=5000, time_cap=0.3)
+    return sv_sim(pool, *x, **k)
+m.horti_simulate = sim_
+fire_ = next(i for i, c in enumerate(m.HORTI_CRAFTS) if c["model"] == ("reforge", "fire"))
+def odds_want(w, *groups, craft=fire_):
+    w.craft_cb.current(craft)
+    w._craft_changed()
+    w.states.clear()
+    for g in groups:
+        w.states[g] = {"w": 0}
+w = odds_on("Rings", "Cryonic Ring")
+check(not [e for e in w.pool.entries if e[2] & {"fire", "lightning", "chaos", "physical"}], "odds window: a Cryonic Ring's own mods")
+odds_want(w, "IncreasedLife")
+w._calc()
+check("Cryonic Ring can't roll" in w.shown[-1][1], f"... and it says so ({w.shown[-1]})")
+w = odds_on("Amulets", "Simplex Amulet")
+odds_want(w, "Dexterity")
+w._calc()
+check((sims_[-1]["max_p"], sims_[-1]["max_s"]) == (1, 2) and "takes 1 prefix and 2 suffixes" in w.shown[-1][1], f"odds window: Simplex Amulet ({w.shown[-1]})")
+w._compare()
+check("takes 1 prefix and 2 suffixes" in w.shown[-1][1], f"Compare crafts: Simplex Amulet ({w.shown[-1][1][:200]})")
+# ticked influences count for every craft: a Shaper ring rolls Shaper mods with a Fire reforge too
+a.vars["h_o_inf1"].set(True)
+w = odds_on("Rings", "Opal Ring")
+odds_want(w, "IncreasedLife")
+check({e[5] for e in w.pool.entries} == {0, 1}, f"odds window: a Shaper ring's pool ({ {e[5] for e in w.pool.entries} })")
+a.vars["h_o_inf1"].set(False)
+# an essence leaves four mods, or as many as fit (it was four on every base)
+e_ = odds_on("Amulets", "Simplex Amulet", m.EssenceOddsWindow, a.essence)
+e_.states.clear()
+e_.states["Dexterity"] = {"w": 0}
+e_._calc()
+check(sims_[-1]["craft"] == "essence" and sims_[-1]["k_dist"] == {3: 1.0}, f"essence on a Simplex Amulet ({sims_[-1].get('k_dist')})")
+check("Plus 2 random modifiers" in str(e_.craft_cb._hints), f"... and its hint ({str(list(e_.craft_cb._hints.values())[:1])})")
+e_ = odds_on("Rings", "Opal Ring", m.EssenceOddsWindow, a.essence)
+check("Plus 3 random modifiers" in str(e_.craft_cb._hints), "essence hint on an ordinary ring")
+# "Add a new Fire modifier and remove another random modifier from a non-Influenced item"
+aug_ = next(i for i, c in enumerate(m.HORTI_CRAFTS) if c["model"] == ("augment", "fire"))
+w = odds_on("Rings", "Opal Ring")
+odds_want(w, "FireResistance", craft=aug_)
+w.states["IncreasedLife"] = {"h": True}
+w._calc()
+check("Chance per craft" in w.shown[-1][1], f"odds window: add and remove ({w.shown[-1][1][:120]})")
+a.vars["h_o_inf1"].set(True)
+w._refresh()
+w._calc()
+check("Chance per craft" not in w.shown[-1][1] and "influenced" in w.shown[-1][1], f"... never on an influenced item ({w.shown[-1][1][:200]})")
+sims_.clear()
+w._compare()
+check(sims_ and not any(k_["craft"] == "augment" for k_ in sims_), "... and Compare crafts leaves it out")
+a.vars["h_o_inf1"].set(False)
+# "Paste item" there reads what the planner reads: low tiers, the base, the level and the fractured mod
+PASTE_ = ("Item Class: Rings\nRarity: Rare\nWoe Finger\nVermillion Ring\n--------\nItem Level: 71\n--------\n{ Implicit Modifier \u2014 Life }\n"
+          "6(5-7)% increased maximum Life\n--------\n{ Prefix Modifier \"Healthy\" (Tier: 7) \u2014 Life }\n+16(10-19) to maximum Life\n"
+          "{ Fractured Suffix Modifier \"of the Salamander\" (Tier: 7) \u2014 Elemental, Fire, Resistance }\n+14(12-17)% to Fire Resistance\n--------\nFractured Item\n")
+sv_clip, clip["text"] = clip["text"], PASTE_
+w = odds_on("Amulets", "Simplex Amulet")
+w._paste()
+check((w.cls_var.get(), w.base_cb.name(), int(a.vars["h_o_ilvl"].get())) == ("Rings", "Vermillion Ring", 71), f"Paste item: type, base, level ({w.cls_var.get()}, {w.base_cb.name()})")
+check(sorted(g for g, st in w.states.items() if st.get("h")) == ["FireResistance", "IncreasedLife"], f"... its low tiers ({w.states})")
+check(w._frac() == "FireResistance", f"... and its fractured mod ({w.frac_var.get()})")
+clip["text"] = sv_clip
+# Best base leaves the special bases out, and says so; the Fracturing Orb's cost has no meaning on an influenced item
+b_ = m.BestBaseWindow(w)
+b_.put = []
+b_._put, b_.after = b_.put.append, (lambda ms, f=None, *x: f and f(*x))
+odds_want(w, "IncreasedLife")
+b_._start()
+said_ = [t for t, _tag in b_.put[-1]]
+check(not any("Cogwork Ring" in t for t in said_ if "in this group" in t) and any("Cogwork Ring" in t and "left out" in t for t in said_),
+      f"Best base: the special ones are left out ({said_})")
+a.vars["h_o_inf1"].set(True)
+f_ = m.FractureCostWindow(w)
+f_.put = []
+f_._put = f_.put.append
+f_._start()
+check("influenced" in "\n".join(t for t, _tag in f_.put[-1]), f"Fracture cost: not on an influenced item ({f_.put[-1]})")
+a.vars["h_o_inf1"].set(False)
+f_.odds = odds_on("Amulets", "Simplex Amulet")
+odds_want(f_.odds, "Dexterity")
+f_._start()
+check("at least 4 modifiers" in "\n".join(t for t, _tag in f_.put[-1]), f"Fracture cost: not on a base with three slots ({f_.put[-1]})")
+m.horti_simulate, m.threading.Thread = sv_sim, sv_t
+a.vars["h_o_ilvl"].set(84)
+a.horti_state.clear() if isinstance(a.horti_state, dict) else None
+pl.cls_var.set("Rings")
+pl._class_changed()
+a.vars["pl_need"].set(0)
+a.vars["pl_regex"].set('"maximum life"')
+pl._reparse()
+# ----- the live fix-up: an Exalted Orb needs an open slot, and one on the side of the stat that is missing -----
+def fix_(base, sides, regex, **more):
+    """(result, Exalted Orbs used) for a rare on this base: life first, then other mods on the sides given."""
+    text = f"Item Class: {'Rings' if 'Ring' in base else 'Amulets'}\nRarity: Rare\nX\n{base}\n--------\nItem Level: 84\n--------\n"
+    for n_, sd_ in enumerate(sides):
+        text += f'{{ {"Prefix" if sd_ == "P" else "Suffix"} Modifier "x" (Tier: 1) }}\n' + ("+78(70-79) to maximum Life\n" if not n_ else f"+{n_}% to Something\n")
+    used_, terms_ = [], m.parse_terms(regex)[0]
+    pos_ = [t for t in terms_ if not t.neg]
+    end_ = more.pop("end", "")
+    cfg_ = dict({"fx_keep": 0, "fx_pre": 0, "fx_suf": 0, "fx_ann": 0, "fx_exa": 1, "fx_miss": 1, "fx_annx": False,
+                 "fx_ann_pos": [("annul",)], "fx_exa_pos": [("exalt",)]}, **more)
+    r_ = m.run_fixup(a, cfg_, text + end_, pos_, lambda t: all(x.search(t) for x in terms_), lambda: text + end_, used_.append, lambda t: None, lambda: None)
+    return r_[0], len(used_)
+a.stop_event.clear()
+LIFE_FIRE = '"to maximum life" "to fire resistance"'
+check(fix_("Opal Ring", "PSS", LIFE_FIRE) == ("unfixable", 1), f"fix-up: a suffix is missing and one is open ({fix_('Opal Ring', 'PSS', LIFE_FIRE)})")
+check(fix_("Opal Ring", "PSSS", LIFE_FIRE) == ("unfixable", 0), f"fix-up: the suffixes are full, so no Exalted Orb can add it ({fix_('Opal Ring', 'PSSS', LIFE_FIRE)})")
+check(fix_("Opal Ring", "PPP", LIFE_FIRE) == ("unfixable", 1), "fix-up: ... full prefixes don't matter for it")
+check(fix_("Opal Ring", "PSSS", '"to maximum life" "4\\d% to fire res"') == ("unfixable", 1), "fix-up: a term whose side isn't known is tried")
+check(fix_("Simplex Amulet", "PSS", '"to maximum life" "to maximum mana"') == ("unfixable", 0), "fix-up: a Simplex Amulet with three mods is full")
+check(fix_("Opal Ring", "PSS", '"to maximum life" "!to something"') == ("unfixable", 0), "fix-up: an avoided stat isn't fixed by adding one more")
+check(fix_("Opal Ring", "PSSS", LIFE_FIRE, end="--------\nHunter Item\n") == ("unfixable", 1), "fix-up: an influenced item can have a prefix the lists lack")
+check(fix_("Opal Ring", "PSSS", '"to maximum life"', fx_pre=2, fx_keep=5) == ("unfixable", 1), "fix-up: 2 prefixes wanted, one is there")
+check(fix_("Opal Ring", "PSSS", '"to maximum life"', fx_suf=4, fx_keep=5) == ("unfixable", 0), "fix-up: more suffixes wanted than fit")
+check(fix_("Ratcheting Ring", "SSSSS", '"to maximum life" "to fire resistance"') == ("unfixable", 1), "fix-up: a Ratcheting Ring takes six suffixes")
 # the Build crafter: a PoB build's item, its mods' tiers, and Plan this item filling the Craft planner
 import poe1_build as PB_
 import poe1_pobcraft as PCB_
@@ -779,6 +2218,16 @@ keys = sorted(mt.key for mt in bt.matches)
 check(len(keys) == 4 and not bt.left, f"four mods matched, nothing left over ({keys}, {bt.left})")
 box = "\n".join(t for t, _tag in bt.box_lines())
 check("Armour:" in box and "(crafted)" in box and "Item level:" in box, "the item box shows defences, the craft and the level")
+said_, sv_ = [], (bt.item_lbl.config, bt._done)
+bt.item_lbl.config, bt._done = (lambda **k: said_.append(k.get("text", ""))), (lambda w: said_.extend(w))
+own_, bt.item = bt.item, None
+for text_, want_ in (("Rarity: RARE\nA\nLarge Cluster Jewel\nItem Level: 84\nImplicits: 0\n+5 to Strength", "Cluster jewels aren't read here"),
+                     ("Rarity: RARE\nA\nOnyx Amulet\nRedeemer Item\nItem Level: 84\nImplicits: 0\n+50 to Dexterity", "no Redeemer mods")):
+    said_.clear()
+    bt._show_item(PCB_.PobItem("Amulet", text_))
+    check(any(want_ in t for t in said_), f"build crafter: {want_} ({said_})")
+bt.item_lbl.config, bt._done = sv_
+bt._item_picked()
 fill = bt.plan_fill()
 check(fill and fill["class"] == "Body Armours" and fill["regex"].count('"') == 8 and not fill["missing"],
       f"plan fill: four terms for body armour ({fill})")
@@ -877,4 +2326,18 @@ check((m.count_text(2, "orb", "Orb of Annulment"), m.count_text(1, "orb", "Orb o
       "an 'Orb of ...' name puts its plural on Orb")
 check(m.HistoryWindow.orbs_text({"counts": {"crafts": 1}}) == "1 station craft", "one station craft")
 check(m.HistoryWindow.orbs_text({"counts": {"essence": 3, "scour": 1}}) == "3 Essences, 1 Scour", "essence counts")
+# the item regex editor: which kind of wand, ring... and only what can roll on it
+ed_ = m.CraftRegexEditor(a, a.craft)
+seen_ = lambda typ, src="Regular": any(r[4] == typ and r[2] == src for r in ed_._visible())
+ed_._load_class("Wands")
+check(ed_.sub_var.get() == "Caster wands" and not seen_("MinionDamageOnWeapon") and seen_("WeaponSpellDamage"), f"editor, wands: caster wands first ({ed_.sub_var.get()})")
+ed_.sub_var.set("Minion wands (Convoking)")
+check(seen_("MinionDamageOnWeapon"), "editor: minion modifiers on minion wands")
+ed_.sub_var.set("Attack wands (Kinetic)")
+check(not seen_("WeaponSpellDamage") and seen_("LocalPhysicalDamagePercent"), "editor: no spell damage on attack wands")
+ed_._load_class("Helmets")
+ed_.sub_var.set("Ward (Runic)")
+check(seen_("LocalWardPercent") and not seen_("LocalEnergyShieldPercent") and seen_("IncreasedLife"), "editor: Runic helmets")
+ed_._load_class("Large Cluster Jewels")
+check(ed_.sub_var.get() == "All base types" and len(ed_._visible()) > 5, f"editor: cluster jewels have their enchant instead ({ed_.sub_var.get()})")
 print(ok, "checks passed")
