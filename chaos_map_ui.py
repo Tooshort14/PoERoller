@@ -2623,9 +2623,6 @@ class CraftTab(ttk.Frame):
                   "c_max_exalt", "c_max_annul", "c_max_trans", "c_price_mode", "c_price_alt", "c_price_regal",
                   "c_price_exalt", "c_price_scour", "c_price_trans", "c_price_aug"):
             self.vars[k].trace_add("write", lambda *a: self.after_idle(self._update_cost))
-        self.vars["dry_run"].trace_add("write", lambda *a: self.after_idle(self._update_dry))
-        self._update_dry()
-
         # status
         c4, f4 = app._card(right, "LIVE STATUS")
         c4.grid(row=1, column=0, sticky="ew", pady=(0, 12))
@@ -2636,6 +2633,8 @@ class CraftTab(ttk.Frame):
         self.status_lbl.grid(row=1, column=0, columnspan=4, sticky="w")
         self.dry_lbl = tk.Label(f4, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 11))
         self.dry_lbl.grid(row=1, column=3, sticky="e")
+        self.vars["dry_run"].trace_add("write", lambda *a: self.after_idle(self._update_dry))
+        self._update_dry()
         self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=560)
         self.detail_lbl.grid(row=2, column=0, columnspan=4, sticky="w", pady=(0, 8))
         self.stat = {}

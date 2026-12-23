@@ -711,6 +711,15 @@ check(0 < len(reads_) < 144 and any("active window" in t for t in said_), f"the 
 m.game_in_focus, m.quick_copy, m.threading.Thread, m.GAME_WAIT_S = sv_f, sv_q, sv_t, sv_wait
 st_.after, st_.scan_note.config = sv_after, sv_cfg
 a.vars["focus_guard"].set(sv_guard)
+# dry run left on from last time: the Alteration page says so as soon as it opens (live 2026-12-21: the label was
+# filled in before it existed, so it stayed empty until the box was ticked again)
+real_config, seen_text = W.config, []
+W.config = lambda self, *a_, **k: seen_text.append(k["text"]) if "text" in k else None
+a.vars["dry_run"].set(True)
+m.CraftTab(W(), a)
+check("DRY RUN: no clicks" in seen_text, "a dry run left on is shown at the start")
+a.vars["dry_run"].set(False)
+W.config = real_config
 # a price check that finds nothing names its key: the game may use it too
 check("F7" in m.price_key_hint("f7") and "Hotkeys" in m.price_key_hint("f7") and m.price_key_hint("") == "", "price key hint")
 # a wrong number in the flip boxes says so and leaves the page ready for another scan
