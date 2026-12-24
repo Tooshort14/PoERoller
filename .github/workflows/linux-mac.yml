@@ -21,8 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, macos-15-intel]
+        os: [ubuntu-22.04, macos-15, macos-15-intel, macos-26]      # GitHub has too few Macs (December 2026): 26 is only there to be tried when 15 isn't free
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-26' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +70,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: got
+          pattern: '{ubuntu-22.04,macos-15,macos-15-intel}'
           merge-multiple: true
       - id: ver
         run: echo "v=$(grep -oP '^APP_VERSION = "\K[^"]+' chaos_map_ui.py)" >> "$GITHUB_OUTPUT"
