@@ -17,66 +17,6 @@ sys.path.insert(0, ROOT)
 sys.dont_write_bytecode = True
 
 
-# =====================================================================
-#  The pretend game (a program of its own: python tests/test_system.py --game <file for its notes>)
-# =====================================================================
-def game(notes):
-    import tkinter as tk
-    root = tk.Tk(className="steam_app_238960")
-    root.title("Path of Exile")
-    root.geometry("900x700+0+0")
-    c = tk.Canvas(root, bg="#102030", width=900, height=700, highlightthickness=0)
-    c.pack()
-    c.create_rectangle(180, 280, 220, 320, fill="#aa8833")
-    c.create_rectangle(680, 380, 720, 420, fill="#3355aa")
-    st = {"orbs": 200, "used": 0, "lifted": 0, "hand": False, "clicks": 0, "copies": 0, "item": 0, "keys": 0}
-
-    def note():
-        with open(notes + ".new", "w", encoding="utf-8") as f:
-            json.dump(st, f)
-        os.replace(notes + ".new", notes)
-
-    def where():
-        x, y = root.winfo_pointerx() - root.winfo_rootx(), root.winfo_pointery() - root.winfo_rooty()
-        return "orb" if abs(x - 200) < 20 and abs(y - 300) < 20 else "map" if abs(x - 700) < 20 and abs(y - 400) < 20 else ""
-
-    def left(e):
-        st["clicks"] += 1
-        if where() and st["hand"]:
-            st.update(hand=bool(e.state & 1), used=st["used"] + 1, orbs=st["orbs"] - 1, item=st["item"] + 1)
-        elif where():
-            st["lifted"] += 1                      # a click without an orb picks the item up: the thing that must never happen
-        note()
-
-    def right(e):
-        st["clicks"] += 1
-        st["hand"] = where() == "orb"
-        note()
-
-    def copy(e):
-        st["copies"] += 1
-        w = where()
-        if w:
-            root.clipboard_clear()
-            root.clipboard_append(f"Item Class: Stackable Currency\r\nRarity: Currency\r\nChaos Orb\r\n--------\r\nStack Size: {st['orbs']}/20\r\n--------\r\n" if w == "orb" else
-                                  f"Item Class: Maps\r\nRarity: Rare\r\nDread {st['item']}\r\nCrypt Map\r\n--------\r\nRoll number {st['item']} — é\r\n--------\r\n")
-        note()
-    c.bind("<ButtonPress-1>", left)
-    c.bind("<ButtonPress-3>", right)
-    for keys in ("<Control-c>", "<Control-C>", "<Control-Alt-c>", "<Control-Alt-C>"):
-        root.bind(keys, copy)
-    for side in "LR":                              # with Shift the orb stays in the hand until it goes up
-        root.bind(f"<KeyRelease-Shift_{side}>", lambda e: (st.update(hand=False), note()))
-    root.bind("<Key>", lambda e: st.update(keys=st["keys"] + 1), add="+")
-    note()
-    root.after(120000, root.destroy)
-    root.mainloop()
-
-
-if sys.argv[1:2] == ["--game"]:
-    game(sys.argv[2])
-    sys.exit()
-
 ok = 0
 
 
@@ -259,28 +199,21 @@ if S.LINUX:                                       # an update takes the place of
     check(open(old, "rb").read() == script and os.access(old, os.X_OK) and not os.path.exists(new), "the new program is in the old one's place")
     check(open(sign).read().strip() == "/mine", "and it was started, without the old one's folders")
 
-if not S.LINUX:
-    print(f"ALL PASSED ({ok} checks; the part with the pretend game runs on Linux)")
+if not S.LINUX and not S.MAC:
+    print(f"ALL PASSED ({ok} checks; the pretend game is played on Linux and macOS)")
     sys.exit()
 
 # =====================================================================
-#  Linux: a real screen, a real window as the game, real clicks and keys
+#  Linux and macOS: a real screen, a real window as the game, real clicks and keys
 # =====================================================================
+import atexit
 import shutil
 mine = []
-if not all(map(shutil.which, ("Xvfb", "openbox", "xdotool", "xclip"))):
-    print(f"ALL PASSED ({ok} checks; no Xvfb, openbox, xdotool and xclip here, so the pretend game wasn't played)")
-    sys.exit()
-r, w = os.pipe()
-mine.append(subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0", "1920x1200x24"], pass_fds=[w], stderr=subprocess.DEVNULL))
-os.environ["DISPLAY"] = ":" + os.read(r, 20).decode().strip()
-os.environ.pop("WAYLAND_DISPLAY", None)
-import atexit
 atexit.register(lambda: [p.kill() for p in reversed(mine)])
 
 
 def do(*cmd):
-    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode()
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8", "replace")
 
 
 def until(what, secs=10):
@@ -293,58 +226,134 @@ def until(what, secs=10):
     return what()
 
 
-x = S.X11()
-check(x.in_front() is None and "which window is in front" in x.why_not(), "a desktop that doesn't tell which window is in front: no run")
-mine.append(subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-check(until(lambda: x.why_not() == ""), f"with a window manager it is fine ({x.why_not()})")
-check(until(lambda: x.is_open() is False) and x.in_front() is False and x.rect() is None, "no game yet")
+# the player's own hand: how this test moves the mouse and presses keys, apart from the program
+if S.LINUX:
+    KEYS = {"stop": "F8", "shift": "shift"}
+
+    def mouse(x, y):
+        do("xdotool", "mousemove", str(int(x)), str(int(y)))
+
+    def key(name, *how):
+        for h in how or ("keydown", "keyup"):
+            do("xdotool", h, KEYS[name])
+
+    def wheel(*notches):
+        for n in notches:
+            do("xdotool", "click", "4" if n > 0 else "5")
+
+    def front_game():
+        do("xdotool", "windowactivate", "--sync", do("xdotool", "search", "--name", "^Path of Exile$").split()[0])
+        until(lambda: x.in_front() is True)
+else:
+    KEYS = {"stop": 100, "shift": 56}
+
+    def mouse(x, y):
+        import Quartz as Q
+        Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, Q.kCGEventMouseMoved, (x, y), 0))
+        time.sleep(0.1)
+
+    def key(name, *how):
+        import Quartz as Q
+        for h in how or ("keydown", "keyup"):
+            Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateKeyboardEvent(None, KEYS[name], h == "keydown"))
+            time.sleep(0.05)
+
+    def wheel(*notches):
+        import Quartz as Q
+        for n in notches:
+            Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateScrollWheelEvent(None, Q.kCGScrollEventUnitLine, 1, n))
+            time.sleep(0.05)
+
+    def front_game():
+        do("open", GAME_APP)
+        until(lambda: x.in_front() is True)
+
+GAME = os.path.join(ROOT, "tests", "pretend_game.py")
+if S.LINUX:
+    if not all(map(shutil.which, ("Xvfb", "openbox", "xdotool", "xclip"))):
+        print(f"ALL PASSED ({ok} checks; no Xvfb, openbox, xdotool and xclip here, so the pretend game wasn't played)")
+        sys.exit()
+    r, w = os.pipe()
+    mine.append(subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0", "1920x1200x24"], pass_fds=[w], stderr=subprocess.DEVNULL))
+    os.environ["DISPLAY"] = ":" + os.read(r, 20).decode().strip()
+    os.environ.pop("WAYLAND_DISPLAY", None)
+    x = S.X11()
+    check(x.in_front() is None and "which window is in front" in x.why_not(), "a desktop that doesn't tell which window is in front: no run")
+    mine.append(subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    check(until(lambda: x.why_not() == ""), f"with a window manager it is fine ({x.why_not()})")
+    play_it = [sys.executable, GAME]
+else:
+    x = S.Mac()
+    why = x.why_not()
+    print("macOS:", why or "everything is allowed", x.size(), x.mouse(), flush=True)
+    check(why == "" or "Privacy & Security" in why, "it says what to allow")
+    if why:
+        print(f"ALL PASSED ({ok} checks; this Mac doesn't allow clicking, so the pretend game wasn't played)")
+        sys.exit()
+    # a program is only the game when it is called like it, so here the pretend game has to be a real app
+    out = os.path.join(home, "game")
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed", "--name", "Path of Exile", "--distpath", out, "--workpath", out + "-w",
+                    "--specpath", out + "-w", GAME], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    GAME_APP = os.path.join(out, "Path of Exile.app")
+    play_it = [os.path.join(GAME_APP, "Contents", "MacOS", "Path of Exile")]
+check(until(lambda: x.is_open() is False) is True or x.is_open() is False, "the game isn't open")
+check(x.in_front() is False and x.rect() is None, "so it isn't in front")
 
 # the clipboard
-clip = S.XClipboard()
-xclip = lambda: do("xclip", "-selection", "clipboard", "-o")
+if S.LINUX:
+    clip = S.XClipboard()
+    xclip = lambda: do("xclip", "-selection", "clipboard", "-o")
 
+    def other_copies(text):
+        p = subprocess.Popen(["xclip", "-selection", "clipboard", "-i"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p.communicate(text.encode())
 
-def other_copies(text):
-    p = subprocess.Popen(["xclip", "-selection", "clipboard", "-i"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    p.communicate(text.encode())
-
-
-check(clip.paste() == "", "an empty clipboard")
-clip.copy("Rôle — ≥ 5")
-check(xclip() == "Rôle — ≥ 5" and clip.paste() == "Rôle — ≥ 5", "other programs get what we copy")
-clip.copy("")
-first = xclip()
-clip.copy("")
-check(first.startswith(S.MARK) and xclip() != first and clip.paste() == "", "'empty' is a new marker each time (KDE refills an empty clipboard with the old item), and reads as nothing")
-other_copies("Item Class: Rings\r\nMaelström")
-check(until(lambda: clip.paste() == "Item Class: Rings\r\nMaelström"), "what another program copies")
-big = "".join(random.choices("abcdefghij", k=700_000))
-other_copies(big)
-check(until(lambda: clip.paste() == big), "a long one, in pieces")
-clip.copy("x" * 150_000)
-check(xclip() == "x" * 150_000, "a build code of 150,000 letters")
+    check(clip.paste() == "", "an empty clipboard")
+    clip.copy("Rôle — ≥ 5")
+    check(xclip() == "Rôle — ≥ 5" and clip.paste() == "Rôle — ≥ 5", "other programs get what we copy")
+    clip.copy("")
+    first = xclip()
+    clip.copy("")
+    check(first.startswith(S.MARK) and xclip() != first and clip.paste() == "",
+          "'empty' is a new marker each time (KDE refills an empty clipboard with the old item), and reads as nothing")
+    other_copies("Item Class: Rings\r\nMaelström")
+    check(until(lambda: clip.paste() == "Item Class: Rings\r\nMaelström"), "what another program copies")
+    big = "".join(random.choices("abcdefghij", k=700_000))
+    other_copies(big)
+    check(until(lambda: clip.paste() == big), "a long one, in pieces")
+    clip.copy("x" * 150_000)
+    check(xclip() == "x" * 150_000, "a build code of 150,000 letters")
 
 # the pretend game
 notes = os.path.join(home, "game.json")
-mine.append(subprocess.Popen([sys.executable, os.path.abspath(__file__), "--game", notes]))
+mine.append(subprocess.Popen(play_it + [notes]))
 said = lambda: json.load(open(notes, encoding="utf-8"))
-check(until(lambda: os.path.exists(notes) and x.is_open()), "the game is open")
-check(until(lambda: x.in_front() is True), "and in front")
+check(until(lambda: os.path.exists(notes) and x.is_open(), 40), "the game is open")
+front_game()
+check(x.in_front() is True, "and in front")
 import poe1_screen
+gx, gy = said()["at"]
 g_rect = x.rect()
-check(g_rect[2:] == (900, 700) and g_rect[0] < 10 and g_rect[1] < 40, f"where it is: {g_rect}")
-until(lambda: poe1_screen.picture(x, (g_rect[0] + 5, g_rect[1] + 5, 1, 1)).getpixel((0, 0)) == (16, 32, 48))
-pic = poe1_screen.picture(x, (g_rect[0] + 190, g_rect[1] + 290, 20, 20))
-check(pic.size == (20, 20) and pic.getpixel((10, 10)) == (0xAA, 0x88, 0x33), f"a picture of a part of the screen has the right colors: {pic.getpixel((10, 10))}")
-folder = subprocess.Popen([sys.executable, "-c", "import tkinter as t; r = t.Tk(className='org.gnome.Nautilus'); r.title('Path of Exile'); r.geometry('300x200+1500+900'); r.after(60000, r.destroy); r.mainloop()"])
+check(g_rect[0] in (gx, gx - 1) and gy - 40 <= g_rect[1] <= gy and g_rect[2] == 900 and 700 <= g_rect[3] <= 740, f"where it is: {g_rect}, {gx, gy}")
+near = lambda a, b: all(abs(i - k) < 25 for i, k in zip(a, b))
+if S.LINUX or near(poe1_screen.picture(x, (gx + 100, gy + 100, 1, 1)).getpixel((0, 0)), (16, 32, 48)):      # a Mac needs one more permission for this
+    until(lambda: poe1_screen.picture(x, (gx + 5, gy + 5, 1, 1)).getpixel((0, 0)) == (16, 32, 48), 3)
+    pic = poe1_screen.picture(x, (gx + 190, gy + 290, 20, 20))
+    check(pic.size == (20, 20) and near(pic.getpixel((10, 10)), (0xAA, 0x88, 0x33)), f"a picture of a part of the screen has the right colors: {pic.getpixel((10, 10))}")
+else:
+    print("no picture of the screen on this Mac")
+folder = subprocess.Popen([sys.executable, "-c", "import tkinter as t; r = t.Tk(className='org.gnome.Nautilus'); r.title('Path of Exile'); r.geometry('300x200+1500+800'); "
+                                                 "r.lift(); r.focus_force(); r.after(60000, r.destroy); r.mainloop()"])
 mine.append(folder)
 check(until(lambda: x.in_front() is False), "a folder window called Path of Exile isn't the game")
 folder.kill()
-check(until(lambda: x.in_front() is True), "the game is in front again")
-do("xdotool", "keydown", "shift")
-check(x.shift(), "Shift is down")
-do("xdotool", "keyup", "shift")
-check(not x.shift(), "Shift is up")
+folder.wait()
+front_game()
+check(x.in_front() is True, "the game is in front again")
+key("shift", "keydown")
+check(until(x.shift, 2), "Shift is down")
+key("shift", "keyup")
+check(until(lambda: not x.shift(), 2), "Shift is up")
 
 # the full version in it
 os.environ.pop("POEROLLER_EDITION", None)
@@ -365,15 +374,20 @@ for n in ("showinfo", "showerror", "showwarning"):
 S.install(vars(m))
 a = m.App()
 check(a.vars["dry_run"].get() is True and "test version" in a.title(), "it opens as a test version, with dry run on")
-a.after(3000, a.quit)                            # the notes about the test version open by themselves
-a.mainloop()
+
+
+def run_for(ms):
+    a.after(ms, a.quit)
+    a.mainloop()
+
+
+run_for(3000)                                     # the notes about the test version open by themselves
 opened = [c for c in a.winfo_children() if c.winfo_class() == "Toplevel" and c.winfo_viewable()]
 check([c.title() for c in opened] == ["What's new"], f"the first thing a player sees is what kind of version this is: {[c.title() for c in opened]}")
 opened[0].destroy()
 a.geometry("880x900+1000+100")
-gx, gy = g_rect[:2]
-for key, v in dict(chaos_x=gx + 200, chaos_y=gy + 300, map_x=gx + 700, map_y=gy + 400, start_delay=0, delay_min=0.08, delay_max=0.12, overlay_on=False).items():
-    a.vars[key].set(v)
+for name, v in dict(chaos_x=gx + 200, chaos_y=gy + 300, map_x=gx + 700, map_y=gy + 400, start_delay=0, delay_min=0.08, delay_max=0.12, overlay_on=False).items():
+    a.vars[name].set(v)
 
 
 def regex(text):
@@ -381,12 +395,8 @@ def regex(text):
     a.regex_text.insert("1.0", text)
 
 
-def front_game():
-    do("xdotool", "windowactivate", "--sync", do("xdotool", "search", "--name", "^Path of Exile$").split()[0])
-
-
 def play(during=None, secs=40):
-    """Start, then what happens during the run, until it is over. Returns what the game saw in this run and the status."""
+    """Start, then what happens during the run, until it is over. Returns what the game saw in this run and the program's log."""
     before = said()
     front_game()
     a.start()
@@ -419,11 +429,12 @@ check(got["clicks"] == 0 and got["copies"] >= 1, f"the map matches already: noth
 a.vars["hold_orb"].set(True)
 regex(f'"Roll number {said()["item"] + 5} "')
 got, log = play()
-check(got["used"] == 5 and got["lifted"] == 0 and got["clicks"] == 6 and not said()["hand"], f"with the orb kept in hand: one right-click, 5 clicks, and Shift goes up at the end: {got} {said()}\n{log[-600:]}")
+check(got["used"] == 5 and got["lifted"] == 0 and got["clicks"] == 6 and not said()["hand"],
+      f"with the orb kept in hand: one right-click, 5 clicks, and Shift goes up at the end: {got} {said()}\n{log[-600:]}")
 check(not x.shift() and m.shift_down() is False, "Shift is up again")
 a.vars["hold_orb"].set(False)
 regex('"never there"')
-got, log = play(lambda g: g["used"] >= 2 and (do("xdotool", "key", "F8"), 1))
+got, log = play(lambda g: g["used"] >= 2 and (key("stop"), 1))
 check(2 <= got["used"] <= 3 and got["lifted"] == 0, f"the Stop key, pressed in the game, ends the run at once: {got}")
 other, held = [], {}
 
@@ -431,79 +442,89 @@ other, held = [], {}
 def step(g):
     """Another window comes to the front for a while."""
     if g["used"] >= 2 and not other:
-        other.append(subprocess.Popen([sys.executable, "-c", "import tkinter as t; r = t.Tk(); r.title('notes'); r.geometry('300x200+50+500'); r.after(3000, r.destroy); r.mainloop()"]))
+        other.append(subprocess.Popen([sys.executable, "-c", "import tkinter as t; r = t.Tk(); r.title('notes'); r.geometry('300x200+50+500'); r.lift(); r.focus_force(); "
+                                                             "r.after(5000, r.destroy); r.mainloop()"]))
         until(lambda: x.in_front() is False)
         held["at"] = said()["clicks"], time.time()
     if other and other[0].poll() is None and time.time() - held["at"][1] > 1:
         held["later"] = said()["clicks"]
-    if other and other[0].poll() is not None and g["used"] >= 4:
-        a.stop()
-        return True
+    if other and other[0].poll() is not None:
+        if not held.get("back"):
+            held["back"] = True
+            front_game()
+        if g["used"] >= 4:
+            a.stop()
+            return True
 
 
 got, log = play(step)
-check(held["later"] - held["at"][0] <= 1 and got["lifted"] == 0 and got["used"] >= 4, f"with another window in front nothing is clicked; it goes on after that: {held} {got}")
-got, log = play(lambda g: g["used"] >= 2 and (do("xdotool", "mousemove", "0", "0"), 1))
+check(held.get("later", 10 ** 9) - held["at"][0] <= 1 and got["lifted"] == 0 and got["used"] >= 4, f"with another window in front nothing is clicked; it goes on after that: {held} {got}\n{log[-600:]}")
+got, log = play(lambda g: g["used"] >= 2 and (mouse(0, 0), 1))
 check(got["used"] <= 4 and got["lifted"] == 0, f"the mouse in a corner of the screen ends it: {got}")
-S.X11.why_not, real = lambda self: "The desktop doesn't allow it.", S.X11.why_not
+kind = type(x)
+kind.why_not, real = lambda self: "The system doesn't allow it.", kind.why_not
 got, log = play()
-check(got == {} and TOLD[-1] == "The desktop doesn't allow it.", "Start says why it can't")
-S.X11.why_not = real
+check(got == {} and TOLD[-1] == "The system doesn't allow it.", "Start says why it can't")
+kind.why_not = real
 
 # the program's own windows
 a.geometry("600x500+300+200")                     # right over the map
 a.lift()
-until(lambda: (a.update(), x.own_at_mouse())[1] if not do("xdotool", "mousemove", str(gx + 700), str(gy + 400)) else 0)
-check(x.own_at_mouse() and m.own_window_here(), "it knows its own window over the item")
-do("xdotool", "mousemove", "20", "1100")
+run_for(500)
+mouse(gx + 700, gy + 400)
+check(until(x.own_at_mouse, 3) and m.own_window_here(), "it knows its own window over the item")
+mouse(20, 1000)
 check(not x.own_at_mouse(), "and when it isn't there")
 pop = m.tk.Toplevel(a)
 pop.overrideredirect(True)
-pop.geometry("200x100+1500+1000")
-for _ in range(10):
-    pop.update()
-    time.sleep(0.02)
-do("xdotool", "mousemove", "1600", "1050")
+pop.geometry("200x100+1500+900")
+run_for(500)
+mouse(1600, 950)
 check(until(x.own_at_mouse, 3), "a pop-up of its own")
 m.win_noactivate(pop, clickthrough=True)
+run_for(300)
 check(until(lambda: not x.own_at_mouse(), 3), "a status panel lets clicks through")
 pop.destroy()
 
+
 # scrolling with the wheel: the page moves, a number under the mouse doesn't change
-a.geometry("880x500+1000+100")
-
-
 def all_of(w):
     yield w
     for c in w.winfo_children():
         yield from all_of(c)
 
 
+a.geometry("880x500+1000+100")
 for t in a.tabs.tabs():
     if a.tabs.tab(t, "text").strip() == "Map chaos":
         a.tabs.select(t)
-for _ in range(20):
-    a.update()
-    time.sleep(0.02)
+run_for(700)
 frames = [w for w in all_of(a) if isinstance(w, m.ScrollFrame) and w.winfo_ismapped() and w.canvas.yview() != (0.0, 1.0)]
 check(frames, "a page long enough to scroll")
 f = frames[0]
 top = f.canvas.yview()[0]
-do("xdotool", "mousemove", str(f.canvas.winfo_rootx() + 150), str(f.canvas.winfo_rooty() + 150), "click", "5", "click", "5")
-check(until(lambda: (a.update(), f.canvas.yview()[0] > top)[1], 3), "the wheel scrolls down")
-do("xdotool", "click", "4", "click", "4", "click", "4")
-check(until(lambda: (a.update(), f.canvas.yview()[0] == 0)[1], 3), "and up")
+mouse(f.canvas.winfo_rootx() + 150, f.canvas.winfo_rooty() + 150)
+wheel(-1, -1)
+run_for(500)
+down = f.canvas.yview()[0]
+check(down > top, f"the wheel scrolls down ({top} -> {down})")
+wheel(1, 1, 1, 1)
+run_for(500)
+check(f.canvas.yview()[0] == 0, f"and up ({f.canvas.yview()})")
 spin = next(w for w in all_of(a) if w.winfo_class() == "TSpinbox" and w.winfo_viewable())
 was = spin.get()
-do("xdotool", "mousemove", str(spin.winfo_rootx() + 8), str(spin.winfo_rooty() + 8), "click", "5", "click", "4", "click", "5")
-for _ in range(15):
-    a.update()
-    time.sleep(0.02)
+mouse(spin.winfo_rootx() + 8, spin.winfo_rooty() + 8)
+wheel(-1, 1, -1)
+run_for(400)
 check(spin.get() == was, f"a number under the mouse stays as it is ({was} -> {spin.get()})")
 
 # keys as the program names them
 from pynput import keyboard
 K = keyboard.KeyCode
-check([m.hk_of_key(k) for k in (keyboard.Key.f8, K.from_char("q"), K.from_char("Q"), K.from_char("%"))] == ["f8", "q", "q", "5"], f"Shift doesn't change a key's name: {[m.hk_of_key(k) for k in (keyboard.Key.f8, K.from_char('q'), K.from_char('Q'), K.from_char('%'))]}")
+if S.LINUX:
+    names = [m.hk_of_key(k) for k in (keyboard.Key.f8, K.from_char("q"), K.from_char("Q"), K.from_char("%"))]
+else:
+    names = [m.hk_of_key(k) for k in (keyboard.Key.f8, K.from_char("q", vk=12), K.from_char("Q", vk=12), K.from_char("%", vk=23))]
+check(names == ["f8", "q", "q", "5"], f"Shift doesn't change a key's name: {names}")
 a.destroy()
 print(f"ALL PASSED ({ok} checks, with the pretend game)")

@@ -1,5 +1,7 @@
 """Opens what tools/build_linux_mac.py made, the way a player does: unpack, start, look. Each version gets a fresh home folder and has to stay
-open for a while without an error; a picture of the screen goes into the folder you name. Run: python tools/try_build.py pictures"""
+open for a while without an error and reach the internet (prices, updates). A picture of the screen goes into the folder you name, and with
+--log also into the output, as text. Run: python tools/try_build.py pictures [--log]"""
+import base64
 import glob
 import os
 import shutil
@@ -15,7 +17,18 @@ import poe1_system as S
 SECS = 25
 
 
-def main(pictures):
+def print_picture(path):
+    small = path[:-4] + ".jpg"
+    subprocess.run(["sips", "-Z", "1200", "-s", "format", "jpeg", "-s", "formatOptions", "55", path, "--out", small] if S.MAC else
+                   ["convert", path, "-resize", "1200x", "-quality", "60", small], stdout=subprocess.DEVNULL, check=True)
+    with open(small, "rb") as f:
+        text = base64.b64encode(f.read()).decode()
+    print(f"PICTURE {os.path.basename(small)}")
+    for i in range(0, len(text), 4000):
+        print("PIC " + text[i:i + 4000])
+
+
+def main(pictures, log=False):
     os.makedirs(pictures, exist_ok=True)
     mine = []
     env = dict(os.environ)
@@ -37,7 +50,8 @@ def main(pictures):
             subprocess.run(["codesign", "--verify", "--deep", "--strict", app + ".app"], check=True)
             app = os.path.join(app + ".app", "Contents", "MacOS", name)
         started = time.time()
-        p = subprocess.Popen([app], env=dict(env, HOME=home, CFFIXED_USER_HOME=home, XDG_DATA_HOME=os.path.join(home, "data")), cwd=home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        keys = os.path.join(home, "keys.log")          # Python notes each finished secure connection here, only when the certificate was right
+        p = subprocess.Popen([app], env=dict(env, SSLKEYLOGFILE=keys, HOME=home, CFFIXED_USER_HOME=home, XDG_DATA_HOME=os.path.join(home, "data")), cwd=home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         while p.poll() is None and time.time() - started < SECS:
             time.sleep(0.5)
         alive = p.poll() is None
@@ -51,12 +65,15 @@ def main(pictures):
             out = p.communicate()[0].decode("utf-8", "replace")
         files = [f for f in glob.glob(os.path.join(home, "**", "*"), recursive=True) if "RollsOfExile1" + os.sep in f and os.path.isfile(f) and ".app" not in f]
         crash = [f for f in files if "crash" in os.path.basename(f).lower()]
-        print(f"{name}: {'open after' if alive else 'CLOSED after'} {time.time() - started:.0f} s; its files: {sorted(os.path.relpath(f, home) for f in files)}")
+        online = os.path.exists(keys) and any(line.startswith(("CLIENT_TRAFFIC_SECRET_0", "CLIENT_RANDOM")) for line in open(keys))
+        print(f"{name}: {'online' if online else 'NOT ONLINE'}, {'open after' if alive else 'CLOSED after'} {time.time() - started:.0f} s; its files: {sorted(os.path.relpath(f, home) for f in files)}")
         for f in crash:
             print(open(f, encoding="utf-8", errors="replace").read()[-3000:])
         if out.strip():
             print(out[-2000:])
-        if not alive or crash:
+        if log:
+            print_picture(shot)
+        if not alive or crash or not online:
             bad.append(name)
         shutil.rmtree(home, ignore_errors=True)
     for m in reversed(mine):
@@ -66,4 +83,4 @@ def main(pictures):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "pictures")
+    main(next((x for x in sys.argv[1:] if x != "--log"), "pictures"), "--log" in sys.argv)

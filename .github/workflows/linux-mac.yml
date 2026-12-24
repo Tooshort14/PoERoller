@@ -41,7 +41,12 @@ jobs:
       - name: Build both versions
         run: python tools/build_linux_mac.py
       - name: Start both and look at them
-        run: python tools/try_build.py pictures
+        run: python tools/try_build.py pictures --log
+      - name: Start both on Fedora and Arch (SteamOS is made from Arch)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD":/w -w /w fedora:latest sh -c "dnf install -yq python3 xorg-x11-server-Xvfb openbox ImageMagick tar gzip >/dev/null 2>&1; python3 tools/try_build.py pictures/fedora"
+          docker run --rm -v "$PWD":/w -w /w archlinux:latest sh -c "pacman -Syu --noconfirm --needed python xorg-server-xvfb openbox imagemagick >/dev/null 2>&1; python3 tools/try_build.py pictures/arch"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -366,6 +366,9 @@ class Mac:
     """Asks macOS (pyobjc; pynput and pyautogui need it as well)."""
     DIGITS = {18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0"}      # key codes of the number row
 
+    def __init__(self):
+        self.through = set()                           # our own windows that let clicks through
+
     def _windows(self):
         """The windows on the screen, front to back."""
         import Quartz as Q
@@ -379,14 +382,24 @@ class Mac:
         return is_game(owner) or runs_games(owner) and is_game(w.get("kCGWindowName"))
 
     def in_front(self):
-        """Is the game the program in front? The keys go there, whatever lies on top of it."""
+        """Is the game the program in front? Two answers have to agree: the program that gets the keys, which macOS sometimes tells late, and
+        the uppermost window apart from our own, which is always up to date."""
+        import objc
         try:
-            from AppKit import NSWorkspace
-            app = NSWorkspace.sharedWorkspace().frontmostApplication()
-            if app is None:
-                return None
-            pid = app.processIdentifier()
-            return pid != os.getpid() and (is_game(app.localizedName()) or any(self._is_game(w) for w in self._windows() if w.get("kCGWindowOwnerPID") == pid))
+            with objc.autorelease_pool():
+                from AppKit import NSWorkspace
+                app = NSWorkspace.sharedWorkspace().frontmostApplication()
+                if app is None:
+                    return None
+                pid, mine = app.processIdentifier(), os.getpid()
+                for w in self._windows():
+                    if w.get("kCGWindowOwnerPID") == mine or w["kCGWindowBounds"]["Height"] < 50 or not w.get("kCGWindowAlpha", 1):
+                        continue
+                    if self._is_game(w):
+                        return w.get("kCGWindowOwnerPID") == pid
+                    if not w.get("kCGWindowLayer"):    # 0: a normal window; the menu bar and the Dock have higher ones
+                        return False
+                return False
         except Exception:
             return None
 
@@ -412,7 +425,7 @@ class Mac:
             x, y = self.mouse()
             for w in self._windows():
                 b = w["kCGWindowBounds"]
-                if w.get("kCGWindowAlpha", 1) and b["X"] <= x < b["X"] + b["Width"] and b["Y"] <= y < b["Y"] + b["Height"]:
+                if w.get("kCGWindowNumber") not in self.through and w.get("kCGWindowAlpha", 1) and b["X"] <= x < b["X"] + b["Width"] and b["Y"] <= y < b["Y"] + b["Height"]:
                     if w.get("kCGWindowOwnerPID") == os.getpid():
                         return True
                     if not w.get("kCGWindowLayer"):
@@ -446,6 +459,7 @@ class Mac:
         for w in NSApp().windows():
             if w.title() == "click-through":
                 w.setIgnoresMouseEvents_(True)
+                self.through.add(w.windowNumber())
         win.title(name)
 
     def why_not(self):
