@@ -399,7 +399,8 @@ urllib.request.urlopen = offline
 import chaos_map_ui as m
 for n in [n for n in dir(m) if n.endswith(("_FILE", "_CACHE", "_DIR")) and isinstance(getattr(m, n), str)]:
     setattr(m, n, os.path.join(home, os.path.basename(getattr(m, n))))
-TOLD = []
+TOLD, ASKED = [], []
+m.messagebox.askyesno = m.messagebox.askokcancel = lambda t, s, *a, **k: ASKED.append(s) or True
 for n in ("showinfo", "showerror", "showwarning"):
     setattr(m.messagebox, n, lambda t, s, *a, **k: TOLD.append(s))
 S.install(vars(m))
@@ -480,6 +481,34 @@ check(got["used"] == 5 and got["lifted"] == 0 and got["clicks"] == 6 and not sai
       f"with the orb kept in hand: one right-click, 5 clicks, and Shift goes up at the end: {got} {said()}\n{log[-600:]}")
 check(not x.shift() and m.shift_down() is False, "Shift is up again")
 a.vars["hold_orb"].set(False)
+
+
+def alterations(life):
+    """Alteration crafting until the ring has that much life."""
+    craft, before = a.craft, said()
+    for name, v in dict(c_alt_x=gx + 200, c_alt_y=gy + 500, c_item_x=gx + 700, c_item_y=gy + 600, c_smart=False, c_prep=False, c_action="stop", c_orb_check=True).items():
+        a.vars[name].set(v)
+    a.vars["c_regex"].set(f'"{life}.* to maximum life"')
+    front_game()
+    craft.start()
+    check(craft.busy(), f"the Alteration run starts: {TOLD} {ASKED}")
+    end = time.time() + 40
+
+    def look():
+        a.after(15 if craft.busy() and time.time() < end else 300, look if craft.busy() and time.time() < end else a.quit)
+    a.after(15, look)
+    a.mainloop()
+    after = said()
+    return {k: after[k] - before[k] for k in ("used", "clicks", "lifted", "wrong", "ring")}, craft.log_box.get("1.0", "end")[-900:]
+
+
+got, log = alterations(13)
+check(got == {"used": 3, "clicks": 6, "lifted": 0, "wrong": 0, "ring": 3}, f"Alteration crafting reads the ring with Ctrl+Alt+C, uses 3 orbs and stops at the ring it was told to: {got}\n{log}")
+a.vars["hold_orb"].set(True)
+got, log = alterations(18)
+check(got == {"used": 5, "clicks": 6, "lifted": 0, "wrong": 0, "ring": 5}, f"also with the orb kept in hand: {got}\n{log}")
+a.vars["hold_orb"].set(False)
+
 regex('"never there"')
 got, log = play(lambda g: g["used"] >= 2 and (key("stop"), 1))
 check(2 <= got["used"] <= 3 and got["lifted"] == 0, f"the Stop key, pressed in the game, ends the run at once: {got}")
