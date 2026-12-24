@@ -221,12 +221,28 @@ class X11:
 
     def click_through(self, win):
         """Clicks go through this window (a status panel) to the game."""
+        self._shape(win, "Input", [])
+
+    def _shape(self, win, kind, parts):
         from Xlib.ext import shape
         w, root = self.d.create_resource_object("window", win.winfo_id()), self.d.screen().root
         while w and w.id != root.id:                   # Tk puts a second window around each of its windows
-            w.shape_rectangles(shape.SO.Set, shape.SK.Input, 0, 0, 0, [])
+            w.shape_rectangles(shape.SO.Set, getattr(shape.SK, kind), 0, 0, 0, parts)
             w = w.query_tree().parent
         self.d.sync()
+
+    def only_lines(self, win, boxes):
+        """Cuts the window with the boxes over the stash down to their lines and their name: X has no see-through color."""
+        cv, parts = win.winfo_children()[0], []
+        for i in cv.find_all():
+            if cv.type(i) == "text":
+                x1, y1, x2, y2 = cv.bbox(i)
+                parts.append((x1, y1, x2 - x1, y2 - y1))
+        for x1, y1, x2, y2 in boxes:
+            w, h = x2 - x1, y2 - y1
+            parts += [(x1 - 2, y1 - 2, w + 4, 4), (x1 - 2, y2 - 2, w + 4, 4), (x1 - 2, y1 - 2, 4, h + 4), (x2 - 2, y1 - 2, 4, h + 4)]
+        self._shape(win, "Bounding", parts)
+        win.attributes("-alpha", 1.0)
 
     def why_not(self):
         try:
@@ -462,6 +478,13 @@ class Mac:
                 self.through.add(w.windowNumber())
         win.title(name)
 
+    def only_lines(self, win, boxes):
+        """The window with the boxes over the stash shows only their lines."""
+        win.attributes("-alpha", 1.0)
+        win.attributes("-transparent", True)
+        for w in (win, *win.winfo_children()):
+            w.configure(bg="systemTransparent")
+
     def why_not(self):
         """Without these two macOS swallows every click without a word, or the Stop key does nothing."""
         try:
@@ -614,6 +637,15 @@ def install(g):
                 pass
     g["_game_rect"], g["shift_down"], g["hk_of_key"], g["win_noactivate"] = game_rect, shift_down, hk_of_key, over_game
 
+    show_boxes = g["Highlight"].show
+
+    def show(self, rects, *a, **k):
+        show_boxes(self, rects, *a, **k)
+        if self.win is not None:
+            x0, y0 = min(r[0] for r in rects) - 4, min(r[1] for r in rects) - 22          # its corner, as in Highlight.show
+            m.only_lines(self.win, [tuple(int(v) for v in (r[0] - x0, r[1] - y0, r[2] - x0, r[3] - y0)) for r in rects])
+    g["Highlight"].show = show
+
     if safe:                                           # pop-ups open next to the mouse
         type(g["pyautogui"]).position, type(g["pyautogui"]).size = lambda self: m.mouse(), lambda self: m.size()
     else:
@@ -657,13 +689,15 @@ def install(g):
         return build
     g["ScrollFrame"].__init__, g["HScrollFrame"].__init__ = scrolling(frame_init), scrolling(hframe_init)
     if MAC:
-        def by_line(wheel):
-            def turn(self, e):
-                e.delta *= 120                         # macOS counts lines, Windows 120 for each notch
-                return wheel(self, e)
-            return turn
-        for cls in (g["ScrollFrame"], g["HScrollFrame"]):
-            cls._wheel = by_line(cls._wheel)
+        made = g["tk"].Misc._substitute
+
+        def substitute(self, *args):
+            """macOS counts the lines to scroll, Windows 120 for each notch of the wheel."""
+            out = made(self, *args)
+            if len(out) == 1 and str(getattr(out[0], "type", "")) == "38" and isinstance(out[0].delta, int):          # 38: MouseWheel
+                out[0].delta *= 120
+            return out
+        g["tk"].Misc._substitute = substitute
 
     # ---------- the log of the game, updates, news
     g["CL"].LOG_PATHS = log_paths()

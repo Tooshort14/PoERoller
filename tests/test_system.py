@@ -495,6 +495,21 @@ m.win_noactivate(pop, clickthrough=True)
 run_for(300)
 check(until(lambda: not x.own_at_mouse(), 3), "a status panel lets clicks through")
 pop.destroy()
+a.geometry("600x500+1100+200")
+run_for(500)
+if S.LINUX:                                       # boxes around items in the stash: the game stays visible inside them, and clicks go through
+    boxes = m.Highlight(a)
+    boxes.show([(gx + 300, gy + 100, gx + 360, gy + 160), (gx + 420, gy + 200, gx + 480, gy + 260)], m.GREEN, 60, "2 items in this tab")
+    run_for(500)
+    dot = lambda x_, y_: poe1_screen.picture(x, (gx + x_, gy + y_, 1, 1)).getpixel((0, 0))
+    check(dot(330, 130) == dot(390, 180) == dot(450, 230) == (16, 32, 48), f"the game is visible in and between the boxes: {dot(330, 130)} {dot(390, 180)} {dot(450, 230)}")
+    green = tuple(int(m.GREEN[i:i + 2], 16) for i in (1, 3, 5))
+    check(dot(300, 130) == dot(480, 230) == green, f"their lines are there: {dot(300, 130)} {dot(480, 230)}")
+    name = poe1_screen.picture(x, (gx + 296, gy + 78, 160, 18))
+    check(name.getextrema()[1][1] > 150, "and their name")
+    mouse(gx + 300, gy + 130)
+    check(not x.own_at_mouse(), "a click on a line goes to the game")
+    boxes.hide()
 
 
 # scrolling with the wheel: the page moves, a number under the mouse doesn't change
