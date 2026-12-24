@@ -623,8 +623,25 @@ def normalize_item_text(text):
     return "\n".join(line for line in without_help(text) if not line.strip().startswith("{"))
 
 
+_RANGE = re.compile(r"(?<=\w)\((?:-?[\d.,]+|[^\W\d]+)-(?:-?[\d.,]+|[^\W\d]+)\)")
+_ASKS_RANGE = re.compile(r"\\[()]|\[[^\]]*\(|-\d|\d-|\\d[+*]?-")
+
+
+def without_ranges(text):
+    """Without the range that Ctrl+Alt+C puts behind a number (or a name): "+75(70-79) to maximum Life" is "+75 to maximum Life"
+    in the game, and that is what a stash regex looks for."""
+    return _RANGE.sub("", text)
+
+
+def game_regex(regex):
+    """A regex the way the game's search takes it: it finds nothing with (?m) in it (tried in the game, 2026-12-24). The item
+    regex editor wrote that up to 1.5.0, and saved regexes still have it."""
+    return str(regex or "").replace("(?m)", "")
+
+
 class Term:
-    """One quoted search term. A leading ! means the item must NOT match the rest."""
+    """One quoted search term. A leading ! means the item must NOT match the rest. It means the same as in the game's stash
+    search: ^ and $ are the start and end of any line (tried in the game, 2026-12-24), and a number has no range behind it."""
 
     def __init__(self, raw, normalize=True):
         self.raw = raw
@@ -632,10 +649,13 @@ class Term:
         self.prep = (normalize_item_text if normalize is True
                      else (normalize if callable(normalize) else (lambda t: t)))
         self.neg = raw.startswith("!")
-        self.rx = re.compile(raw[1:] if self.neg else raw, re.IGNORECASE)
+        self.rx = re.compile(raw[1:] if self.neg else raw, re.IGNORECASE | re.MULTILINE)
+        # made for the text of Ctrl+Alt+C, with a range in it ("\(70-79\) to max"): that text is searched too
+        self.with_ranges = bool(_ASKS_RANGE.search(re.sub(r"\[[^\](]*\]", "", raw)))
 
     def search(self, text):
-        hit = self.rx.search(self.prep(text))
+        text = self.prep(text)
+        hit = self.rx.search(without_ranges(text)) or (self.rx.search(text) if self.with_ranges else None)
         return (not hit) if self.neg else hit
 
 
@@ -720,7 +740,7 @@ def wanted_counts(text, pieces):
     rxs = []
     for pc in pieces:
         try:
-            rxs.append(re.compile(pc, re.IGNORECASE))
+            rxs.append(Term(pc, normalize=False))
         except re.error:
             pass
     n = {"prefix": 0, "suffix": 0}
@@ -1454,25 +1474,31 @@ def download_update(info, dest, progress=None):
 
 
 def launch_swap(new_exe, old_exe):
-    """Start a helper that waits for this program to exit, replaces the exe, and relaunches."""
+    """Start a helper that waits for this program to exit, replaces the exe, and opens it again: the new one, or after half a minute
+    without luck the old one. The helper gets the names from its environment, because a batch file can't hold every letter."""
     bat = os.path.join(os.path.dirname(new_exe), EXE_NAME + "_update.bat")
-    with open(bat, "w", encoding="utf-8") as f:
-        f.write(f'''@echo off
+    with open(bat, "w", encoding="ascii", newline="\r\n") as f:
+        f.write('''@echo off
 set /a n=0
 :retry
 ping 127.0.0.1 -n 2 >nul
-move /Y "{new_exe}" "{old_exe}" >nul 2>&1
+move /Y "%ROE_NEW%" "%ROE_OLD%" >nul 2>&1
 if errorlevel 1 (
   set /a n+=1
   if %n% lss 30 goto retry
-  exit /b 1
 )
-start "" "{old_exe}"
+start "" "%ROE_OLD%"
 del "%~f0"
 ''')
     env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}
-    flags = 0x08000000 | 0x00000008   # CREATE_NO_WINDOW | DETACHED_PROCESS
-    subprocess.Popen(["cmd", "/c", bat], env=env, creationflags=flags, close_fds=True)
+    folder, name = os.path.split(bat)
+    # started from its own folder and told bare file names, so nothing depends on what the folder is called: up to 1.5.0 the program
+    # closed and never came back from a folder with an umlaut or a bracket in it. A network folder can't be started from: whole paths there.
+    # CREATE_NO_WINDOW alone: together with DETACHED_PROCESS it is ignored, and ping opened a black window of its own
+    here = not folder.startswith("\\\\")
+    env.update(zip(("ROE_NEW", "ROE_OLD"), (os.path.basename(x) if here else x for x in (new_exe, old_exe))))
+    subprocess.Popen(f"cmd /d /c .\\{name}" if here else f'cmd /d /s /c ""{bat}""', cwd=folder if here else None, env=env,
+                     creationflags=0x08000000, close_fds=True)
 
 
 # =====================================================================
@@ -1572,60 +1598,113 @@ def _game_rect():
     return 0, 0, w, h
 
 
-def match_template(shot, tmpl, thr=14.0):
-    """Centres where tmpl appears in shot (both RGB or L). Brightness is normalised per window, so the
-    hover highlight under a picked item does not stop it matching, and the average colour must agree, so
-    a gold orb never passes for a blue one. Pure Pillow (no OpenCV or numpy)."""
-    from PIL import ImageChops, ImageStat
-    ds = max(1, round(tmpl.width / 12))
-    if ds > 1:
-        shot = shot.resize((shot.width // ds, shot.height // ds))
-        tmpl = tmpl.resize((tmpl.width // ds, tmpl.height // ds))
-    gs, gt = shot.convert("L"), tmpl.convert("L")
-    tw, th = gt.size
-    lut_cache = {}
+def _rough_fit(shot, pic):
+    """How badly the small grey picture `pic` fits at every place of `shot`, as a picture itself: dark = good. Compares 64 points of
+    it for all places at once, with the brightness around each place evened out."""
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
+    tw, th = pic.size
+    w, h = shot.width - tw + 1, shot.height - th + 1
+    around = shot.filter(ImageFilter.BoxBlur((tw - 1) / 2)).crop((tw // 2, th // 2, tw // 2 + w, th // 2 + h))
+    mean, layers = ImageStat.Stat(pic).mean[0], []
+    for k in range(64):
+        y, x = divmod(k * tw * th // 64, tw)
+        level = max(0, min(255, round(pic.getpixel((x, y)) - mean + 128)))
+        part = ImageChops.subtract(shot.crop((x, y, x + w, y + h)), around, 1, 128)
+        layers.append(ImageChops.difference(part, Image.new("L", (w, h), level)))
+    while len(layers) > 1:
+        layers = [ImageChops.add(p, q, 2) for p, q in zip(layers[::2], layers[1::2])]
+    return layers[0]
 
-    def norm(w):
-        m = int(ImageStat.Stat(w).mean[0])
-        lut = lut_cache.get(m)
-        if lut is None:
-            lut = lut_cache[m] = [max(0, min(255, v - m + 128)) for v in range(256)]
-        return w.point(lut)
 
-    tn = norm(gt)
-    min_sd = ImageStat.Stat(gt).stddev[0] * 0.5         # flat or empty cells never count as a match
-    tcol = ImageStat.Stat(tmpl.convert("RGB")).mean
+def _rough_places(shot, pic, most):
+    """[(how bad, x, y)]: the places where `pic` could be, best first. Looks at a third of the size on a slightly blurred picture, so a
+    place between two of its pixels isn't lost."""
+    from PIL import ImageFilter
+    ds = max(1, round(pic.width / 13))
+    small, tiny = (i.convert("L").resize((i.width // ds, i.height // ds)).filter(ImageFilter.BoxBlur(1)) for i in (shot, pic))
+    if tiny.width > small.width or tiny.height > small.height:
+        return []
+    fit = _rough_fit(small, tiny)
+    data, out = fit.tobytes(), []
+    for i in sorted(range(len(data)), key=data.__getitem__)[:4000]:
+        y, x = divmod(i, fit.width)
+        if all(abs(x - p) > 6 or abs(y - q) > 6 for _v, p, q in out):
+            out.append((data[i], x, y))
+            if len(out) == most:
+                break
+    return [(v, x * ds, y * ds) for v, x, y in out]
 
-    def score(x, y):
-        w = gs.crop((x, y, x + tw, y + th))
-        if ImageStat.Stat(w).stddev[0] < min_sd:
-            return 99.0
-        return ImageStat.Stat(ImageChops.difference(norm(w), tn)).mean[0]
 
-    def colour_ok(x, y):
-        c = ImageStat.Stat(shot.convert("RGB").crop((x, y, x + tw, y + th))).mean
-        return all(abs(c[i] - tcol[i]) < 28 for i in range(3))
+def _exact_fit(shot, pic, x, y, reach):
+    """(how bad, x, y) of the best place for `pic` within `reach` pixels, both RGB at full size. The number on a stack changes and is in
+    the upper half: brightness and colours are taken from the lower half, and of 4 by 4 fields the worst 5 in the upper half are left
+    out. Half of the worst colour difference in the lower half comes on top: some orbs are the same stone with scratches in another
+    colour. Not in its two corners: the mouse was on the orb when it was learned, and that lights up the cell behind it. An empty cell,
+    or one of quite another colour, is never a match."""
+    from PIL import Image, ImageChops, ImageStat
+    w, h = pic.size
 
-    step = 2
-    coarse = []
-    for y in range(0, gs.height - th, step):
-        for x in range(0, gs.width - tw, step):
-            sc = score(x, y)
-            if sc < thr * 1.5:
-                coarse.append((sc, x, y))
-    coarse.sort()
-    keep = []
-    for sc, x, y in coarse:
-        if all(abs(x - a) > tw or abs(y - b) > th for _, a, b in keep):
-            best = (sc, x, y)
-            for yy in range(max(0, y - step), min(gs.height - th, y + step) + 1):
-                for xx in range(max(0, x - step), min(gs.width - tw, x + step) + 1):
-                    v = score(xx, yy)
-                    if v < best[0]:
-                        best = (v, xx, yy)
-            if best[0] < thr and colour_ok(best[1], best[2]):
-                keep.append(best)
-    return [((x + tw / 2) * ds, (y + th / 2) * ds) for _, x, y in keep]
+    def even(im):
+        low = ImageStat.Stat(im.crop((0, h // 2, w, h)))
+        return low, im.point([max(0, min(255, round(v - m_ + 128))) for m_ in low.mean for v in range(256)])
+    want, flat = even(pic)
+    best = (99.0, x, y)
+    for yy in range(max(0, y - reach), min(shot.height - h, y + reach) + 1):
+        for xx in range(max(0, x - reach), min(shot.width - w, x + reach) + 1):
+            fields = ImageChops.difference(even(shot.crop((xx, yy, xx + w, yy + h)))[1], flat).resize((4, 4), Image.BOX).tobytes()
+            each = [sum(fields[i:i + 3]) for i in range(0, 48, 3)]
+            bad = (sum(sorted(each[:8])[:3]) + sum(each[8:])) / 33
+            if bad < best[0]:
+                best = (bad, xx, yy)
+    bad, xx, yy = best
+    got, there = even(shot.crop((xx, yy, xx + w, yy + h)))
+    if any(abs(p - q) >= 28 for p, q in zip(got.mean, want.mean)) or sum(got.stddev) < sum(want.stddev) * 0.5:
+        return 99.0, xx, yy
+    a, b = (im.resize((4, 4), Image.BOX).tobytes()[24:] for im in (there, flat))
+    return bad + max(abs(p - q) for i, (p, q) in enumerate(zip(a, b)) if i // 3 not in (4, 7)) / 2, xx, yy
+
+
+ICON_FIT = 20.0          # measured with six orbs of a real stash (3440x1440, 2026-12-24): the right orb 5 to 18, the best wrong place 40; with
+                         # that picture made smaller, as on a 1080 screen: 22
+
+
+def match_template(shot, pic, most=24):
+    """[(how bad, x, y)]: the middle of every place where the picture `pic` is in `shot` at this size, best first. Pure Pillow (no
+    OpenCV or numpy)."""
+    out, misses = [], 0
+    for _v, x, y in _rough_places(shot, pic, most):
+        bad, x, y = _exact_fit(shot, pic, x, y, max(1, round(pic.width / 13)) + 1)
+        misses = 0 if bad < ICON_FIT else misses + 1
+        if bad < ICON_FIT and all(abs(x - p) > pic.width / 2 or abs(y - q) > pic.height / 2 for _b, p, q in out):
+            out.append((bad, x, y))
+        if misses == 8:
+            break
+    return [(bad, x + pic.width / 2, y + pic.height / 2) for bad, x, y in sorted(out)]
+
+
+def match_any_size(shot, pic):
+    """As match_template, for a picture that can be smaller or bigger in `shot`: the stash and the inventory don't draw an orb the same
+    size, and how much they differ depends on the stash tab and the game's own settings. The size it was learned at goes first."""
+    from PIL import Image
+    found = match_template(shot, pic)
+    if found:
+        return found
+    sized = lambda n: pic.resize((n, n), Image.LANCZOS)
+    n = pic.width
+    sizes = sorted({round(n * f) for f in (0.70, 0.75, 0.81, 0.87, 0.93, 1.07, 1.15, 1.24, 1.33)})
+    rough = sorted((v, x, y, k) for k in sizes for v, x, y in _rough_places(shot, sized(k), 4))[:14]
+    near = []
+    for _v, x, y, k in rough:
+        bad, x, y = _exact_fit(shot, sized(k), x, y, max(1, round(k / 13)) + 1)
+        near.append((bad, k, x + k / 2, y + k / 2))
+    fine = []
+    for bad, k, x, y in sorted(near)[:3]:                 # the size itself to the pixel
+        for j in range(k - 2, k + 3):
+            if bad < 60:
+                fine.append((_exact_fit(shot, sized(j), round(x - j / 2), round(y - j / 2), 2)[0], j))
+    if not fine or min(fine)[0] >= ICON_FIT:
+        return []
+    return match_template(shot, sized(min(fine)[1]))
 
 
 def alike(a, b):
@@ -1669,16 +1748,8 @@ def find_icons(xk, area, stash_type="Currency tab"):
         shot = pyautogui.screenshot(region=reg).convert("RGB")
     except Exception as ex:
         raise RuntimeError(f"could not capture the screen ({ex})")
-    # The stash draws orbs a little smaller than the inventory (where the icon was learned), and the exact
-    # ratio depends on the stash tab and the game's UI scale, so try a few sizes; stop at the first that hits.
-    scales = (1.0,) if area == "inventory" else (0.87, 0.78, 0.95, 0.70, 1.0, 1.10)
-    found = []
-    for sc in scales:
-        t = tmpl if sc == 1.0 else tmpl.resize((max(12, round(tmpl.width * sc)), max(12, round(tmpl.height * sc))))
-        found = match_template(shot, t)
-        if found:
-            break
-    hits = [(reg[0] + x, reg[1] + y) for x, y in found]
+    found = match_any_size(shot, tmpl)
+    hits = [(reg[0] + x, reg[1] + y) for _bad, x, y in found]
     out = []
     for x, y in sorted(hits, key=lambda p: (round(p[1] / max(gap, 1)), p[0])):
         if all(abs(x - a) > gap * 0.6 or abs(y - b) > gap * 0.6 for a, b in out):
@@ -1688,7 +1759,7 @@ def find_icons(xk, area, stash_type="Currency tab"):
 
 def add_find_menu(owner, parent, row, label, xk, yk):
     """A 'Find' menu next to every Pick: locates the icon learned at the last Pick, in the inventory or stash."""
-    mb = ttk.Menubutton(parent, text="Find \u25be", width=7)
+    mb = ttk.Menubutton(parent, text="Find", width=6)
     menu = tk.Menu(mb, tearoff=0)
     for area, txt in (("inventory", "In inventory"), ("stash", "In stash")):
         menu.add_command(label=txt, command=lambda a=area: _do_find(owner, label, xk, yk, a))
@@ -2762,14 +2833,23 @@ def results_add(tab, key, tries, hits, made=""):
     try:
         with open(CRAFT_RESULTS_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps({"tab": tab, "key": key, "made": made, "tries": int(tries), "hits": int(hits),
-                                "t": time.strftime("%Y-%m-%d %H:%M")}, ensure_ascii=False) + "\n")
+                                "t": time.strftime("%Y-%m-%d %H:%M"), "v": 2}, ensure_ascii=False) + "\n")
     except OSError:
         pass
+
+
+def results_misread(row):
+    """Up to 1.5.0 (rows without "v") a run rolled past hits when a term of the regex looked for a number, or had ^ or $ without (?m):
+    what it counted then says nothing about the target. Rather one row too many left out than a wrong one counted."""
+    regex = re.sub(r"\|at least \d+$", "", str(row.get("key", "")))
+    return "v" not in row and any(re.search(r"\d|\\d|\\\+", t) or ("(?m)" not in t and re.search(r"[\^$]", t.replace("[^", "[")))
+                                  for t in re.findall(r'"([^"]+)"', regex) or [regex])
 
 
 def results_get(tab, key, made=""):
     """(tries, hits) over every run you did with this exact target, orb and item."""
     tries = hits = 0
+    key = game_regex(key)
     try:
         with open(CRAFT_RESULTS_FILE, "r", encoding="utf-8") as f:
             for line in f:
@@ -2777,7 +2857,7 @@ def results_get(tab, key, made=""):
                     r = json.loads(line)
                 except ValueError:
                     continue
-                if r.get("tab") == tab and r.get("key") == key and r.get("made", "") == made:
+                if r.get("tab") == tab and game_regex(r.get("key")) == key and r.get("made", "") == made and not results_misread(r):
                     tries += int(r.get("tries", 0))
                     hits += int(r.get("hits", 0))
     except OSError:
@@ -4984,6 +5064,30 @@ def pool_own_texts(class_idx, variant):
             out[(g, side, infl)] = (label, texts, [n for n in (names or []) if n])
         _own_texts[k] = out
     return _own_texts[k]
+
+
+_tier_rolls = {}
+
+
+def pool_tier_rolls(class_idx, variant):
+    """{(group, side, influence): [(tier, affix names, text, item level)]} of the tiers that this base can roll, T1 = the best."""
+    k = (str(class_idx), variant)
+    if k not in _tier_rolls:
+        try:
+            import poe1_tiertext as TT
+            rows = TT.tier_text().get(str(class_idx), {})
+        except Exception:
+            rows = {}
+        out = {}
+        for g, side, infl, _tg, tiers, _nm, names, *_x in horti_data()["c"][str(class_idx)]["m"]:
+            texts, names = rows.get(f"{g}|{side}|{infl}") or [], list(names or [])
+            if len(texts) != len(tiers):
+                continue
+            can = [j for j, (_lvl, ws) in enumerate(tiers) if variant < len(ws) and ws[variant] > 0]
+            out[(g, side, infl)] = [(n, [names[j]] if len(names) == len(tiers) else names, texts[j][1], tiers[j][0])
+                                    for n, j in enumerate(can, 1) if texts[j][1]]
+        _tier_rolls[k] = out
+    return _tier_rolls[k]
 
 
 # Attack modifiers come up half as often on caster weapons: the game data gives them a generation weight of 50% on rune daggers,
@@ -7322,7 +7426,7 @@ class SafeCraftTab(ttk.Frame):
         self.said.grid(row=3, column=0, sticky="w", pady=(8, 0))
 
     def _copy(self):
-        rx = str(self.app.vars[self.var].get() or "").strip()
+        rx = game_regex(self.app.vars[self.var].get()).strip()
         if rx:
             self.app.clipboard_clear()
             self.app.clipboard_append(rx)
@@ -9535,6 +9639,8 @@ class App(tk.Tk):
                     borderwidth=0, focusthickness=0)
         s.map("TButton", background=[("active", BORDER), ("disabled", CARD)],
               foreground=[("disabled", MUTED)])
+        s.configure("TMenubutton", background=FIELD, foreground=TEXT, arrowcolor=MUTED, padding=(8, 6), borderwidth=0)
+        s.map("TMenubutton", background=[("active", BORDER), ("disabled", CARD)], foreground=[("disabled", MUTED)])
         s.configure("Start.TButton", background=GREEN, foreground="#0c1a10",
                     font=("Segoe UI Semibold", 10), padding=(8, 9))
         s.map("Start.TButton", background=[("active", "#78d193"), ("disabled", BORDER)],
@@ -10917,7 +11023,7 @@ class App(tk.Tk):
             return False
 
     def _copy_regex(self):
-        rx = self.regex_text.get("1.0", "end").strip()
+        rx = game_regex(self.regex_text.get("1.0", "end")).strip()
         if rx:
             self.clipboard_clear()
             self.clipboard_append(rx)
@@ -12325,12 +12431,10 @@ class App(tk.Tk):
                 elif kind == "update_progress":
                     self.update_label.config(text=f"Downloading update... {msg[1]}%")
                 elif kind == "update_failed":
-                    self.update_label.config(text=f"Update failed: {msg[1]}  (use Manual download)")
-                    self.update_btn.config(text="Manual download", state="normal",
-                                           command=lambda: webbrowser.open(RELEASES_PAGE))
+                    self._update_failed(msg[1])
                 elif kind == "update_ready":
-                    self._close()
-                    return
+                    if self._install_update(msg[1], msg[2]):
+                        return
                 elif kind == "hotkey_start":
                     self._active_runner().start()
                 elif kind == "hotkey_pause":
@@ -12481,6 +12585,9 @@ class App(tk.Tk):
                 msg += "\n\nA run is still going. Closing stops it."
             if not messagebox.askyesno(f"Close {APP_NAME}?", msg, parent=self):
                 return
+        self._shut()
+
+    def _shut(self):
         self.stop_event.set()
         for page in (self, self.craft, self.horti, self.essence):      # a run lets go of its keys (Shift) as it ends
             t = getattr(page, "worker", None)
@@ -12631,8 +12738,27 @@ class App(tk.Tk):
         first = next(w for w in self.pack_slaves() if w is not self.update_bar)
         self.update_bar.pack(side="top", fill="x", before=first)
 
+    def _update_failed(self, why):
+        self.update_label.config(text=f"Update failed: {why}  (use Manual download)")
+        self.update_btn.config(text="Manual download", state="normal", command=lambda: webbrowser.open(RELEASES_PAGE))
+
+    def _install_update(self, new_exe, old_exe):
+        """Closes the program and opens the new version. True when it is closing. You pressed Update now, so there is no question any
+        more: a "No" left the helper waiting for a program that didn't close. A run that was started meanwhile isn't ended."""
+        if self.any_busy():
+            self.update_label.config(text="The update is ready. When your run is over, press Restart now.")
+            self.update_btn.config(text="Restart now", state="normal", command=lambda: self._install_update(new_exe, old_exe))
+            return False
+        try:
+            launch_swap(new_exe, old_exe)
+        except Exception as e:
+            self._update_failed(str(e)[:120])
+            return False
+        self._shut()
+        return True
+
     def _do_update(self):
-        if self.run_active:
+        if self.any_busy():
             messagebox.showinfo("Update", "Stop the current run first, then update.")
             return
         info = self.update_info
@@ -12653,11 +12779,10 @@ class App(tk.Tk):
                     self.q.put(("update_progress", pct))
             try:
                 download_update(info, new_exe, prog)
-                launch_swap(new_exe, old_exe)
             except Exception as e:
                 self.q.put(("update_failed", str(e)[:120]))
                 return
-            self.q.put(("update_ready",))
+            self.q.put(("update_ready", new_exe, old_exe))
         threading.Thread(target=work, daemon=True).start()
 
 
@@ -16986,8 +17111,7 @@ def craft_regex(rows_all, states, tiers=2, mode="any", short=True, enchants=None
     flat = lambda groups: uniq([b for g in groups for b in g])
 
     def q(body, neg=False):
-        """A quoted term; (?m) lets ^ and $ pin a name to its own line."""
-        return '"' + ("!" if neg else "") + ("(?m)" if "^" in body or "$" in body else "") + body + '"'
+        return '"' + ("!" if neg else "") + body + '"'
     out = []
     if want:
         # OR: one term holding every tier of every stat. AND: one term per stat, so the item
@@ -17780,6 +17904,77 @@ def _ival(var, default):
         return default
 
 
+def tier_rolls(text, most=200):
+    """A tier's text with the numbers that it can roll, lowest first: "(3-5) to X" gives 3, 4 and 5. Several ranges move together."""
+    span = r"\((-?[\d.]+)-(-?[\d.]+)\)"
+
+    def places(*nums):
+        return max(len(n.partition(".")[2]) for n in nums)
+    steps = max((round(abs(float(b) - float(a)) * 10 ** places(a, b)) for a, b in re.findall(span, text)), default=0)
+    steps = min(steps, most)
+    return [re.sub(span, lambda m: f"{float(m.group(1)) + (float(m.group(2)) - float(m.group(1))) * k / max(steps, 1):.{places(*m.groups())}f}", text)
+            for k in range(steps + 1)]
+
+
+def plan_gaps(regex, pool, label, want=None):
+    """Where the odds and a run disagree on a wanted term, [(term, kind)]: "part" = the odds count rolls or tiers that it doesn't match,
+    "hidden" = they find nothing by it, but a run can stop on it, "avoid" = a term to avoid of which they don't know. Every roll that
+    the counted tiers can have is compared. want: {group: accepted tiers} (plan_want_tiers). label.rolls(i): [(tier, affix names, text)]
+    of the tiers that can roll; nothing is said about modifiers without."""
+    rolls, out, want = getattr(label, "rolls", None), [], want or {}
+    if rolls is None:
+        return out
+
+    def some(t, i, matched):
+        tiers = None if matched else want.get(pool.entries[i][0])          # tiers are picked for what the odds find
+        for tier, names, text in rolls(i):
+            if tiers is None or tier in tiers:
+                named = any(t.rx.search(n) for n in names)
+                for x in (text,) if named else tier_rolls(text):
+                    if bool(named or t.rx.search(x) or t.rx.search(x.replace(" / ", "\n"))) == matched:
+                        return True
+        return False
+    for t in parse_terms(regex or "", craft_match_text)[0]:
+        hits = plan_term_hits(t, pool, label)
+        rest = [i for i in range(pool.n) if i not in hits]
+        if t.neg:
+            kind = "avoid" if any(some(t, i, True) for i in rest) else ""
+        elif hits:
+            kind = "part" if any(some(t, i, False) for i in hits) else ""
+        else:
+            kind = "hidden" if any(some(t, i, True) for i in rest) else ""
+        if kind:
+            out.append((t.raw, kind))
+    return out
+
+
+GAP_TIP = "To ask for high rolls, type only the words of the stat and pick a tier under the box."
+
+
+def plan_gap_lines(gaps):
+    """What the plan says about them."""
+    out, terms = [], lambda kind: " and ".join(raw for raw, k in gaps if k == kind)
+    if terms("part"):
+        out.append((f"A run only stops on the tiers and rolls that {terms('part')} matches, but these odds count every one of the stat. The real "
+                    f"chance is lower and the real cost higher. {GAP_TIP}", "r"))
+    if terms("hidden"):
+        out.append((f"The odds can't look for the number in {terms('hidden')}. {GAP_TIP}", "r"))
+    if terms("avoid"):
+        out.append((f"The odds don't know what {terms('avoid')} avoids, so the real chance is lower and the real cost higher.", "r"))
+    return out
+
+
+def plan_term_hits(t, pool, label):
+    """The modifiers of the pool that one term finds, as places in it: by their label or by an affix name or text of any tier."""
+    def variants(x):
+        for v in (x, x.replace(" / ", "\n")) if " / " in x else (x,):          # a hybrid's lines, for ^ and $
+            yield v
+            for pick in (1, 2):                     # a range (a-b): also try its low and its high value
+                yield re.sub(r"\((-?[\d.]+)-(-?[\d.]+)\)", lambda m: m.group(pick), v)
+    ex = getattr(label, "extra", None)             # affix names too: the other tabs' regexes search them
+    return [i for i in range(pool.n) if any(t.rx.search(v) for v in variants(label(i))) or (ex and any(t.rx.search(v) for v in ex(i)))]
+
+
 def plan_wants(regex, pool, label, raws=None):
     """Turns a target regex into wanted stats for this pool. Each quoted term is one wanted stat; any mod whose text
     matches it satisfies it. A term starting with ! is a stat to avoid.
@@ -17787,17 +17982,9 @@ def plan_wants(regex, pool, label, raws=None):
     set's term, in the same order as sets."""
     terms, _raw = parse_terms(regex or "", craft_match_text)
     labels = [label(i) for i in range(pool.n)]
-
-    def variants(t):
-        yield t
-        for pick in (1, 2):                         # a range (a-b): also try its low and its high value
-            yield re.sub(r"\((-?[\d.]+)-(-?[\d.]+)\)", lambda m: m.group(pick), t)
     sets, avoid, details, unmatched = [], [], [], []
     for t in terms:
-        ex = getattr(label, "extra", None)             # affix names too: the other tabs' regexes search them
-        hits = [i for i, lab in enumerate(labels)
-                if any(t.rx.search(v) for v in variants(lab))
-                or (ex and any(t.rx.search(v) for v in ex(i)))]
+        hits = plan_term_hits(t, pool, label)
         details.append((t.raw, [labels[i] for i in hits]))
         if t.neg:
             avoid += [pool.entries[i][0] for i in hits]
@@ -17927,8 +18114,8 @@ def plan_floor_level(levels, k):
 
 def plan_terms_from_labels(labs):
     """Wanted-stats text for the mods an item has, from their planner labels: each label's words without its numbers
-    ("to maximum life"), and for a hybrid its lines' words joined so the term still finds its whole label
-    ("to armour.*to maximum life")."""
+    ("to maximum life"), and for a hybrid its lines' words with a line break between, so the term finds its whole label and, on an
+    item, that modifier ("to armour\\n.*to maximum life")."""
     terms = []
     for lb in labs:
         parts = []
@@ -17938,7 +18125,7 @@ def plan_terms_from_labels(labs):
             if t:
                 parts.append(t)
         if parts:
-            terms.append('"' + ".*".join(parts) + '"')
+            terms.append('"' + r"\n.*".join(parts) + '"')
     return " ".join(terms)
 
 
@@ -20778,7 +20965,7 @@ class LibraryTab(ttk.Frame):
                                                       ". Set a paste key to paste it from the game."))
 
     def _copy(self):
-        rx = getattr(self.app, "lib_regex", "")
+        rx = game_regex(getattr(self.app, "lib_regex", ""))
         if rx:
             self.app.clipboard_clear()
             self.app.clipboard_append(rx)
@@ -20794,7 +20981,7 @@ def paste_search(text):
         old = pyperclip.paste()
     except Exception:
         pass
-    pyperclip.copy(text)
+    pyperclip.copy(game_regex(text))
     release_modifiers()
     press_keys("ctrl", "f")
     time.sleep(0.05)
@@ -21287,10 +21474,10 @@ class StashTab(ttk.Frame):
         if not rx or not self.items:
             return
         try:
-            pat = re.compile(rx, re.I)
+            pat = re.compile(rx, re.I | re.M)
         except re.error:
             pat = re.compile(re.escape(rx), re.I)
-        hits = [it for it in self.items if pat.search(normalize_item_text(it["text"]))]
+        hits = [it for it in self.items if pat.search(without_ranges(normalize_item_text(it["text"])))]
         self._show_items(hits, BLUE, f"{len(hits)} found")
 
     def show_set(self, kind):
@@ -23048,7 +23235,11 @@ class PlannerTab(ttk.Frame):
             e = pool.entries[i]
             mine = own.get((pool.data_group[i], e[1], e[5]))
             return (mine[2] + mine[1]) if mine else names.get(HortiOddsWindow._key(e), [])
-        lab.extra = extra
+        def rolls(i):
+            """(tier, affix names, text) of each tier that can roll on this base at this item level (game data)."""
+            e = pool.entries[i]
+            return [r for r in pool_tier_rolls(self._ci(), vi).get((pool.data_group[i], e[1], e[5]), ()) if r[3] <= ilvl]
+        lab.extra, lab.rolls = extra, lambda i: [r[:3] for r in rolls(i)]
         return pool, lab, self.cls_var.get(), vi
 
     def _floor_accept(self, pool, vi):
@@ -23190,15 +23381,24 @@ class PlannerTab(ttk.Frame):
         if not details:
             self.parse_lbl.config(text="No stats yet.")
             return
+        gaps = self._find_gaps(pool, label, vi, sets, raws)
         parts = []
         for raw, labs in details:
             if raw.startswith("!"):
                 parts.append(f"avoid {raw[1:]}: {len(labs)} mod(s)")
             elif labs:
-                parts.append(f"{raw}: " + (labs[0] if len(labs) == 1 else f"{len(labs)} mods, any of them counts"))
+                parts.append(f"{raw}: " + (labs[0] if len(labs) == 1 else f"{len(labs)} mods, any of them counts")
+                             + (" (a run stops on some of its rolls only)" if (raw, "part") in gaps else ""))
             else:
-                parts.append(f"{raw}: nothing on this item type matches")
+                parts.append(f"{raw}: nothing on this item type matches" + (". Try it without the number" if (raw, "hidden") in gaps else ""))
         self.parse_lbl.config(text="; ".join(parts))
+
+    def _find_gaps(self, pool, label, vi, sets, raws):
+        try:
+            want = plan_want_tiers(sets, raws, plan_floors(self.vars["pl_floors"].get()), self._floor_accept(pool, vi))
+            return plan_gaps(self.vars["pl_regex"].get(), pool, label, want)
+        except Exception:
+            return []
 
     # ---------- tier floors ----------
     def _tier_levels(self, group, vi):
@@ -23430,6 +23630,7 @@ class PlannerTab(ttk.Frame):
         raws = []
         sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label, raws)
         self._details, self._set_raws = details, raws
+        self._gaps = self._find_gaps(pool, label, vi, sets, raws)
         self._best_exp = self._spec = self._priced = None      # the old plan's sell price is not this plan's
         try:
             self.worth_btn.config(state="disabled")
@@ -23444,6 +23645,10 @@ class PlannerTab(ttk.Frame):
                         "then press Find the best way.", "")]
                       + ([(f"Your item already has: {have_txt}", "m")] if have_txt else []))
             return
+        if unmatched and all((u, "hidden") in self._gaps for u in unmatched):       # it may well roll: only the odds can't look for it
+            self.big.config(text="Leave the number out")
+            self._put(plan_gap_lines(self._gaps))
+            return
         if not sets:
             self.big.config(text="")
             self._put(base_note(self.base_cb.name()) + [(f"None of your wanted stats can roll on {cn or 'this item type'} "
@@ -23451,12 +23656,12 @@ class PlannerTab(ttk.Frame):
                        ("The wanted-stats box may still hold a regex from a different item type. Replace it with "
                         "words from the mods you want, for example \"maximum life\" \"attack speed\", or "
                         "build a regex in another tab. Also check Item type and Item level above.", "")]
-                      + [(f"  no match here: {u}", "r") for u in unmatched])
+                      + [(f"  no match here: {u}", "r") for u in unmatched] + plan_gap_lines(self._gaps))
             return
         if unmatched:
             self.big.config(text="A wanted stat cannot roll")
             self._put([("These wanted stats cannot roll on this item type at this item level, so the result is "
-                        "impossible:", "r")] + [("  " + u, "") for u in unmatched])
+                        "impossible:", "r")] + [("  " + u, "") for u in unmatched] + plan_gap_lines(self._gaps))
             return
         try:
             need = int(self.vars["pl_need"].get() or 0)
@@ -23664,7 +23869,7 @@ class PlannerTab(ttk.Frame):
         pr = self._prices
         lines = []
         item_lines = [(ln, "r") for ln in plan_weak_lines(job, lambda g: (job.get("labels") or {}).get(g) or g)] + \
-            base_note(job.get("base_name")) + influence_gap(job["ci"], job.get("infl") or ())
+            base_note(job.get("base_name")) + influence_gap(job["ci"], job.get("infl") or ()) + plan_gap_lines(getattr(self, "_gaps", ()))
         if job["use"]["fracture"] and job.get("infl") and not job.get("frac"):
             item_lines.append(("Fracturing Orbs can't be used on influenced items, so there is no route with one.", "m"))
         lines += item_lines

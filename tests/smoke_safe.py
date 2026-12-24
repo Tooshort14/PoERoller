@@ -271,6 +271,18 @@ a.dashboard.tier_picked()
 a.dashboard.refresh_whatif = whatif_real
 check(asked == [m.ODDS_ORIG] and a.map_conditions()["tier"] == m.ODDS_ORIG, f"picking a tier there counts again ({asked})")
 
+# ----- a regex for the game: one that the item regex editor made up to 1.5.0 has (?m) in it, with which the game's search finds nothing
+OLD_RX, NEW_RX = '"(?m)^hellion\'s$" "life"', '"^hellion\'s$" "life"'
+for name, copy in (("Alteration odds", a.safe_craft._copy), ("Search regex", a.library._copy), ("Map regex", a._copy_regex)):
+    copied, rx_real, lib_real, a.lib_regex = [], a.vars["c_regex"].get(), getattr(a, "lib_regex", ""), OLD_RX
+    a.vars["c_regex"].set(OLD_RX)
+    typed_real, a.regex_text.typed = a.regex_text.typed, OLD_RX
+    add_real, a.clipboard_append = a.clipboard_append, copied.append
+    copy()
+    a.clipboard_append, a.regex_text.typed, a.lib_regex = add_real, typed_real, lib_real
+    a.vars["c_regex"].set(rx_real)
+    check(copied == [NEW_RX], f"{name}: copied for the game: {copied}")
+
 # ----- updates: only its own file
 import io
 for names, want in ((("MapChaosRoller.exe", "RollsOfExile1.exe", "RollsOfExile1.exe.sha256"), None),

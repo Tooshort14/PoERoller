@@ -2010,6 +2010,14 @@ for key_, rights_ in (("aug", 4), ("alt", None)):
     g = Swapper(*PROVED_, alt_key=key_)
     end_, n_ = aug_go(g, rx='"maximum life" "fire res"', action="stop")
     check("target hit" in end_ if key_ == "aug" else "maximum Life" in g.lines[g.at] or "target hit" not in end_, f"smart Augmentations, Alt + click is {key_} ({g.done}, {n_}, {end_!r})")
+# a stash regex with a number, ^ or $ stops the run at the item it means: up to 1.5.0 the run rolled past it (seen in the game, 2026-12-24)
+for rx_ in ('"10. to maximum life"', r'"^\+100 to max"', '"to maximum life$"', '"(?m)^virile$"'):
+    g = Swapper(ring_(DEX_), ring_(STR_), ring_(LIFE_), ring_(STR_), ring_(DEX_), ring_(DEX_))
+    end_, n_ = aug_go(g, rx=rx_, action="stop", smart=False)
+    check("target hit" in end_ and g.at == 2 and n_ == {"alt": 2}, f"{rx_} stops at the item ({g.done}, {n_}, {end_!r})")
+g = Swapper(ring_(DEX_), ring_(LIFE_), ring_(STR_), ring_(DEX_))
+end_, n_ = aug_go(g, rx='"11[0-4] to maximum life"', action="stop", smart=False, max=dict.fromkeys(m.CRAFT_COUNT_KEYS, 2))
+check("target hit" not in end_ and n_ == {"alt": 2}, f"... and not at +100 when you want 110 or more ({g.done}, {n_}, {end_!r})")
 # the target has to be on the item still when the run says that it's done
 g = Swapper(ring_(DEX_), ring_(LIFE_, STR_), ring_(STR_), ring_(DEX_), ring_(LIFE_), ring_(LIFE_))
 end_, n_ = aug_go(g, rx='"maximum life"', action="annul", hold=False, smart=False, max=dict.fromkeys(m.CRAFT_COUNT_KEYS, 2))
@@ -2366,6 +2374,21 @@ on_base("Astrolabe Amulet")
 said_ = plan_('"to dexterity"')
 check("all six influences" in said_ and "no Redeemer or Hunter or Warlord mods" in said_ and jobs_[-1]["infl"] == [1, 2, 3, 4, 5, 6]
       and not any("Fracture" in o_["cat"] for o_ in pl._res["opts"]), f"planner: an Astrolabe Amulet has every influence ({said_[:400]})")
+# a number in the regex: a run looks at it, the plan's chance is for any roll of the stat. It has to say so (numbers review 2026-12-24)
+on_base("Ruby Ring", "Rings")
+typed_, sv_lbl, sv_fl = [], pl.parse_lbl.config, a.vars["pl_floors"].get()
+pl.parse_lbl.config = lambda **k: typed_.append(k.get("text", ""))
+for regex_, floors_, want_ in (('"[789]. to maximum life"', {}, "part"), ('"to maximum life"', {}, ""), ('"\\d+ to maximum life"', {}, ""), ('"\\d\\d\\d to maximum life"', {}, "part"),
+                               ('"\\d\\d\\d to maximum life"', {"\\d\\d\\d to maximum life": 1}, ""), ('"to fire res" "7. to maximum life"', {}, "hidden"), ('"7. to maximum life"', {}, "hidden"),
+                               ('"to fire res" "!7. to maximum life"', {}, "avoid")):
+    a.vars["pl_floors"].set(json.dumps(floors_))
+    said_ = plan_(regex_)
+    got_ = "part" if "count every one of the stat" in said_ else "hidden" if "can't look for the number" in said_ else "avoid" if "don't know what" in said_ else ""
+    check(got_ == want_, f"planner, {regex_}, tiers {floors_}: {got_!r}, {said_[:300]!r}")
+    check(want_ != "hidden" or "cannot roll" not in said_ and "can roll" not in said_, f"... and it doesn't call it impossible: {said_[:300]!r}")
+    check(("on some of its rolls only" in typed_[-1], "without the number" in typed_[-1]) == (want_ == "part", want_ == "hidden"), f"planner, {regex_}, under the box: {typed_[-1]!r}")
+a.vars["pl_floors"].set(sv_fl)
+pl.parse_lbl.config = sv_lbl
 m.run_plan, m.planner_prices, m.threading.Thread, pl.after, pl._put, pl._auto_plan_later = sv_
 
 # ----- the same in the odds windows -----
@@ -3538,6 +3561,18 @@ for call_, name_ in ((m.send_chat, "chat"), (m.paste_search, "search")):
     a._clip_watch()
     a.tabs.nametowidget, a.recomb.load_item_text = sv_get, sv_load
     check(not got_ and clip["text"].startswith("Item Class"), f"{name_} key: the item from before isn't loaded again ({got_})")
+# a regex saved from the item regex editor of 1.5.0 or older has (?m) in it, with which the game's search finds nothing: it's copied and pasted without
+OLD_RX, NEW_RX, seen_ = '"(?m)^hellion\'s$" "life"', '"^hellion\'s$" "life"', []
+sv_cp, sv_lib = pc.copy, getattr(a, "lib_regex", "")
+pc.copy = seen_.append
+m.paste_search(OLD_RX)
+pc.copy = sv_cp
+check(seen_[0] == NEW_RX, f"pasted into the game's search: {seen_}")
+a.lib_regex, copied_ = OLD_RX, []
+sv_add, a.clipboard_append = a.clipboard_append, copied_.append
+a.library._copy()
+a.clipboard_append, a.lib_regex = sv_add, sv_lib
+check(copied_ == [NEW_RX], f"copied from the Search regex page: {copied_}")
 st_.after, m.ST.filled_cells, pg.moveTo, m.game_in_focus = sv_stash[:4]
 for k_, v_ in sv_stash[4].items():
     a.vars[k_].set(v_)
@@ -3606,6 +3641,73 @@ for moved_ in (False, True):
     a.tracker_switch()
     check(a.tracker.inside is not moved_, f"Track maps off and on in a map, left it meanwhile: {moved_} ({a.tracker.inside})")
 a.tracker.inside, a.tracker.entered = True, a.tracker.clock()
+# the update (tried with the released files, 2026-12-24): it asked "Close ...?" in the middle, and after "No" the status, the Start key and Pause were
+# dead; its helper showed a black window; and in a folder with an umlaut or a bracket in its name it couldn't work at all
+popen_, asked_, gone_, later_ = [], [], [], []
+up_dir = os.path.join(tempfile.mkdtemp(), "M\u00fcller (x86) & Co")
+os.makedirs(up_dir)
+new_exe, old_exe = os.path.join(up_dir, m.EXE_NAME + ".update.exe"), os.path.join(up_dir, m.EXE_NAME + ".exe")
+sv_up = m.subprocess.Popen, m.messagebox.askyesno, a.destroy, a.after, a.craft.worker, a.update_btn.config, m.launch_swap, a.update_label.config
+m.subprocess.Popen = lambda *x, **k: popen_.append((x, k))
+m.launch_swap(new_exe, old_exe)
+(cmd_,), how_ = popen_[0]
+bat_ = os.path.join(up_dir, m.EXE_NAME + "_update.bat")
+text_ = open(bat_, "rb").read()
+check(how_["creationflags"] == 0x08000000, f"no black window during the update (DETACHED_PROCESS would bring it back): {how_['creationflags']:#x}")
+check(cmd_ == f"cmd /d /c .\\{m.EXE_NAME}_update.bat" and how_["cwd"] == up_dir, f"the helper is started from its folder, whatever that is called: {cmd_}, {how_['cwd']}")
+check(text_.isascii() and [how_["env"][k_] for k_ in ("ROE_NEW", "ROE_OLD")] == [os.path.basename(x_) for x_ in (new_exe, old_exe)], "... and gets bare file names")
+net_ = "\\\\server\\games"
+m.open = lambda *x, **k: io.StringIO()
+sv_path, m.os.path = m.os.path, __import__("ntpath")
+m.launch_swap(net_ + "\\a.update.exe", net_ + "\\a.exe")
+m.os.path = sv_path
+del m.open
+(cmd_,), net_how = popen_[1]
+check(cmd_ == f'cmd /d /s /c ""{net_}\\{m.EXE_NAME}_update.bat""' and net_how["cwd"] is None and net_how["env"]["ROE_OLD"] == net_ + "\\a.exe", f"a network folder gets whole paths: {cmd_}")
+check(not [k_ for k_ in how_["env"] if k_.startswith(("_PYI", "_MEI"))], "the new program doesn't get the old one's unpacked files")
+after_ = text_.decode().replace("\r", "").split("\n)\n")
+check("goto retry" in after_[0] and after_[1].startswith('start "" "%ROE_OLD%"') and "exit" not in text_.decode(), f"when the file can't be replaced, the old version opens again ({after_})")
+labels_, btn_ = [], []
+m.messagebox.askyesno = lambda *x, **k: asked_.append(x) or False
+a.destroy, a.after = lambda: gone_.append(1), lambda ms, call=None, *x: later_.append(getattr(call, "__name__", ""))
+a.update_btn.config, a.update_label.config = lambda **k: btn_.append(k), lambda **k: labels_.append(k.get("text", ""))
+swaps_ = []
+m.launch_swap = lambda *x: swaps_.append(x)
+a.vars["confirm_close"].set(True)
+# a run was started while it was downloading: it waits, everything goes on working, and "Restart now" does the rest
+a.craft.worker = type("Alive", (), {"is_alive": lambda s_: True, "join": lambda s_, t=None: None})()
+a.q.put(("update_ready", new_exe, old_exe))
+a._poll()
+check(not gone_ and not swaps_ and not asked_ and later_ == ["_poll"], f"an update during a run waits ({gone_}, {swaps_}, {asked_}, {later_})")
+check(btn_ and btn_[-1].get("text") == "Restart now" and btn_[-1].get("state") == "normal" and "Restart now" in labels_[-1], f"... with a button for later ({btn_}, {labels_})")
+btn_[-1]["command"]()
+check(not gone_ and not swaps_, "... which doesn't end the run either")
+a.craft.worker = None
+btn_[-1]["command"]()
+check(gone_ == [1] and swaps_ == [(new_exe, old_exe)] and not asked_, f"after the run it installs without a question ({gone_}, {swaps_}, {asked_})")
+gone_.clear(), swaps_.clear(), later_.clear()
+a.q.put(("update_ready", new_exe, old_exe))
+a._poll()
+check(gone_ == [1] and swaps_ == [(new_exe, old_exe)] and not asked_ and not later_, f"without a run it installs right away ({gone_}, {swaps_}, {asked_}, {later_})")
+# the helper can't be started: it says so and goes on
+gone_.clear(), later_.clear()
+m.launch_swap = lambda *x: 1 / 0
+a.q.put(("update_ready", new_exe, old_exe))
+a._poll()
+check(not gone_ and later_ == ["_poll"] and "Update failed" in labels_[-1] and btn_[-1].get("text") == "Manual download", f"a helper that can't start ({gone_}, {later_}, {labels_[-1]!r})")
+# closing the window yourself still asks
+a._close()
+check(len(asked_) == 1 and not gone_, f"the X still asks ({asked_}, {gone_})")
+m.subprocess.Popen, m.messagebox.askyesno, a.destroy, a.after, a.craft.worker, a.update_btn.config, m.launch_swap, a.update_label.config = sv_up
+a.vars["confirm_close"].set(False)
+# every kind of button has dark colours for the moment the mouse is on it: "Find" had none and turned white, with white text on it
+sv_style, looks_ = ttk.Style, {}
+ttk.Style = type("Style", (W,), {"map": lambda s_, name, **k: looks_.setdefault(name, {}).update(k)})
+a._build_style()
+ttk.Style = sv_style
+for kind_ in ("TButton", "TMenubutton"):
+    lit_ = dict((x_[:-1], x_[-1]) for x_ in looks_.get(kind_, {}).get("background", []))
+    check(lit_.get(("active",)) == m.BORDER, f"{kind_} under the mouse: {lit_}")
 a._close()
 check([(r_["area"], r_["seed"]) for r_ in m.CL.history(m.DATA_DIR)][-1:] == [("MapWorldsGorge", "7")], f"closing the roller keeps the map you were in ({m.CL.history(m.DATA_DIR)})")
 print(ok, "checks passed")

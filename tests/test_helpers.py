@@ -168,4 +168,182 @@ for cls_, en_ in [(c, "") for c in ("Boots", "Rings", "Wands", "Jewels", "Body A
         if m.craft_loose(m.craft_regex(rows_, key_, 2)[0], cls_):
             wrong_.append((cls_, m.craft_regex(rows_, key_, 2)[0]))
 check(stale_ > 50 and not missed_ and not wrong_, f"old regexes with such a piece: {stale_} of them, missed {missed_[:3]}, new ones named too: {wrong_[:3]}")
+
+# a player's regex means the same as in the game's stash search (tried in the game, 2026-12-24): ^ and $ are the start and end of any
+# line, and the ranges that Ctrl+Alt+C puts behind the numbers aren't there. The runs rolled past such items before
+RARE_ = ("Item Class: Rings\r\nRarity: Rare\r\nDread Turn\r\nTwo-Stone Ring\r\n--------\r\nItem Level: 84\r\n--------\r\n"
+         "{ Implicit Modifier \u2014 Elemental, Fire, Cold, Resistance }\r\n+16(12-16)% to Fire and Cold Resistances (implicit)\r\n--------\r\n"
+         "{ Prefix Modifier \"Virile\" (Tier: 3) \u2014 Life }\r\n+75(70-79) to maximum Life\r\n"
+         "{ Prefix Modifier \"Annealed\" (Tier: 5) \u2014 Damage, Physical, Attack }\r\nAdds 4(3-4) to 7(6-7) Physical Damage to Attacks\r\n"
+         "{ Suffix Modifier \"of the Volcano\" (Tier: 3) \u2014 Elemental, Fire, Resistance }\r\n+38(36-41)% to Fire Resistance\r\n"
+         "{ Suffix Modifier \"of Leeching\" (Tier: 1) }\r\n-9(-10--8)% to Damage taken, 0.35(0.3-0.4)% of it leeched\r\n")
+PLAIN_ = re.sub(r"(?m)^\{.*\r\n", "", re.sub(r"(?<=\d)\([^)]*\)", "", RARE_))         # the same ring with Ctrl+C
+for rx_, want_ in (('"7. to maximum life"', True), ('"8. to maximum life"', False), ('"79.*maximum life"', False), (r'"\+75 to max"', True), ('"adds 4 to 7 phys"', True),
+                   ('"3[6-9]% to fire res"', True), ('"0.35% of it"', True), ('"-9% to damage"', True), ('"!7. to maximum life"', False), ('"!79.*maximum life"', True),
+                   (r'"^\+75"', True), ('"^adds 4"', True), ('"^damage"', False), ('"to fire resistance$"', True), ('"to attacks$"', True), ('"physical$"', False),
+                   (r'"^\+38% to fire resistance$"', True), ('"life.*fire"', False), ('"!^adds"', False)):
+    for copy_, text_ in (("Ctrl+Alt+C", RARE_), ("Ctrl+C", PLAIN_)):
+        for page_, prep_ in (("map", True), ("crafting", m.craft_match_text)):
+            got_ = m.terms_match(m.parse_terms(rx_, prep_)[0], text_)
+            check(bool(got_) == want_, f"{rx_} on the {page_} page, {copy_}: {got_}")
+# a regex made for the detailed copy asks for the range itself, and still finds it
+for rx_, want_ in ((r'"\(70-79\) to maximum life"', True), (r'"7.\(\d+-\d+\) to max"', True), ('"7..70-79. to max"', True), (r'"\(80-89\) to maximum life"', False),
+                   (r'"!\(70-79\) to maximum life"', False), ('"[(]70"', True), (r'"79\) to maximum life"', True), ('"-79. to maximum life"', True), ('"70-"', True),
+                   (r'"89\) to maximum life"', False)):
+    check(bool(m.terms_match(m.parse_terms(rx_, m.craft_match_text)[0], RARE_)) == want_, f"{rx_}: a regex with the range in it")
+for text_, want_ in (("Kaom(Kaom-Akoya) leads 12345(10000-18000)", "Kaom leads 12345"), ("Map (Tier 16)", "Map (Tier 16)"), ("+5% (augmented)", "+5% (augmented)"),
+                     ("58(0-60)", "58"), ("(30-40)% chance", "(30-40)% chance")):
+    check(m.without_ranges(text_) == want_, f"ranges taken out of {text_!r}: {m.without_ranges(text_)!r}")
+check(m.wanted_counts(RARE_, [r"^\+75 to maximum life$", "^adds 4 to 7 "]) == (2, 0), f"wanted prefixes with ^ and numbers: {m.wanted_counts(RARE_, ['^.75 to maximum life$', '^adds 4 to 7 '])}")
+# the odds take the same regex for the same stats: a hybrid's lines are lines of their own
+class Pool_:
+    n, entries = 3, [("a",), ("b",), ("c",)]
+labs_ = ["+(20-30) to Armour / +(10-20) to maximum Life", "+(70-79) to maximum Life", "(30-40)% chance"]
+for rx_, want_ in (('"life$"', [["a", "b"]]), (r'"^\+.. to maximum life"', [["a", "b"]]), ('"armour$"', [["a"]]), ('"to armour.*to maximum life"', [["a"]]), ('"^chance"', [])):
+    got_ = m.plan_wants(rx_, Pool_, lambda i: labs_[i])[0]
+    check(got_ == want_, f"odds of {rx_}: {got_}")
+
+# the planner's own words for a modifier with two lines go to the crafting pages too (linked pages): a run could never stop on them
+HYBRID_ = ("Item Class: Body Armours\nRarity: Rare\nx\nPlate Vest\n--------\nItem Level: 84\n--------\n{ Prefix Modifier \"Urchin's\" (Tier: 3) }\n"
+           "+25(20-30) to Armour\n+15(10-20) to maximum Life\n")
+APART_ = ("Item Class: Body Armours\nRarity: Rare\nx\nPlate Vest\n--------\nItem Level: 84\n--------\n{ Prefix Modifier \"Layered\" (Tier: 3) }\n"
+          "+25(20-30) to Armour\n{ Prefix Modifier \"Virile\" (Tier: 3) }\n+75(70-79) to maximum Life\n")
+both_ = m.plan_terms_from_labels([labs_[0]])
+check(m.plan_wants(both_, Pool_, lambda i: labs_[i])[0] == [["a"]], f"the plan finds the two-line modifier by {both_}")
+check([bool(m.terms_match(m.parse_terms(both_, m.craft_match_text)[0], x_)) for x_ in (HYBRID_, APART_)] == [True, False], f"a run stops on it with {both_}, and not on two modifiers")
+
+# the plan says where its odds count more than a run stops on, or less: every roll of every tier is compared (numbers review 2026-12-24)
+class Lab_:
+    """Labels with the rolls of each tier, as the planner has them: life T1 to T3, movement speed T1 and T2, a notable."""
+    tiers = {0: [(1, ["Rotund"], "+(100-114) to maximum Life"), (2, ["Virile"], "+(70-99) to maximum Life"), (3, ["Hale"], "+(20-69) to maximum Life")],
+             1: [(1, ["Hellion's"], "35% increased Movement Speed"), (2, ["Gazelle's"], "30% increased Movement Speed")],
+             2: [(1, [], "1 Added Passive Skill is Exposure Therapy")]}
+    def __call__(self, i): return self.tiers[i][0][2]
+    def extra(self, i): return [x for _t, n, text in self.tiers[i] for x in (*n, text)]
+    def rolls(self, i): return self.tiers[i]
+for rx_, floor_, want_ in (('"to maximum life"', {}, []), ('"[789]. to maximum life"', {}, ["part"]), (r'"\d\d\d to maximum life"', {}, ["part"]), (r'"\d+ to maximum life"', {}, []),
+                           ('"1.. to maximum life"', {"a": {1}}, []), ('"[09]. to maximum life"', {"a": {2}}, ["part"]), ('"7. to maximum life"', {}, ["hidden"]), ('"30% increased movement"', {}, ["part"]),
+                           ('"movement speed"', {}, []), ('"1 added passive skill is exposure"', {}, []), ('"^virile$"', {}, ["part"]), ('"rotund|virile"', {"a": {1, 2}}, []),
+                           ('"85 to maximum life"', {}, ["hidden"]), ('"!85 to maximum life"', {}, ["avoid"]), ('"!to maximum life"', {}, []), ('"cold res"', {}, []),
+                           ('"maximum.{0,3}life"', {}, []), ('"to maximum life" "85 to max"', {}, ["hidden"])):
+    got_ = [k_ for _r, k_ in m.plan_gaps(rx_, Pool_, Lab_(), floor_)]
+    check(got_ == want_, f"odds and run on {rx_}, tiers {floor_}: {got_}")
+check(m.tier_rolls("+(3-5) to A / (0.2-0.4)% B") == ["+3 to A / 0.2% B", "+4 to A / 0.3% B", "+5 to A / 0.4% B"], f"the rolls of a tier: {m.tier_rolls('+(3-5) to A / (0.2-0.4)% B')}")
+check(m.tier_rolls("(-10--8)% x") == ["-10% x", "-9% x", "-8% x"] and m.tier_rolls("no number") == ["no number"] and len(m.tier_rolls("(1-9000) y")) <= 201, "... also negative, none, and many")
+
+# what the item regex editor makes also works in the game's search, which finds nothing with (?m) in it (tried there 2026-12-24)
+pinned_ = 0
+for cls_, rows_ in m.craft_data()[0].items():
+    for r in rows_:
+        made_ = m.craft_regex(rows_, {m.craft_row_key(r): "want"}, 2)[0]
+        pinned_ += "$" in made_
+        check("(?" not in made_, f"{cls_}: {made_}")
+check(pinned_ > 0, f"regexes pinned to a line: {pinned_}")
+OLD_RX = '"(?m)^hellion\'s$|life" "!(?m)^of ice$"'
+check(m.game_regex(OLD_RX) == '"^hellion\'s$|life" "!^of ice$"' and m.game_regex("") == "", f"an older one is copied without it: {m.game_regex(OLD_RX)}")
+check(m.terms_match(m.parse_terms('"(?m)^virile$"', m.craft_match_text)[0], RARE_), "an older one still works in the app")
+import tempfile
+sv_f, m.CRAFT_RESULTS_FILE = m.CRAFT_RESULTS_FILE, os.path.join(tempfile.mkdtemp(), "r.jsonl")
+def before_(key, tries, hits):               # a line as 1.5.0 wrote it
+    with open(m.CRAFT_RESULTS_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"tab": "alt", "key": key, "made": "", "tries": tries, "hits": hits, "t": "2026-12-01 10:00"}) + "\n")
+before_('"(?m)^virile$"', 30, 1)
+m.results_add("alt", '"^virile$"', 20, 2)
+check(m.results_get("alt", '"^virile$"') == (50, 3) and m.results_get("alt", '"(?m)^virile$"') == (50, 3), f"your own results count for both: {m.results_get('alt', chr(34) + '^virile$' + chr(34))}")
+# up to 1.5.0 a run rolled past hits when the regex had a number, ^ or $ in it: those tries say nothing about it. The file stays as it is
+for key_ in ('"7. to maximum life"', '"^adds"', '"to fire resistance$"|at least 1', r'"\d+ to maximum life"', r'"\+.. to maximum life"'):
+    before_(key_, 400, 0)
+    m.results_add("alt", key_, 50, 5)
+    check(m.results_get("alt", key_) == (50, 5), f"your own results for {key_}: {m.results_get('alt', key_)}")
+before_('"life" "fire res"|at least 1', 40, 2)
+check(m.results_get("alt", '"life" "fire res"|at least 1') == (40, 2) and m.results_get("alt", '"^virile$"') == (50, 3), "results of all other regexes count as before")
+MIXED_ = '"(?m)^virile$" "life$"'
+before_(MIXED_, 30, 0)
+check(m.results_get("alt", MIXED_) == (0, 0), "a regex with one such term too")
+check(sum(1 for _l in open(m.CRAFT_RESULTS_FILE, encoding="utf-8")) == 14, "nothing is taken out of the file")
+m.CRAFT_RESULTS_FILE = sv_f
+
+# "Find" next to every Pick: 1.5.0 found an orb it had just learned in 8 of 18 tries, because the place has to fit to the pixel
+import random, time
+from PIL import Image, ImageDraw, ImageEnhance
+CELL, GAME_ = 74, (3440, 1440)
+
+
+def orb_(seed, shift=0):
+    """A pretend orb for a cell of 74 by 74 pixels, drawn at four times the size. shift: the same shape in other colours."""
+    rnd, big = random.Random(seed), Image.new("RGB", (CELL * 4, CELL * 4), (4, 5, 22))
+    d, base = ImageDraw.Draw(big), [rnd.randrange(60, 230) for _ in range(3)]
+    base = base[shift:] + base[:shift]
+    d.ellipse((50, 50, 250, 250), fill=tuple(base))
+    for _ in range(26):
+        x, y, r = rnd.randrange(60, 230), rnd.randrange(60, 230), rnd.randrange(8, 40)
+        col = tuple(max(0, min(255, c + rnd.randrange(-90, 90))) for c in base)
+        if rnd.random() < 0.5:
+            d.ellipse((x - r, y - r, x + r // 2, y + r), fill=col)
+        else:
+            d.polygon([(x, y), (x + r, y + r // 3), (x - r // 2, y + r)], fill=col)
+    for _ in range(300):                      # engravings and glints a pixel or two wide, as on the real ones: they are what gets lost
+        x, y = rnd.randrange(56, 240), rnd.randrange(56, 240)
+        up = rnd.choice((-1, 1)) * rnd.randrange(60, 150)
+        d.line((x, y, x + rnd.randrange(-14, 15), y + rnd.randrange(-14, 15)), fill=tuple(max(0, min(255, c + up)) for c in base), width=rnd.randrange(4, 9))
+    return big
+
+
+def tab_(orbs, counts, size=1.0, dx=0, dy=0, light=None):
+    """The game's window with the orbs in rows of eight in the stash. Returns the picture and the middle of each orb."""
+    pic, at = Image.new("RGB", GAME_, (18, 26, 27)), []
+    grain = random.Random(1)
+    for _ in range(4000):
+        x, y = grain.randrange(1000), grain.randrange(100, 1100)
+        pic.paste((grain.randrange(10, 50),) * 3, (x, y, x + grain.randrange(2, 30), y + 2))
+    n = round(CELL * size)
+    for i, (o, c) in enumerate(zip(orbs, counts)):
+        x, y = 70 + dx + (i % 8) * (n + 8), 200 + dy + (i // 8) * (n + 14)
+        cell = o.copy()
+        ImageDraw.Draw(cell).text((14, 0), str(c), fill="white", font_size=76, stroke_width=6, stroke_fill="black")
+        cell = cell.resize((n, n), Image.LANCZOS)
+        pic.paste(ImageEnhance.Brightness(cell).enhance(1.25) if light == i else cell, (x, y))
+        at.append((x + n // 2, y + n // 2))
+    return pic, at
+
+
+def find_(orbs, i, before, after, area="stash", **now):
+    """Learn orb i from one picture, find it in the next."""
+    pic, at = tab_(orbs, before)
+    pic.crop((at[i][0] - 20, at[i][1] - 20, at[i][0] + 20, at[i][1] + 20)).save(ICON_)
+    shot, at = tab_(orbs, after, **now)
+    if area == "inventory":
+        shot.paste(shot.crop((0, 115, 1000, 1100)), (2430, 700))
+        at = [(x + 2430, y + 585) for x, y in at]
+    pg.screenshot = lambda region=None: shot.crop((region[0], region[1], region[0] + region[2], region[1] + region[3]))
+    return m.find_icons("c_alt_x", area), at
+
+
+ICON_ = os.path.join(tempfile.mkdtemp(), "c_alt.png")
+sv_icon, sv_rect, m._icon_file, m._game_rect = m._icon_file, m._game_rect, lambda xk: ICON_, lambda: (0, 0, *GAME_)
+ORBS_ = [orb_(s_) for s_ in range(1, 9)] + [orb_(3, 1), orb_(5, 2)]             # the last two: the shape of another in other colours
+OLD_N, NEW_N = [220, 34, 126, 43, 5, 96, 18, 285, 64, 7], [212, 33, 9, 143, 4, 100, 1, 77, 65, 11]
+near_ = lambda got, want, by=3: len(got) == len(want) and all(abs(g[0] - w_[0]) <= by and abs(g[1] - w_[1]) <= by for g, w_ in zip(got, want))
+t0_ = time.time()
+for i in range(len(ORBS_)):
+    got_, at_ = find_(ORBS_, i, OLD_N, NEW_N, dx=i % 4, dy=(i * 2) % 3)
+    check(near_(got_, [at_[i]]), f"Find in stash, orb {i}, moved by {i % 4} and {(i * 2) % 3} pixels: {got_}, it's at {at_[i]}")
+each_ = (time.time() - t0_) / len(ORBS_)
+for i, size_ in ((0, 0.87), (4, 0.87), (6, 0.95), (2, 1.15), (7, 0.75), (3, 1.05)):
+    got_, at_ = find_(ORBS_, i, OLD_N, NEW_N, size=size_, dx=1)
+    check(near_(got_, [at_[i]], 4), f"Find with the orbs drawn at {size_} of the size: {got_}, it's at {at_[i]}")
+got_, at_ = find_(ORBS_, 1, OLD_N, NEW_N, light=1)
+check(near_(got_, [at_[1]]), f"Find with the mouse on the orb, which lights it up: {got_}")
+got_, at_ = find_(ORBS_[:3] + [ORBS_[1]] + ORBS_[4:], 1, OLD_N, NEW_N)
+check(near_(got_, [at_[1], at_[3]]), f"Find with two stacks: {got_}, they're at {at_[1]} and {at_[3]}")
+got_, at_ = find_(ORBS_, 5, OLD_N, NEW_N, area="inventory", dx=2)
+check(near_(got_, [at_[5]]), f"Find in the inventory: {got_}, it's at {at_[5]}")
+for i in (0, 2, 4):                          # not there: nothing, never another orb
+    pic, at_ = tab_(ORBS_, OLD_N)
+    pic.crop((at_[i][0] - 20, at_[i][1] - 20, at_[i][0] + 20, at_[i][1] + 20)).save(ICON_)
+    shot_ = tab_([o for k, o in enumerate(ORBS_) if k != i], NEW_N[:-1], dx=1)[0]
+    pg.screenshot = lambda region=None: shot_.crop((region[0], region[1], region[0] + region[2], region[1] + region[3]))
+    check(m.find_icons("c_alt_x", "stash") == [], f"Find for an orb that isn't there: {m.find_icons('c_alt_x', 'stash')}")
+check(each_ < 4, f"Find takes {each_:.1f} s")
+m._icon_file, m._game_rect = sv_icon, sv_rect
 print("ALL PASSED")
