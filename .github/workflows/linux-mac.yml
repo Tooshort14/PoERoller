@@ -1,17 +1,12 @@
 name: Linux and Mac
 
-# Builds and tries the versions for Linux and macOS. Only on the branch linux-mac: nothing here touches the program for Windows or its
-# release. Files are kept with the run for testing. A page for players is made only by hand ("Run workflow" with publish ticked): it is a
-# pre-release with a tag of its own, and the updater for Windows asks for the latest release, which a pre-release never is.
+# Builds and tries the versions for Linux and macOS. Only on the branch linux-mac: nothing here touches main, the program for Windows or its
+# release. A page for players is made only when a tag linux-mac-v<version> is pushed, and that needs the owner's yes. It is a pre-release,
+# and the updater for Windows asks for the latest release, which a pre-release never is.
 on:
   push:
     branches: [linux-mac]
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Make the download page for players
-        type: boolean
-        default: false
+    tags: ['linux-mac-v*']
 
 permissions:
   contents: read
@@ -51,7 +46,6 @@ jobs:
           docker run --rm -v "$PWD":/w -w /w archlinux:latest sh -c "pacman -Syu --noconfirm --needed python xorg-server-xvfb openbox imagemagick >/dev/null 2>&1; python3 tools/try_build.py pictures/arch --log" || bad=1
           exit $bad
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: ${{ matrix.os }}
           path: |
@@ -75,7 +69,7 @@ jobs:
 
   publish:
     needs: [build, windows]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/linux-mac-v') && needs.windows.result == 'success' }}      # also when GitHub had no Mac free
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -87,13 +81,17 @@ jobs:
           pattern: '{ubuntu-22.04,macos-15,macos-15-intel}'
           merge-multiple: true
       - id: ver
-        run: echo "v=$(grep -oP '^APP_VERSION = "\K[^"]+' chaos_map_ui.py)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(grep -oP '^APP_VERSION = "\K[^"]+' chaos_map_ui.py)
+          [ "$GITHUB_REF_NAME" = "linux-mac-v$v" ] || { echo "The tag has to be linux-mac-v$v"; exit 1; }
+          ls got/dist/RollsOfExile1-Linux.tar.gz got/dist/RollsOfExile1-Safe-Linux.tar.gz
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "for=$(sh tools/linux_mac_page.sh got/dist)" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: linux-mac-v${{ steps.ver.outputs.v }}
-          name: Rolls of Exile 1 v${{ steps.ver.outputs.v }} for Linux and Mac (test version)
-          target_commitish: ${{ github.sha }}
-          body_path: tools/linux_mac_page.md
+          tag_name: ${{ github.ref_name }}
+          name: Rolls of Exile 1 v${{ steps.ver.outputs.v }} for ${{ steps.ver.outputs.for }} (test version)
+          body_path: page.md
           prerelease: true
           make_latest: false
           fail_on_unmatched_files: true

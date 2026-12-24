@@ -660,7 +660,8 @@ def install(g):
     if safe:                                           # pop-ups open next to the mouse
         type(g["pyautogui"]).position, type(g["pyautogui"]).size = lambda self: m.mouse(), lambda self: m.size()
     else:
-        guard(g, m)
+        import poe1_full
+        poe1_full.guard(g, m)
 
     # ---------- the clipboard
     if LINUX:
@@ -740,78 +741,3 @@ def install(g):
         App._show_update = show_update
     g["WHATS_NEW"] = NEWS_SAFE if safe else NEWS_FULL
     g["WHATS_NEW_ID"] = "1.5.0-" + SYSTEM.lower()
-
-
-class Held:
-    """macOS wants to be told with every click and key which of Shift, Ctrl and Alt are down; pyautogui doesn't say it, and a Shift + click
-    can arrive as a plain one. osx: pyautogui's part for macOS, quartz: Apple's events."""
-    FLAGS = {"shift": 0x20000, "shiftleft": 0x20000, "shiftright": 0x20000, "ctrl": 0x40000, "ctrlleft": 0x40000, "ctrlright": 0x40000,
-             "alt": 0x80000, "altleft": 0x80000, "altright": 0x80000, "option": 0x80000, "command": 0x100000}
-
-    def __init__(self, osx, quartz):
-        self.osx, self.q, self.down = osx, quartz, {}
-        osx._keyDown, osx._keyUp = lambda key: self.key(key, True), lambda key: self.key(key, False)
-        osx._sendMouseEvent = lambda kind, x, y, button: self.post(quartz.CGEventCreateMouseEvent(None, kind, (x, y), button))
-
-    def post(self, event):
-        flags = 0
-        for f in list(self.down.values()):
-            flags |= f
-        self.q.CGEventSetFlags(event, flags)
-        self.q.CGEventPost(self.q.kCGHIDEventTap, event)
-
-    def key(self, key, down):
-        code = self.osx.keyboardMapping.get(key)
-        if code is None:
-            return
-        if key in self.FLAGS:
-            self.down.pop(key, None)
-            if down:
-                self.down[key] = self.FLAGS[key]
-        self.post(self.q.CGEventCreateKeyboardEvent(None, code, down))
-        time.sleep(0.01)
-
-
-def guard(g, m):
-    """The full version: every click and key first asks whether the game is in front, and Start asks whether the system plays along."""
-    ag, Covered, DRY = g["pyautogui"], g["Covered"], g["DRY"]
-    if MAC:
-        import Quartz
-        Held(ag.platformModule, Quartz)
-    away = "Path of Exile isn't the window in front, so nothing was clicked or typed."
-
-    def asks(fn):
-        def go(*a, **k):
-            if m.in_front() is not True:
-                raise Covered(away)
-            return fn(*a, **k)
-        return go
-
-    def asks_click(fn):
-        def go(*a, **k):
-            if not DRY["on"] and m.in_front() is not True:
-                raise Covered(away)
-            return fn(*a, **k)
-        return go
-    ag.click = asks_click(ag.click)
-    for n in ("keyDown", "press", "write", "typewrite", "hotkey", "mouseDown", "rightClick", "doubleClick"):
-        if hasattr(ag, n):
-            setattr(ag, n, asks(getattr(ag, n)))
-
-    import poe1_screen
-    ag.screenshot = lambda region=None: poe1_screen.picture(m, region)
-    box = g["messagebox"]
-
-    def starts(fn):
-        def go(self, *a, **k):
-            why = m.why_not()
-            if why:
-                box.showinfo("Can't start", why)
-                return False
-            return fn(self, *a, **k)
-        return go
-    for cls in ("App", "CraftTab", "HortiTab", "EssenceTab"):
-        g[cls].start = starts(g[cls].start)
-    g["StashTab"]._work = starts(g["StashTab"]._work)
-    # a player tries it dry first, one plain click for each orb: the ways that hold Shift or Alt were only measured on Windows
-    g["DEFAULTS"].update(dry_run=True, hold_orb=False, hold_alt=False, focus_guard=True)

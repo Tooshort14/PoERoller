@@ -5,6 +5,7 @@ import io
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import tarfile
@@ -43,13 +44,13 @@ import build_exe
 import build_linux_mac as build
 for edition in ("full", "safe"):
     call = build_exe.command(edition, "src", "dist")
-    check({"poe1_system", "poe1_screen"} <= {call[i + 1] for i, x in enumerate(call) if x == "--exclude-module"}, f"the {edition} download for Windows doesn't have the files in it")
+    check({"poe1_system", "poe1_full"} <= {call[i + 1] for i, x in enumerate(call) if x == "--exclude-module"}, f"the {edition} download for Windows doesn't have the files in it")
     check(not any("fonts" in x for x in call), "nor the fonts")
     for mac in (False, True):
         call = build.command(edition, "src", "dist", mac)
         left_out = {call[i + 1] for i, x in enumerate(call) if x == "--exclude-module"}
         check("poe1_system" not in left_out and any("fonts" in x for x in call), "the others do")
-        check(set(build_exe.CLICKS) | {"poe1_screen"} == left_out if edition == "safe" else not left_out, f"only Safe goes without what clicks and what looks at the screen ({left_out})")
+        check(set(build_exe.CLICKS) | {"poe1_full"} == left_out if edition == "safe" else not left_out, f"only Safe goes without what clicks and what looks at the screen ({left_out})")
 text = build.other_fonts('font=("Segoe UI Semibold", 10), font=("Segoe UI", 9), ("Consolas", 9)', "Menlo")
 check(text == 'font=("Selawik Semibold", 10), font=("Selawik", 9), ("Menlo", 9)', f"the copy that is built gets the fonts that come with it: {text}")
 check(not [w for w in ("Segoe", "Consolas") if f'"{w}' in build.other_fonts(source, "Menlo")], "everywhere")
@@ -64,9 +65,15 @@ else:
              if isinstance(n, ast.Constant) and isinstance(n.value, str) for c in n.value if 0x7E < ord(c) < 0xE000 and c.isprintable()}
     check(len(signs) > 30 and not {c for c in signs if ord(c) not in have}, f"signs without a font: {sorted(c for c in signs if ord(c) not in have)}")
 workflow = open(os.path.join(ROOT, ".github", "workflows", "linux-mac.yml"), encoding="utf-8").read()
-check("branches: [linux-mac]" in workflow and "main" not in workflow.split("jobs:")[0].replace("# ", ""), "the build for Linux and macOS doesn't run on what players on Windows get")
+triggers = re.sub(r"#.*", "", workflow.split("permissions:")[0])
+check("branches: [linux-mac]" in triggers and "tags: ['linux-mac-v*']" in triggers and "main" not in triggers and "dispatch" not in triggers,
+      f"the build for Linux and macOS doesn't run on what players on Windows get: {triggers}")
+check("startsWith(github.ref, 'refs/tags/linux-mac-v')" in workflow.split("publish:")[1].split("runs-on")[0], "a page for players needs its own tag")
+windows_flow = open(os.path.join(ROOT, ".github", "workflows", "build-exe.yml"), encoding="utf-8").read()
+check("tags:" not in windows_flow and "branches: [main, master]" in windows_flow, "and that tag starts nothing for Windows")
 check("prerelease: true" in workflow and "make_latest: false" in workflow and "make_latest: true" not in workflow, "its page is a pre-release: the updater for Windows only sees the latest release")
 
+import poe1_full
 import poe1_system as S
 
 # =====================================================================
@@ -103,7 +110,7 @@ def full_version():
         g[n] = type(n, (), {"start": lambda self, n=n: started.append(n)})
     g["StashTab"] = type("StashTab", (), {"_work": lambda self, note, loop, tell="": started.append("StashTab")})
     screen = Screen()
-    S.guard(g, screen)
+    poe1_full.guard(g, screen)
     return g, screen, did, said, started
 
 
@@ -145,7 +152,7 @@ sent = []
 quartz = types.SimpleNamespace(kCGHIDEventTap=0, CGEventCreateMouseEvent=lambda src, kind, at, button: {"what": kind, "at": at}, CGEventCreateKeyboardEvent=lambda src, code, down: {"what": (code, down)},
                                CGEventSetFlags=lambda e, f: e.update(flags=f), CGEventPost=lambda tap, e: sent.append((e["what"], e["flags"])))
 osx = types.SimpleNamespace(keyboardMapping={"ctrl": 59, "alt": 58, "shift": 56, "c": 8, "nothing": None})
-S.Held(osx, quartz)
+poe1_full.Held(osx, quartz)
 for k in ("ctrl", "alt", "c"):
     osx._keyDown(k)
 for k in ("c", "alt", "ctrl"):
@@ -362,14 +369,13 @@ said = lambda: json.load(open(notes, encoding="utf-8"))
 check(until(lambda: os.path.exists(notes) and x.is_open(), 40), "the game is open")
 front_game()
 check(x.in_front() is True, "and in front")
-import poe1_screen
 gx, gy = said()["at"]
 g_rect = x.rect()
 check(g_rect[0] in (gx, gx - 1) and gy - 40 <= g_rect[1] <= gy and g_rect[2] == 900 and 700 <= g_rect[3] <= 740, f"where it is: {g_rect}, {gx, gy}")
 near = lambda a, b: all(abs(i - k) < 25 for i, k in zip(a, b))
-if S.LINUX or near(poe1_screen.picture(x, (gx + 100, gy + 100, 1, 1)).getpixel((0, 0)), (16, 32, 48)):      # a Mac needs one more permission for this
-    until(lambda: poe1_screen.picture(x, (gx + 5, gy + 5, 1, 1)).getpixel((0, 0)) == (16, 32, 48), 3)
-    pic = poe1_screen.picture(x, (gx + 190, gy + 290, 20, 20))
+if S.LINUX or near(poe1_full.picture(x, (gx + 100, gy + 100, 1, 1)).getpixel((0, 0)), (16, 32, 48)):      # a Mac needs one more permission for this
+    until(lambda: poe1_full.picture(x, (gx + 5, gy + 5, 1, 1)).getpixel((0, 0)) == (16, 32, 48), 3)
+    pic = poe1_full.picture(x, (gx + 190, gy + 290, 20, 20))
     check(pic.size == (20, 20) and near(pic.getpixel((10, 10)), (0xAA, 0x88, 0x33)), f"a picture of a part of the screen has the right colors: {pic.getpixel((10, 10))}")
 else:
     print("no picture of the screen on this Mac")
@@ -567,11 +573,11 @@ if S.LINUX:                                       # boxes around items in the st
     boxes = m.Highlight(a)
     boxes.show([(gx + 300, gy + 100, gx + 360, gy + 160), (gx + 420, gy + 200, gx + 480, gy + 260)], m.GREEN, 60, "2 items in this tab")
     run_for(500)
-    dot = lambda x_, y_: poe1_screen.picture(x, (gx + x_, gy + y_, 1, 1)).getpixel((0, 0))
+    dot = lambda x_, y_: poe1_full.picture(x, (gx + x_, gy + y_, 1, 1)).getpixel((0, 0))
     check(dot(330, 130) == dot(390, 180) == dot(450, 230) == (16, 32, 48), f"the game is visible in and between the boxes: {dot(330, 130)} {dot(390, 180)} {dot(450, 230)}")
     green = tuple(int(m.GREEN[i:i + 2], 16) for i in (1, 3, 5))
     check(dot(300, 130) == dot(480, 230) == green, f"their lines are there: {dot(300, 130)} {dot(480, 230)}")
-    name = poe1_screen.picture(x, (gx + 296, gy + 78, 160, 18))
+    name = poe1_full.picture(x, (gx + 296, gy + 78, 160, 18))
     check(name.getextrema()[1][1] > 150, "and their name")
     mouse(gx + 300, gy + 130)
     check(not x.own_at_mouse(), "a click on a line goes to the game")

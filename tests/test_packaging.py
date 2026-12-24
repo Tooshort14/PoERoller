@@ -47,7 +47,7 @@ for place, packages in lists.items():
     check(not missing, f"{place} doesn't have {', '.join(sorted(missing))}")
 # Linux and macOS need a few more, and only there
 more = {{"Xlib": "python-xlib", "AppKit": "pyobjc-framework-cocoa", "Foundation": "pyobjc-framework-cocoa", "objc": "pyobjc-core"}.get(m, "pyobjc-framework-" + m.lower() if m in ("Quartz", "CoreText", "ApplicationServices") else m)
-        for m in imports(OTHERS) - {"PIL"} - own - set(sys.stdlib_module_names)}
+        for m in (imports(OTHERS) | imports("poe1_full")) - {"PIL"} - own - set(sys.stdlib_module_names)}
 listed = {line.split(";")[0].strip().lower() for line in read("requirements-linux-mac.txt").splitlines()}
 check({"python-xlib", "pyobjc-framework-quartz", "certifi"} <= more <= listed and "-r requirements.txt" in listed, f"requirements-linux-mac.txt doesn't have {', '.join(sorted(more - listed))}")
 check(not more & {p.lower() for packages in lists.values() for p in packages}, "Windows isn't asked for them")
@@ -77,7 +77,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_exe
 safe, full = build_exe.command("safe", "src", "dist"), build_exe.command("full", "src", "dist")
 left_out = {safe[i + 1] for i, x in enumerate(safe) if x == "--exclude-module"}
-check({"pyautogui", "pyscreeze", "mouseinfo", "pygetwindow"} <= left_out and {full[i + 1] for i, x in enumerate(full) if x == "--exclude-module"} == {OTHERS, "poe1_screen"}, f"Safe is built without the library that clicks ({left_out})")
+check({"pyautogui", "pyscreeze", "mouseinfo", "pygetwindow"} <= left_out and {full[i + 1] for i, x in enumerate(full) if x == "--exclude-module"} == {OTHERS, "poe1_full"}, f"Safe is built without the library that clicks ({left_out})")
 check("RollsOfExile1-Safe" in safe and "RollsOfExile1" in full and "--icon" in safe and "--icon" in full, "names and icon")
 line = {}
 exec(build_exe.SAFE_EDITION, line)

@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_exe import CLICKS, NAMES, ROOT, SAFE_EDITION, modules
 
 MAC = sys.platform == "darwin"
-LEFT_OUT = CLICKS + ("poe1_screen",)          # Safe has neither the library that clicks nor the file that takes pictures of the screen
+LEFT_OUT = CLICKS + ("poe1_full",)          # Safe has neither the library that clicks nor our file that uses it and looks at the screen
 NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
 LINUX_TEXT = """{name} {version} for Linux
 

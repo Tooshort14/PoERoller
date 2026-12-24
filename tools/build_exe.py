@@ -27,7 +27,7 @@ def command(edition, src, dist):
     out = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed", "--noupx", "--name", NAMES[edition],
            "--icon", os.path.join(ROOT, "RollsOfExile1.ico"), "--distpath", dist, "--workpath", os.path.join(src, "build"), "--specpath", src]
     system = "_win32" if os.name == "nt" else "_xorg"           # tools/build_linux_mac.py builds the versions for Linux and macOS
-    out += ["--hidden-import", f"pynput.keyboard.{system}", "--hidden-import", f"pynput.mouse.{system}", "--exclude-module", "poe1_system", "--exclude-module", "poe1_screen"]
+    out += ["--hidden-import", f"pynput.keyboard.{system}", "--hidden-import", f"pynput.mouse.{system}", "--exclude-module", "poe1_system", "--exclude-module", "poe1_full"]
     for name in CLICKS if edition == "safe" else ():
         out += ["--exclude-module", name]
     return out + [os.path.join(src, "chaos_map_ui.py")]
@@ -57,7 +57,7 @@ def build(edition, dist):
     inside = modules(path)
     if not {"poe1_edition", "poe1_icon", "poe1_trade", "pynput", "pynput.keyboard._win32" if EXE else "pynput.keyboard._xorg"} <= inside:
         sys.exit(f"{path}: can't see what is in it, so nothing is released ({len(inside)} names)")
-    if {"poe1_system", "poe1_screen"} & inside:
+    if {"poe1_system", "poe1_full"} & inside:
         sys.exit("Files that are only for Linux and macOS got into the program for Windows.")
     clicks = sorted(n for n in inside if n.split(".")[0].lower() in CLICKS)
     if edition == "safe" and clicks:
