@@ -1030,7 +1030,7 @@ def _words(label):
 def _term_candidates(label):
     """Planner terms for a pool label, best first: runs of its words, shortest first ('lightning resistance' reads
     better than 'to lightning'), the last run also tied to the end of the line ('increased armour$'), then the whole
-    label with its numbers, then that tied to both ends."""
+    modifier (whole_mod_term)."""
     words = _words(label)
     stop = {"to", "of", "the", "and", "a", "an", "with", "on", "for", "per", "while", "by", "you", "your"}
     seen = set()
@@ -1045,11 +1045,17 @@ def _term_candidates(label):
                 if term not in seen and len(term) >= 3:
                     seen.add(term)
                     yield term
-    whole = re.escape(str(label or "").strip())
-    for term in (whole, "^" + whole + "$"):
-        if term and term not in seen:
-            seen.add(term)
-            yield term
+    if words:
+        yield whole_mod_term(label)
+
+
+def whole_mod_term(label):
+    """A regex for this modifier and no other that has its words among more lines: "+(175-189) to maximum Life" is found as a line of
+    its own, not in "+(97-144) to Armour / +(34-38) to maximum Life". It looks at what a run searches: the affix name, which has no
+    number, then the modifier's lines with any numbers. Up to 1.5.0 this was the label itself, which no item has on it."""
+    lines = [r"[\d.]+".join(re.escape(x).replace("\\ ", " ") for x in re.split(r"\(-?[\d.]+--?[\d.]+\)|\d+(?:\.\d+)?", part.strip()))
+             + r"(?: \(\w+\))?" for part in str(label or "").split(" / ")]
+    return r"^[^\d\n]+\n" + r"\n".join(lines) + r"$(?!\n[^\n]*\d)"
 
 
 def pick_term(label, want, hits):

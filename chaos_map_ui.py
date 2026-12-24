@@ -3,6 +3,8 @@ Rolls of Exile 1 - crafting helper for Path of Exile 1
 Install:  pip install pyautogui pyperclip pynput
 Run:      python chaos_map_ui.py   (admin terminal recommended)
 """
+import functools
+import itertools
 import json
 import os
 import queue
@@ -160,8 +162,10 @@ WHATS_NEW = [
         "A regex from the item regex editor can be pasted into the stash search. Some found nothing there. Old saved ones work "
         "too: copy them again.",
         "Find is new: it finds the orbs you picked, also when their number changed. It often said \"Found 0\" before.",
-        "The planner's regex for a modifier with two lines works in a run. No item could match it before.",
-        "The Craft planner says when its odds count rolls that your regex doesn't match.",
+        "The Craft planner's odds count exactly the tiers and rolls that your regex matches. With a number in it they were often 3 to "
+        "4 times too good. All odds are estimates.",
+        "Search terms from the Craft planner and \"Plan this item\" work in a run. Some could match no item before, so the run never "
+        "stopped.",
         "Updating no longer asks a question in the middle, waits when a run is going, and works from any folder.",
     ]),
     ("A new name", [
@@ -212,7 +216,8 @@ if SAFE:
             "(\"7. to maximum life\"), or ^ or $.",
             "A regex from the item regex editor can be pasted into the stash search. Some found nothing there. Old saved ones work "
             "too: copy them again.",
-            "The Craft planner says when its odds count rolls that your regex doesn't match.",
+            "The Craft planner's odds count exactly the tiers and rolls that your regex matches. With a number in it they were often 3 "
+            "to 4 times too good. All odds are estimates.",
             "Updating no longer asks a question in the middle, and works from any folder.",
         ]),
         ("What this version is", [
@@ -5088,24 +5093,46 @@ _tier_rolls = {}
 
 
 def pool_tier_rolls(class_idx, variant):
-    """{(group, side, influence): [(tier, affix names, text, item level)]} of the tiers that this base can roll, T1 = the best."""
+    """{(group, side, influence): [(tier, affix name, text)]} of the tiers that this base can roll, T1 = the best."""
     k = (str(class_idx), variant)
     if k not in _tier_rolls:
         try:
             import poe1_tiertext as TT
-            rows = TT.tier_text().get(str(class_idx), {})
+            rows, names = TT.tier_text().get(str(class_idx), {}), TT.tier_names()
         except Exception:
-            rows = {}
+            rows, names = {}, {}
         out = {}
-        for g, side, infl, _tg, tiers, _nm, names, *_x in horti_data()["c"][str(class_idx)]["m"]:
-            texts, names = rows.get(f"{g}|{side}|{infl}") or [], list(names or [])
+        for g, side, infl, _tg, tiers, *_x in horti_data()["c"][str(class_idx)]["m"]:
+            texts = rows.get(f"{g}|{side}|{infl}") or []
             if len(texts) != len(tiers):
                 continue
             can = [j for j, (_lvl, ws) in enumerate(tiers) if variant < len(ws) and ws[variant] > 0]
-            out[(g, side, infl)] = [(n, [names[j]] if len(names) == len(tiers) else names, texts[j][1], tiers[j][0])
-                                    for n, j in enumerate(can, 1) if texts[j][1]]
+            out[(g, side, infl)] = [(n, names.get(texts[j][0], ""), texts[j][1]) for n, j in enumerate(can, 1) if texts[j][1]]
         _tier_rolls[k] = out
     return _tier_rolls[k]
+
+
+def plan_rolls(pool, class_idx, variant):
+    """For a pool: i -> [(tier, affix name, text)] of every tier its modifier i has on this base (game data)."""
+    tiers = pool_tier_rolls(class_idx, variant)
+    return lambda i: tiers.get((pool.data_group[i], pool.entries[i][1], pool.entries[i][5]), ())
+
+
+def plan_essences(class_name, class_idx, variant):
+    """{essence index: (group, side, tier, affix name, text)} of what each essence gives on this base. Its modifier is often one of its
+    own, with other rolls and another name than the tier it counts as."""
+    try:
+        import poe1_tiertext as TT
+        names = TT.essence_names()
+    except Exception:
+        names = {}
+    out = {}
+    for c in horti_essences():
+        k = c["model"][1]
+        fx, ent = essence_fixed(c["model"], class_name, class_idx, variant), horti_data()["ess"][k][3].get(class_name)
+        if fx and len(ent) > 4 and ent[4]:
+            out[k] = (*fx, names.get(c["text"], {}).get(class_name, ""), ent[4].replace("\n", " / "))
+    return out
 
 
 # Attack modifiers come up half as often on caster weapons: the game data gives them a generation weight of 50% on rune daggers,
@@ -5200,10 +5227,43 @@ class _Cum:
         return self.idx[_bisect.bisect_left(self.cum, rnd() * self.total, 0, len(self.cum) - 1)]
 
 
+class Tiers(set):
+    """Accepted tiers of a stat of which not every roll counts. share: {tier: the part of its rolls that does}, all of them for a
+    tier that isn't in it. text: {tier: its text with only those rolls}."""
+
+    def __init__(self, tiers=(), share=None, text=None):
+        super().__init__(tiers)
+        self.share, self.text = dict(share or {}), dict(text or {})
+
+    def only(self, tiers):
+        return Tiers(self & set(tiers), self.share, self.text)
+
+    def looser(self, other):
+        """What either of the two accepts."""
+        out = Tiers(self | set(other), self.share, self.text)
+        for t in other:
+            mine, theirs = tier_share(self, t) if t in self else 0.0, tier_share(other, t)
+            if theirs > mine:
+                out.share[t] = theirs
+                out.text.pop(t, None)
+                if t in getattr(other, "text", {}):
+                    out.text[t] = other.text[t]
+        return out
+
+
+def tier_parts(tiers):
+    return getattr(tiers, "share", {}), getattr(tiers, "text", {})
+
+
+def tier_share(tiers, tier):
+    """The part of a tier's rolls that a set of accepted tiers takes: 1 for a plain set."""
+    return getattr(tiers, "share", {}).get(tier, 1.0)
+
+
 def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_dist=None, fixed=None,
                    max_p=3, max_s=3, mult=HORTI_MORELIKE, infl_item=(), trials=200000,
                    seed=12345, min_trials=20000, rel_err=0.02, time_cap=10.0, progress=None, tally=None, fracture=None,
-                   want_any=None, fixup=None, weak=()):
+                   want_any=None, fixup=None, weak=(), marks=None):
     """Monte Carlo of one station craft. Returns a dict with p (chance one craft gives a result that
     satisfies the wanted stats), se (standard error), trials, and notes.
 
@@ -5219,7 +5279,11 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     fracture: group of a modifier that is fractured on the item: it cannot be rerolled or removed, so it stays through
            the craft, takes up one prefix or suffix slot, blocks its own group, and counts as a met stat if it is wanted.
     weak:  groups already on the item (fractured or in have) whose tier the wanted stat doesn't accept: they stay
-           and block their group but never meet a stat."""
+           and block their group but never meet a stat.
+    marks: for wanted stats that take only some tiers or rolls (plan_marks), instead of want, want_any, avoid and weak: which of
+           the marks["n"] wanted terms (bits 0 to n - 1) and avoided ones (bit n) a modifier meets as it is rolled. "mods" {group:
+           {tier: ((part, bits), ...)}}, "on" {group: ((part, bits), ...)} for mods that are on the item already, "fixed" the same
+           for the essence's own mod."""
     import random as _r
     import time as _t
     rng = _r.Random(seed)
@@ -5256,7 +5320,7 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
     missing = [g for g in want if g not in pool.by_group]
     if missing and not want_any:
         notes.append("Not rollable on this base at this item level: " + ", ".join(missing))
-    if len(want_i) < need_pool and not want_any:
+    if len(want_i) < need_pool and not want_any and not marks:
         return {"p": 0.0, "se": 0.0, "trials": 0, "notes": notes + ["Not enough of the wanted stats can roll here."]}
 
     w = list(base_w)
@@ -5342,6 +5406,32 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 got += 1
         return got >= need
 
+    mk_on, mk_fixed, mk_mods, mk_n = {}, None, {}, 0
+    if marks:
+        def ladder(rows):
+            """(cumulated weights, bits) for a draw."""
+            cum, t_ = [], 0.0
+            for w_, _bits in rows:
+                t_ += w_
+                cum.append(t_)
+            return cum, [bits for _w, bits in rows]
+        mk_n = marks["n"]
+        mk_mods = {i: ladder(rows) for i, e in enumerate(E) if (rows := mark_rows(marks, e))}      # fossils give a pool of their own
+        mk_on = {pool.by_group[g]: ladder(rows) for g, rows in marks.get("on", {}).items() if rows and g in pool.by_group}
+        mk_fixed = ladder(marks["fixed"]) if marks.get("fixed") else None
+
+    def mark(i, there=()):
+        """The terms that modifier i meets with the tier and roll it has now, as bits. there: mods that were on the item before."""
+        row = mk_on.get(i) if i in there else mk_fixed if craft == "essence" and i in (fixed_i, -2) else mk_mods.get(i)
+        if not row:
+            return 0
+        cum, bits = row
+        return bits[0] if len(bits) == 1 else bits[_bisect.bisect_left(cum, rnd() * cum[-1], 0, len(cum) - 1)]
+
+    def met(bits):
+        """How many wanted terms these bits meet; -1 with an avoided one among them."""
+        return -1 if bits >> mk_n & 1 else bin(bits).count("1")
+
     hits = tot = 0
     fx_hits = fx_ann = fx_exa = 0
     fx = fixup if (fixup and craft != "augment") else None
@@ -5374,6 +5464,12 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 if tally is not None:
                     for j in mods:
                         tally[j] += 1
+                if marks:
+                    all_ = 0
+                    for i in mods:
+                        all_ |= mark(i, cur)
+                    hits += met(all_) >= need
+                    continue
                 if new in want_i and not tier_ok(new):
                     mods.discard(new)
                     mods.add(-1)            # placeholder keeps the mod count, never matches
@@ -5430,6 +5526,61 @@ def horti_simulate(pool, craft, want, avoid=(), need=None, have=(), tag=None, k_
                 for j in mods:
                     if j >= 0:
                         tally[j] += 1
+            if marks:
+                mine = {i: mark(i, (frac_i,)) for i in mods}
+                all_ = 0
+                for b_ in mine.values():
+                    all_ |= b_
+                got = met(all_)
+                if got >= need:
+                    hits += 1
+                elif fx is not None and bin(all_ & ((1 << mk_n) - 1)).count("1") >= max(1, need - fx["miss"]):
+                    # keep one mod per wanted term that has none of the avoided ones, annul the rest, exalt what is missing
+                    keep, open_ = set(), 0
+                    for b_ in range(mk_n):
+                        m_ = next((i for i, x_ in mine.items() if x_ >> b_ & 1 and not x_ >> mk_n & 1), None)
+                        if m_ is None:
+                            open_ |= 1 << b_
+                        else:
+                            keep.add(m_)
+                    removable, n_a, lost = [i for i in mods if i != frac_i], 0, False
+                    while len(removable) > len(keep) and not lost:
+                        if n_a >= fx["max_ann"]:
+                            lost = True
+                            break
+                        n_a += 1
+                        x_ = removable[int(rnd() * len(removable))]
+                        if x_ in keep:
+                            lost = True
+                        else:
+                            removable.remove(x_)
+                    fx_ann += n_a
+                    cur = set(removable) | ({frac_i} if frac_i is not None else set())
+                    if lost or any(mine[i] >> mk_n & 1 for i in cur):
+                        continue
+                    cnt2 = {"P": 0, "S": 0}
+                    for i in cur:
+                        cnt2[sides[i] if i >= 0 else fixed[1]] += 1
+                    if vside:
+                        cnt2[vside] += 1
+                    n_e, got = 0, mk_n - bin(open_).count("1")
+                    while got < need and not lost:
+                        if n_e >= fx["max_ex"]:
+                            lost = True
+                            break
+                        n_e += 1
+                        i = pick(cur, cnt2)
+                        new_ = 0 if i is None else mark(i)
+                        if new_ >> mk_n & 1 or not new_ & open_:
+                            lost = True
+                            break
+                        open_ &= ~new_
+                        cur.add(i)
+                        cnt2[sides[i]] += 1
+                        got = mk_n - bin(open_).count("1")
+                    fx_exa += n_e
+                    fx_hits += not lost
+                continue
             good = {i for i in mods if not ok_tiers.get(i) is False}
             if sets_i is not None:
                 got = sum(1 for S in sets_i if any(i in good for i in S))
@@ -17922,64 +18073,237 @@ def _ival(var, default):
         return default
 
 
-def tier_rolls(text, most=200):
-    """A tier's text with the numbers that it can roll, lowest first: "(3-5) to X" gives 3, 4 and 5. Several ranges move together."""
-    span = r"\((-?[\d.]+)-(-?[\d.]+)\)"
-
-    def places(*nums):
-        return max(len(n.partition(".")[2]) for n in nums)
-    steps = max((round(abs(float(b) - float(a)) * 10 ** places(a, b)) for a, b in re.findall(span, text)), default=0)
-    steps = min(steps, most)
-    return [re.sub(span, lambda m: f"{float(m.group(1)) + (float(m.group(2)) - float(m.group(1))) * k / max(steps, 1):.{places(*m.groups())}f}", text)
-            for k in range(steps + 1)]
+_SPAN = re.compile(r"\((-?[\d.]+)-(-?[\d.]+)\)")
 
 
-def plan_gaps(regex, pool, label, want=None):
-    """Where the odds and a run disagree on a wanted term, [(term, kind)]: "part" = the odds count rolls or tiers that it doesn't match,
-    "hidden" = they find nothing by it, but a run can stop on it, "avoid" = a term to avoid of which they don't know. Every roll that
-    the counted tiers can have is compared. want: {group: accepted tiers} (plan_want_tiers). label.rolls(i): [(tier, affix names, text)]
-    of the tiers that can roll; nothing is said about modifiers without."""
-    rolls, out, want = getattr(label, "rolls", None), [], want or {}
-    if rolls is None:
+def fine_ranges(text):
+    """Which ranges of a tier's text roll in hundredths (leech, added critical strike chance), from the game data."""
+    try:
+        import poe1_tiertext as TT
+        return TT.in_hundredths().get(text, ())
+    except Exception:
+        return ()
+
+
+def tier_rolls(a, b, hundredths=False, most=3000):
+    """The numbers of a range as they stand on items, from a to b (texts): ("3", "5") -> 3, 4, 5. hundredths: 0.2 to 0.4 has 0.21 in
+    it, as leech does (the game counts it in hundredths of a percent). Evenly picked when there are more than `most`."""
+    places = 2 if hundredths else max(len(x.partition(".")[2]) for x in (a, b))
+    lo, hi = float(a), float(b)
+    steps = min(round(abs(hi - lo) * 10 ** places), most)
+    out = [f"{lo + (hi - lo) * k / max(steps, 1):.{places}f}" for k in range(steps + 1)]
+    return [x.rstrip("0").rstrip(".") for x in out] if hundredths else out
+
+
+@functools.lru_cache(maxsize=50000)
+def roll_marks(rxs, text, name=""):
+    """((part, bits, text), ...): how a tier's rolls fall into what they meet. rxs: ((regex, does it look at the ranges that Ctrl+Alt+C
+    shows, see Term), ...), bit 0 for the first. Every roll of a range is as likely as the others, and two ranges roll on their own. It
+    looks at what a run looks at (craft_match_text): the affix name and the modifier's lines. text: the tier's with only those rolls."""
+    spans = [m_.groups() for m_ in _SPAN.finditer(text)]
+    parts = _SPAN.split(text)[::3]
+    fine = fine_ranges(text)
+    rolls = [tier_rolls(a, b, k in fine) for k, (a, b) in enumerate(spans)]
+    if not any(re.search(r"[\d.\[\\]", rx.pattern) for rx, _r in rxs):
+        tries = [[0] * len(rolls)]                       # only words: any roll will do
+    elif math.prod(len(r) for r in rolls) <= 3000:
+        tries = itertools.product(*(range(len(r)) for r in rolls))
+    else:
+        rnd = random.Random(1)
+        tries = [[rnd.randrange(len(r)) for r in rolls] for _ in range(3000)]
+    found, n = {}, 0
+    for places in tries:
+        n += 1
+        nums = [r[k] for r, k in zip(rolls, places)]
+        block = lambda xs: ((name or "\x01") + "\n" + parts[0] + "".join(x + y for x, y in zip(xs, parts[1:]))).replace(" / ", "\n")
+        line, bits, ranged = block(nums), 0, None
+        for k, (rx, ranges) in enumerate(rxs):
+            if ranges and ranged is None:
+                ranged = block([f"{x}({a}-{b})" for x, (a, b) in zip(nums, spans)])
+            if rx.search(line) or (ranges and rx.search(ranged)):
+                bits |= 1 << k
+        found.setdefault(bits, []).append(places)
+    out = []
+    for bits, those in found.items():
+        ends = [(r[min(k)], r[max(k)]) for r, k in zip(rolls, zip(*those))] if len(found) > 1 else spans
+        out.append((len(those) / n, bits, parts[0] + "".join((f"({a}-{b})" if a != b else a) + y for (a, b), y in zip(ends, parts[1:]))))
+    return tuple(out)
+
+
+def plan_term_tiers(t, pool, label):
+    """{i: Tiers, or None for every tier and roll} of the modifiers that one term finds. With label.rolls (plan_rolls) that is exactly
+    where a run stops; a modifier whose tiers have no text in the game data is found by its label."""
+    rolls, by_label, out = getattr(label, "rolls", None), None, {}
+    for i in range(pool.n):
+        rows = rolls(i) if rolls else ()
+        if not rows:
+            if by_label is None:
+                by_label = set(plan_term_hits(t, pool, label))
+            if i in by_label:
+                out[i] = None
+            continue
+        found = Tiers()
+        for tier, name, text in rows:
+            for part, bits, only in roll_marks(((t.rx, t.with_ranges),), text, name):
+                if bits:
+                    found.add(tier)
+                    if part < 1:
+                        found.share[tier], found.text[tier] = part, only
+        if found:
+            out[i] = found if found.share or len(found) < len(rows) else None
+    for group, _side, _tier, name, text in getattr(label, "essences", {}).values():       # a roll that only an essence gives
+        i = pool.by_group.get(group)
+        if i is not None and i not in out and any(bits for _p, bits, _t in roll_marks(((t.rx, t.with_ranges),), text, name)):
+            out[i] = Tiers()
+    return out
+
+
+def item_blocks(text):
+    """[name + lines] of each modifier on a copied item, as a run looks at it (craft_match_text). A plain copy has no names: its lines
+    come as one block, without a name."""
+    out, take = [], False
+    for line in without_help(text) if has_adv_text(text) else ():
+        t = line.strip()
+        if t.startswith("{"):
+            take, name = "Modifier" in t, re.search(r'"([^"]+)"', t)
+            if take:
+                out.append([name.group(1) if name else ""])
+        elif t.startswith("--------"):
+            take = False
+        elif take and t:
+            out[-1].append(t)
+    return ["\n".join(b) for b in out if len(b) > 1] or ["\n" + normalize_item_text(text)]
+
+
+def mod_on_item(texts, blocks):
+    """(name + lines) of the modifier with one of these tier texts among an item's blocks, None when it can't be found. Only the words
+    are compared, so it's found with any roll."""
+    def words(x):
+        x = re.sub(r" \((?:fractured|crafted|implicit|enchant|scourge)\)", "", without_ranges(x))
+        return re.sub(r"\(-?[\d.]+--?[\d.]+\)|-?\d+(?:\.\d+)?", "#", x).lower().strip()
+    for want in {tuple(words(x) for x in t.split(" / ")) for t in texts}:
+        for b in blocks:
+            name, *lines = b.split("\n")
+            here = [words(x) for x in lines]
+            if name and here == list(want):
+                return b
+            for k in range(0 if not name else len(here), len(here) - len(want) + 1):
+                if here[k:k + len(want)] == list(want):
+                    return "\n" + "\n".join(lines[k:k + len(want)])
+    return None
+
+
+def plan_marks(regex, pool, label, sets, raws, floors, accept=None, on_item=(), item_text="", item_tiers=None):
+    """What the simulation needs when a term takes only some tiers or rolls (horti_simulate's marks): {"n", "mods", "on", "ess": {essence
+    index: ((part, bits), ...)}, "part": whether any modifier does that at all, "odd": essences whose own modifier meets other terms
+    than the tiers of the stat do, "unread": mods on the item whose own roll isn't known}. Bit k = the k-th wanted term, at the tiers picked for it; bit n = an avoided one."""
+    n, used, limits = len(sets), [], {}
+    for t in parse_terms(regex or "", craft_match_text)[0]:
+        k = len(limits)
+        if t.neg:
+            used.append((t, n))
+        elif k < n and raws[k] == t.raw:
+            limits[k] = plan_want_tiers([sets[k]], [t.raw], floors, accept)
+            used.append((t, k))
+    rxs = tuple((t.rx, t.with_ranges) for t, _b in used)
+    rolls, by_label = getattr(label, "rolls", None), {}
+
+    def to_bits(found, group, tier):
+        """The bits of the terms that were found, without those for which another tier was picked."""
+        out = 0
+        for j, (_t, b) in enumerate(used):
+            if found >> j & 1 and (b == n or limits[b].get(group) is None or tier in limits[b][group]):
+                out |= 1 << b
         return out
 
-    def some(t, i, matched):
-        tiers = None if matched else want.get(pool.entries[i][0])          # tiers are picked for what the odds find
-        for tier, names, text in rolls(i):
-            if tiers is None or tier in tiers:
-                named = any(t.rx.search(n) for n in names)
-                for x in (text,) if named else tier_rolls(text):
-                    if bool(named or t.rx.search(x) or t.rx.search(x.replace(" / ", "\n"))) == matched:
-                        return True
-        return False
-    for t in parse_terms(regex or "", craft_match_text)[0]:
-        hits = plan_term_hits(t, pool, label)
-        rest = [i for i in range(pool.n) if i not in hits]
-        if t.neg:
-            kind = "avoid" if any(some(t, i, True) for i in rest) else ""
-        elif hits:
-            kind = "part" if any(some(t, i, False) for i in hits) else ""
+    def joined(rows):
+        out = {}
+        for w, bits in rows:
+            out[bits] = out.get(bits, 0.0) + w
+        return tuple((w, bits) for bits, w in out.items() if w > 0)
+    mods, whole, part = {}, {}, False
+    for i, e in enumerate(pool.entries):
+        texts = {tier: (name, text) for tier, name, text in (rolls(i) if rolls else ())}
+        mods[e[0]], seen = {}, set()
+        for _lvl, _w, tier in e[4]:
+            if tier in texts:
+                name, text = texts[tier]
+                dist = [(p, bits) for p, bits, _t in roll_marks(rxs, text, name)]
+            else:
+                if i not in by_label:
+                    by_label[i] = sum(1 << j for j, (t, _b) in enumerate(used) if i in label_hits(t, pool, label))
+                dist = [(1.0, by_label[i])]
+            seen.update(bits for _p, bits in dist)
+            mods[e[0]][tier] = joined((p, to_bits(bits, e[0], tier)) for p, bits in dist)
+        whole[e[0]], part = seen, part or len(seen) > 1
+    ess, odd = {}, set()
+    for k, (group, _side, tier, name, text) in getattr(label, "essences", {}).items():
+        dist = [(p, bits) for p, bits, _t in roll_marks(rxs, text, name)]
+        ess[k] = joined((p, to_bits(bits, group, tier)) for p, bits in dist)
+        if {bits for _p, bits in dist} != whole.get(group, {0}):
+            odd.add(k)
+    on, unread, blocks = {}, set(), item_blocks(item_text) if item_text.strip() else []
+    for g in on_item:
+        i = pool.by_group.get(g)
+        if i is None:
+            continue
+        tier, rows = (item_tiers or {}).get(g), rolls(i) if rolls else ()
+        block = mod_on_item([r[2] for r in rows], blocks)
+        if block is None:                      # picked by hand, or not readable: only what every roll of it meets is sure
+            hit = functools.reduce(lambda x, y: x & y, whole[g]) if whole[g] else 0
+            if len(whole[g]) > 1:
+                unread.add(g)
         else:
-            kind = "hidden" if any(some(t, i, True) for i in rest) else ""
-        if kind:
-            out.append((t.raw, kind))
+            if block.startswith("\n"):
+                block = next((r[1] for r in rows if r[0] == tier), "") + block
+            hit = sum(1 << j for j, (rx, _r) in enumerate(rxs) if rx.search(without_ranges(block)) or rx.search(block))
+        on[g] = ((1.0, to_bits(hit, g, tier)),)
+    return {"n": n, "mods": mods, "on": on, "ess": ess, "part": part, "odd": odd, "unread": unread}
+
+
+def mark_rows(marks, entry):
+    """((weight, bits), ...) of one pool entry: its tiers' weights in that pool, split over what their rolls meet."""
+    tiers, out = marks["mods"].get(entry[0]) or {}, {}
+    for _lvl, w, tier in entry[4]:
+        for part, bits in tiers.get(tier, ((1.0, 0),)):
+            out[bits] = out.get(bits, 0.0) + w * part
+    return tuple((w, bits) for bits, w in out.items() if w > 0) if tiers else ()
+
+
+def marks_met(marks, bits):
+    """How many wanted terms these bits meet; -1 with an avoided one among them."""
+    return -1 if bits >> marks["n"] & 1 else bin(bits).count("1")
+
+
+def plan_parts(regex, pool, label):
+    """{term: {group: Tiers, or None for every tier and roll}} of the modifiers that each term of the regex finds."""
+    return {t.raw: {pool.entries[i][0]: ts for i, ts in plan_term_tiers(t, pool, label).items()}
+            for t in parse_terms(regex or "", craft_match_text)[0]}
+
+
+def plan_part_lines(sets, raws, want, parts):
+    """What the plan says about terms that find some tiers or rolls only: which ones it counts."""
+    out = []
+    for groups, raw in zip(sets, raws):
+        for g in sorted(set(groups)):
+            some = (parts.get(raw) or {}).get(g)
+            if some is None:
+                continue
+            ts = some if want.get(g) is None else some.only(want[g])
+            said = [f"T{t}" + (f" ({max(tier_share(ts, t), 0.01):.0%} of its rolls)" if tier_share(ts, t) < 1 else "") for t in sorted(ts)]
+            out.append((f"Counted for {raw}: {', '.join(said) if said else 'no tier, only what an essence gives'}"
+                        + ("." if len(set(groups)) == 1 else f" of {g}."), "m"))
     return out
 
 
-GAP_TIP = "To ask for high rolls, type only the words of the stat and pick a tier under the box."
+@functools.lru_cache(maxsize=1)
+def _label_hits(rx, pool, label):
+    return set(plan_term_hits(type("T", (), {"rx": rx}), pool, label))
 
 
-def plan_gap_lines(gaps):
-    """What the plan says about them."""
-    out, terms = [], lambda kind: " and ".join(raw for raw, k in gaps if k == kind)
-    if terms("part"):
-        out.append((f"A run only stops on the tiers and rolls that {terms('part')} matches, but these odds count every one of the stat. The real "
-                    f"chance is lower and the real cost higher. {GAP_TIP}", "r"))
-    if terms("hidden"):
-        out.append((f"The odds can't look for the number in {terms('hidden')}. {GAP_TIP}", "r"))
-    if terms("avoid"):
-        out.append((f"The odds don't know what {terms('avoid')} avoids, so the real chance is lower and the real cost higher.", "r"))
-    return out
+def label_hits(t, pool, label):
+    """plan_term_hits as a set, kept for the next question about the same term."""
+    return _label_hits(t.rx, pool, label)
 
 
 def plan_term_hits(t, pool, label):
@@ -18002,7 +18326,7 @@ def plan_wants(regex, pool, label, raws=None):
     labels = [label(i) for i in range(pool.n)]
     sets, avoid, details, unmatched = [], [], [], []
     for t in terms:
-        hits = plan_term_hits(t, pool, label)
+        hits = list(plan_term_tiers(t, pool, label))
         details.append((t.raw, [labels[i] for i in hits]))
         if t.neg:
             avoid += [pool.entries[i][0] for i in hits]
@@ -18087,10 +18411,14 @@ def plan_weak_lines(job, label_of):
     on = list(job.get("have") or []) + ([frac] if frac and frac not in (job.get("have") or []) else [])
     tiers = job.get("have_tiers") or {}
     out = []
-    for g in sorted(plan_weak(tiers, job.get("want"), on)):
+    for g in sorted(plan_weak(tiers, job.get("want"), on) | (set(job.get("have_unread") or []) & set(on))):
         what = "Your item's fractured" if g == frac else "Your item's"
-        ok = job["want"][g]
-        if g in (job.get("have_crafted") or []):
+        ok = (job.get("want") or {}).get(g)
+        if g in (job.get("have_unread") or []):
+            why = "has a roll that isn't known, so it isn't counted for the part of your regex that asks for one. Paste the item to have it read"
+        elif g in (job.get("have_low") or []):
+            why = "has a roll that your regex doesn't match"
+        elif g in (job.get("have_crafted") or []):
             why = "is a bench craft (no rolled tier), so it isn't counted for a tier floor"
         elif not ok:
             why = "can't reach the wanted roll of this stat at any tier"
@@ -18182,7 +18510,7 @@ def plan_sell_labels(pool, ci, vi, sets, want, terms=(), labels=(), frac=None, h
             tns = [tier] if tier else [tn for _l, _w, tn in pool.entries[i][4] if ok is None or tn in ok]
             if not tns:                      # above the item level's rolls: only an essence gives it
                 tns = [tn for tn in ok or () if 0 < tn <= len(f.tiers)]
-            return f.text(max(tns)) if tns else ""
+            return tier_parts(ok)[1].get(max(tns)) or f.text(max(tns)) if tns else ""
         ft = (have_tiers or {}).get(frac) if frac in groups else None
         ok = (want or {}).get(frac)
         full = [text(frac, ft)] if ft and (ok is None or ft in ok) else []
@@ -18207,11 +18535,11 @@ def plan_floor_need(levels, accepted):
     return min((lv[t - 1] for g, lv in levels.items() for t in accepted.get(g, ()) if 0 < t <= len(lv)), default=0)
 
 
-def plan_want_tiers(sets, raws, floors, accept=None):
+def plan_want_tiers(sets, raws, floors, accept=None, parts=None):
     """{group: accepted tier numbers or None (any tier)} for the planner's wanted stats. A term with a floor of k
     accepts T1 to Tk of every mod it matches (a floor, never a ceiling), or, with accept(groups, k, term) ->
     {group: tiers}, the tiers whose roll reaches Tk of the stat (PCB.value_floor). A mod two terms match takes the
-    looser one."""
+    looser one. parts (plan_parts): of these mods the term itself finds some tiers or rolls only."""
     want = {}
     for i, groups in enumerate(sets):
         raw = raws[i] if i < len(raws) else None
@@ -18219,8 +18547,11 @@ def plan_want_tiers(sets, raws, floors, accept=None):
         acc = accept(groups, k, raw) if (k and accept) else None
         for g in groups:
             ts = (set(acc.get(g, range(1, k + 1))) if acc is not None else set(range(1, k + 1))) if k else None
+            some = ((parts or {}).get(raw) or {}).get(g)
+            if some is not None:
+                ts = some if ts is None else some.only(ts)
             if g in want:
-                want[g] = None if (want[g] is None or ts is None) else (want[g] | ts)
+                want[g] = None if (want[g] is None or ts is None) else Tiers(want[g], *tier_parts(want[g])).looser(ts)
             else:
                 want[g] = ts
     return want
@@ -18287,12 +18618,32 @@ def plan_infl_exalt_p(pool, sets, want, have, avoid, need, ii, weak=(), frac=Non
     return win / tot if tot > 0 and win > 0 else None
 
 
+def marks_now(marks, groups):
+    """The bits that these mods on the item meet together."""
+    return functools.reduce(lambda x, y: x | y, (marks["on"][g][0][1] for g in groups or () if g in marks["on"]), 0)
+
+
+def marks_infl_exalt_p(pool, marks, have, need, ii, frac=None, slots=(3, 3)):
+    """plan_infl_exalt_p for terms that take only some tiers or rolls (plan_marks)."""
+    on, now = [pool.by_group[g] for g in have or () if g in pool.by_group], marks_now(marks, have)
+    if frac or marks_met(marks, now) < 0:
+        return None
+    blocked = {pool.excl[i] for i in on}
+    room = {side for side, cap in zip("PS", slots) if sum(pool.entries[i][1] == side for i in on) < cap}
+    can = [i for i, x in enumerate(pool.entries) if x[5] == ii and x[1] in room and pool.excl[i] not in blocked]
+    tot = sum(pool.entries[i][3] for i in can)
+    win = sum(w for i in can for w, bits in mark_rows(marks, pool.entries[i]) if bits & ~now and marks_met(marks, now | bits) >= need)
+    return win / tot if tot > 0 and win > 0 else None
+
+
 def run_plan(j, progress=None):
     """Works out the cost of landing the wanted stats by every method and returns the options, cheapest first.
     j: pool, ci, vi, cn, sets, want, avoid, need, have, frac (an existing fractured group or None), have_tiers
     ({group: tier} of the mods already on the item: one below its floor doesn't meet its stat), kd, mp, ms,
     fossil_price {name: chaos}, reson_price {sockets: chaos}, horti_unit {craft index: chaos per craft or None},
-    ess_price {essence name: chaos}, frac_price, base, use {fossil, horti, essence, fracture}."""
+    ess_price {essence name: chaos}, frac_price, base, use {fossil, horti, essence, fracture}.
+    marks (plan_marks): used where a wanted or avoided term takes only some tiers or rolls."""
+    marks = j.get("marks")
     pool, kd = j["pool"], j["kd"]
     mp, ms = j["mp"], j["ms"]
     B = j.get("base") or 0.0
@@ -18322,6 +18673,14 @@ def run_plan(j, progress=None):
         a.update(kw)
         if fixed_frac and "fracture" not in a:
             a["fracture"] = fixed_frac
+        if marks and (marks["part"] or (craft == "essence" and a["fixed"][3] in marks["odd"])):
+            mk = {"n": marks["n"], "mods": marks["mods"], "on": marks["on"], "fixed": marks["ess"].get(a["fixed"][3]) if craft == "essence" else None}
+            if S is not None:                              # landing one mod: only that one counts, at a roll that meets its terms
+                mk.update(mods={S: mk["mods"].get(S)}, on={}, fixed=mk["fixed"] if craft == "essence" and a["fixed"][0] == S else None)
+            elif a.get("fracture") and a["fracture"] != fixed_frac:      # one that the plan fractures itself was landed that way before
+                e_ = pool.entries[pool.by_group[a["fracture"]]]
+                mk["on"] = {e_[0]: tuple((w_, b_) for w_, b_ in mark_rows(marks, e_) if marks_met(marks, b_) > 0)}
+            a.update(marks=mk, want={}, want_any=None, avoid=[])
         a.setdefault("weak", plan_sim_weak(weak, a, fixed_frac))
         if fx and S is None and j.get("fix"):
             a["fixup"] = j["fix"]
@@ -18390,8 +18749,11 @@ def run_plan(j, progress=None):
     essences = []
     if use.get("essence", True):
         for c in horti_essences():
+            k_ = c["model"][1]
             fx = essence_fixed(c["model"], cn, ci, vi)
-            if fx and fx[0] in groups and fx[0] in pool.by_group:
+            fx = fx and (*fx, k_)
+            met_ = marks and marks["part"] and any(marks_met(marks, b_) > 0 for _p, b_ in marks["ess"].get(k_, ()))
+            if fx and (fx[0] in groups or met_) and fx[0] in pool.by_group:
                 pr = j.get("ess_price", {}).get(c["text"])
                 essences.append((c, fx, pr))
 
@@ -18446,8 +18808,11 @@ def run_plan(j, progress=None):
     inf_set = list(j.get("infl") or [])
     if len(inf_set) == 1 and inf_set[0] in (3, 4, 5, 6):
         ii = inf_set[0]
-        p = plan_infl_exalt_p(pool, j["sets"], j.get("want") or {}, j.get("have"), j["avoid"], j["need"], ii,
-                              plan_sim_weak(weak, {"have": j.get("have")}, fixed_frac), frac=fixed_frac, slots=(mp, ms))
+        if marks and marks["part"]:
+            p = marks_infl_exalt_p(pool, marks, j.get("have"), j["need"], ii, fixed_frac, (mp, ms))
+        else:
+            p = plan_infl_exalt_p(pool, j["sets"], j.get("want") or {}, j.get("have"), j["avoid"], j["need"], ii,
+                                  plan_sim_weak(weak, {"have": j.get("have")}, fixed_frac), frac=fixed_frac, slots=(mp, ms))
         if p:
             ip = j.get("infl_price")
             ip = ip.get(ii) if isinstance(ip, dict) else ip
@@ -23253,11 +23618,7 @@ class PlannerTab(ttk.Frame):
             e = pool.entries[i]
             mine = own.get((pool.data_group[i], e[1], e[5]))
             return (mine[2] + mine[1]) if mine else names.get(HortiOddsWindow._key(e), [])
-        def rolls(i):
-            """(tier, affix names, text) of each tier that can roll on this base at this item level (game data)."""
-            e = pool.entries[i]
-            return [r for r in pool_tier_rolls(self._ci(), vi).get((pool.data_group[i], e[1], e[5]), ()) if r[3] <= ilvl]
-        lab.extra, lab.rolls = extra, lambda i: [r[:3] for r in rolls(i)]
+        lab.extra, lab.rolls, lab.essences = extra, plan_rolls(pool, self._ci(), vi), plan_essences(self.cls_var.get(), self._ci(), vi)
         return pool, lab, self.cls_var.get(), vi
 
     def _floor_accept(self, pool, vi):
@@ -23399,24 +23760,30 @@ class PlannerTab(ttk.Frame):
         if not details:
             self.parse_lbl.config(text="No stats yet.")
             return
-        gaps = self._find_gaps(pool, label, vi, sets, raws)
+        some = plan_parts(self.vars["pl_regex"].get(), pool, label)
         parts = []
         for raw, labs in details:
             if raw.startswith("!"):
                 parts.append(f"avoid {raw[1:]}: {len(labs)} mod(s)")
             elif labs:
                 parts.append(f"{raw}: " + (labs[0] if len(labs) == 1 else f"{len(labs)} mods, any of them counts")
-                             + (" (a run stops on some of its rolls only)" if (raw, "part") in gaps else ""))
+                             + (" (only the tiers and rolls that match)" if any(ts is not None for ts in (some.get(raw) or {}).values()) else ""))
             else:
-                parts.append(f"{raw}: nothing on this item type matches" + (". Try it without the number" if (raw, "hidden") in gaps else ""))
+                parts.append(f"{raw}: nothing on this item type matches")
         self.parse_lbl.config(text="; ".join(parts))
 
-    def _find_gaps(self, pool, label, vi, sets, raws):
-        try:
-            want = plan_want_tiers(sets, raws, plan_floors(self.vars["pl_floors"].get()), self._floor_accept(pool, vi))
-            return plan_gaps(self.vars["pl_regex"].get(), pool, label, want)
-        except Exception:
-            return []
+    def _targets(self, pool, label, vi, sets, raws):
+        """(accepted tiers of the wanted groups, marks for the simulation, the lines about terms that take only some rolls, groups on
+        the item whose own roll doesn't meet the regex)."""
+        regex, floors = self.vars["pl_regex"].get(), plan_floors(self.vars["pl_floors"].get())
+        parts, accept = plan_parts(regex, pool, label), self._floor_accept(pool, vi)
+        want = plan_want_tiers(sets, raws, floors, accept, parts)
+        on = list(self.have) + [g for g in (self.frac_group,) if g and g not in self.have]
+        marks = plan_marks(regex, pool, label, sets, raws, floors, accept, on, str(self.item_box.get("1.0", "end")), getattr(self, "have_tiers", None))
+        marks["part"] = marks["part"] or any(ts is not None for by_group in parts.values() for ts in by_group.values())
+        low = {g for g in on if g in marks["on"] and not marks["on"][g][0][1] & ((1 << marks["n"]) - 1)
+               and any((parts.get(raw) or {}).get(g) is not None for raw in raws)}
+        return want, marks, plan_part_lines(sets, raws, plan_want_tiers(sets, raws, floors, accept), parts), low
 
     # ---------- tier floors ----------
     def _tier_levels(self, group, vi):
@@ -23648,7 +24015,6 @@ class PlannerTab(ttk.Frame):
         raws = []
         sets, avoid, details, unmatched = plan_wants(self.vars["pl_regex"].get(), pool, label, raws)
         self._details, self._set_raws = details, raws
-        self._gaps = self._find_gaps(pool, label, vi, sets, raws)
         self._best_exp = self._spec = self._priced = None      # the old plan's sell price is not this plan's
         try:
             self.worth_btn.config(state="disabled")
@@ -23663,10 +24029,6 @@ class PlannerTab(ttk.Frame):
                         "then press Find the best way.", "")]
                       + ([(f"Your item already has: {have_txt}", "m")] if have_txt else []))
             return
-        if unmatched and all((u, "hidden") in self._gaps for u in unmatched):       # it may well roll: only the odds can't look for it
-            self.big.config(text="Leave the number out")
-            self._put(plan_gap_lines(self._gaps))
-            return
         if not sets:
             self.big.config(text="")
             self._put(base_note(self.base_cb.name()) + [(f"None of your wanted stats can roll on {cn or 'this item type'} "
@@ -23674,12 +24036,12 @@ class PlannerTab(ttk.Frame):
                        ("The wanted-stats box may still hold a regex from a different item type. Replace it with "
                         "words from the mods you want, for example \"maximum life\" \"attack speed\", or "
                         "build a regex in another tab. Also check Item type and Item level above.", "")]
-                      + [(f"  no match here: {u}", "r") for u in unmatched] + plan_gap_lines(self._gaps))
+                      + [(f"  no match here: {u}", "r") for u in unmatched])
             return
         if unmatched:
             self.big.config(text="A wanted stat cannot roll")
             self._put([("These wanted stats cannot roll on this item type at this item level, so the result is "
-                        "impossible:", "r")] + [("  " + u, "") for u in unmatched] + plan_gap_lines(self._gaps))
+                        "impossible:", "r")] + [("  " + u, "") for u in unmatched])
             return
         try:
             need = int(self.vars["pl_need"].get() or 0)
@@ -23687,9 +24049,11 @@ class PlannerTab(ttk.Frame):
             need = 0
         need = len(sets) if need <= 0 else min(need, len(sets))
         hv = [g for g in self.have if g in pool.by_group]
-        self._scratch = plan_has_all(sets, avoid, need, hv, getattr(self, "have_tiers", None),
-                                     plan_want_tiers(sets, raws, plan_floors(self.vars["pl_floors"].get()),
-                                                     self._floor_accept(pool, vi)))
+        want, marks, _lines, _low = self._targets(pool, label, vi, sets, raws)
+        if marks["part"]:
+            self._scratch = bool(hv) and marks_met(marks, marks_now(marks, hv)) >= need
+        else:
+            self._scratch = plan_has_all(sets, avoid, need, hv, getattr(self, "have_tiers", None), want)
         self._busy = True
         self._run_sig = self._plan_sig()
         self.go.config(state="disabled")
@@ -23736,7 +24100,7 @@ class PlannerTab(ttk.Frame):
         d = horti_data()["c"][str(self._ci())]
         have = [] if getattr(self, "_scratch", False) else [g for g in self.have if g in pool.by_group]
         floors = plan_floors(v["pl_floors"].get())
-        want = plan_want_tiers(sets, getattr(self, "_set_raws", []), floors, self._floor_accept(pool, vi))
+        want, marks, self._part_lines, low = self._targets(pool, label, vi, sets, getattr(self, "_set_raws", []))
         frac_ = (None if getattr(self, "_scratch", False) else self.frac_group)
         try:
             sell = plan_sell_labels(pool, self._ci(), vi, sets, want, getattr(self, "_set_raws", []),
@@ -23751,10 +24115,10 @@ class PlannerTab(ttk.Frame):
         # everything the sell price needs, as it was when this plan was worked out
         self._spec = {"cls": self.cls_var.get(), "base": str(self.base_var.get()).split("  (")[0].strip(),
                       "ilvl": ilvl_, "wanted": sell, "need": need, "regex": v["pl_regex"].get(), "v": 2}
-        job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need,
+        job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need, marks=marks, have_low=sorted(low), have_unread=sorted(marks["unread"]),
                    floors={r: floors[r] for r in getattr(self, "_set_raws", []) if r in floors},
                    have_tiers={g: t for g, t in (getattr(self, "have_tiers", None) or {}).items()
-                               if g in have or g == frac_},
+                               if (g in have or g == frac_) and g not in low},
                    have_crafted=[g for g in (getattr(self, "have_crafted", None) or []) if g in have],
                    have=have, frac=(None if getattr(self, "_scratch", False) else
                                     (self.frac_group if (self.frac_group in pool.by_group or str(self.frac_group).startswith("VEILED:")) else None)),
@@ -23887,7 +24251,7 @@ class PlannerTab(ttk.Frame):
         pr = self._prices
         lines = []
         item_lines = [(ln, "r") for ln in plan_weak_lines(job, lambda g: (job.get("labels") or {}).get(g) or g)] + \
-            base_note(job.get("base_name")) + influence_gap(job["ci"], job.get("infl") or ()) + plan_gap_lines(getattr(self, "_gaps", ()))
+            base_note(job.get("base_name")) + influence_gap(job["ci"], job.get("infl") or ()) + list(getattr(self, "_part_lines", ()))
         if job["use"]["fracture"] and job.get("infl") and not job.get("frac"):
             item_lines.append(("Fracturing Orbs can't be used on influenced items, so there is no route with one.", "m"))
         lines += item_lines

@@ -342,16 +342,23 @@ def hits2(term):
     rx = re.compile(term, re.I)
     return {i for i, lab in enumerate(labels2) if rx.search(lab)}
 check("terms: 'lightning resistance' before 'to lightning'", PC.pick_term(labels2[0], {0}, hits2), "lightning resistance")
-# labels that only differ by their numbers: the whole label (numbers and all) is tried after the words, and when
-# no term finds one mod alone, the closest term (fewest other mods) is offered with what else it finds
-labels3 = ["(26-27)% increased Attack Speed", "(20-21)% increased Attack Speed", "(20-21)% increased Attack Speed",
-           "(17-19)% increased Cast Speed"]
+# a modifier whose words are all in another one too: found as lines of its own, on an item with any roll. Up to 1.5.0 the term was the
+# list text with its numbers, "\+\(175\-189\)...", which no item has, and a run with it never stopped
+flat, both = "+(175-189) to maximum Life", "+(97-144) to Armour / +(34-38) to maximum Life"
+def finds(term, block):
+    return bool(re.search(term, block, re.I | re.M))
+own = {0: "Prime\n+180 to maximum Life\nof Fire\n+40% to Fire Resistance", 1: "Oyster's\n+100 to Armour\n+36 to maximum Life\nof Fire\n+40% to Fire Resistance"}
+def hits4(term):
+    return {i for i, block in own.items() if finds(term, block)}
+check("term: a line of its own", hits4(PC.pick_term(flat, {0}, hits4)), {0})
+check("term: two lines of one modifier", hits4(PC.whole_mod_term(both)), {1})
+check("term: fractured and crafted ones too", finds(PC.whole_mod_term(flat), "Prime\n+180 to maximum Life (fractured)\nx\n+4 to y"), True)
+check("term: nothing after it", finds(PC.whole_mod_term("(39-42)% increased Armour"), "x\n40% increased Armour\n17% increased Stun and Block Recovery"), False)
+labels3 = ["(26-27)% increased Attack Speed", "(20-21)% increased Attack Speed", "(17-19)% increased Cast Speed"]
 def hits3(term):
-    rx = re.compile(term, re.I)
-    return {i for i, lab in enumerate(labels3) if rx.search(lab)}
-check("term: the whole label when only the numbers tell it apart", PC.pick_term(labels3[0], {0}, hits3) is not None
-      and hits3(PC.pick_term(labels3[0], {0}, hits3)) == {0}, True)
-check("closest term: none alone, so the fewest others", PC.closest_term(labels3[1], {1}, hits3)[1], {1, 2})
+    return {i for i, lab in enumerate(labels3) if finds(term, "x\n" + re.sub(r"\((\d+)-\d+\)", r"\1", lab))}
+check("term: none when only the numbers tell it apart", PC.pick_term(labels3[0], {0}, hits3), None)
+check("closest term: none alone, so the fewest others", PC.closest_term(labels3[1], {1}, hits3)[1], {0, 1})
 check("closest term: none at all", PC.closest_term("Nothing like it", {1}, hits3), (None, set()))
 body_ms = PC.match_item(body, PC.families(pools, *PC.find_base(body, index)[:2]))[0]
 life_m = next(mt for mt in body_ms if mt.key == "IncreasedLife|P|0")

@@ -212,25 +212,6 @@ both_ = m.plan_terms_from_labels([labs_[0]])
 check(m.plan_wants(both_, Pool_, lambda i: labs_[i])[0] == [["a"]], f"the plan finds the two-line modifier by {both_}")
 check([bool(m.terms_match(m.parse_terms(both_, m.craft_match_text)[0], x_)) for x_ in (HYBRID_, APART_)] == [True, False], f"a run stops on it with {both_}, and not on two modifiers")
 
-# the plan says where its odds count more than a run stops on, or less: every roll of every tier is compared (numbers review 2026-12-24)
-class Lab_:
-    """Labels with the rolls of each tier, as the planner has them: life T1 to T3, movement speed T1 and T2, a notable."""
-    tiers = {0: [(1, ["Rotund"], "+(100-114) to maximum Life"), (2, ["Virile"], "+(70-99) to maximum Life"), (3, ["Hale"], "+(20-69) to maximum Life")],
-             1: [(1, ["Hellion's"], "35% increased Movement Speed"), (2, ["Gazelle's"], "30% increased Movement Speed")],
-             2: [(1, [], "1 Added Passive Skill is Exposure Therapy")]}
-    def __call__(self, i): return self.tiers[i][0][2]
-    def extra(self, i): return [x for _t, n, text in self.tiers[i] for x in (*n, text)]
-    def rolls(self, i): return self.tiers[i]
-for rx_, floor_, want_ in (('"to maximum life"', {}, []), ('"[789]. to maximum life"', {}, ["part"]), (r'"\d\d\d to maximum life"', {}, ["part"]), (r'"\d+ to maximum life"', {}, []),
-                           ('"1.. to maximum life"', {"a": {1}}, []), ('"[09]. to maximum life"', {"a": {2}}, ["part"]), ('"7. to maximum life"', {}, ["hidden"]), ('"30% increased movement"', {}, ["part"]),
-                           ('"movement speed"', {}, []), ('"1 added passive skill is exposure"', {}, []), ('"^virile$"', {}, ["part"]), ('"rotund|virile"', {"a": {1, 2}}, []),
-                           ('"85 to maximum life"', {}, ["hidden"]), ('"!85 to maximum life"', {}, ["avoid"]), ('"!to maximum life"', {}, []), ('"cold res"', {}, []),
-                           ('"maximum.{0,3}life"', {}, []), ('"to maximum life" "85 to max"', {}, ["hidden"])):
-    got_ = [k_ for _r, k_ in m.plan_gaps(rx_, Pool_, Lab_(), floor_)]
-    check(got_ == want_, f"odds and run on {rx_}, tiers {floor_}: {got_}")
-check(m.tier_rolls("+(3-5) to A / (0.2-0.4)% B") == ["+3 to A / 0.2% B", "+4 to A / 0.3% B", "+5 to A / 0.4% B"], f"the rolls of a tier: {m.tier_rolls('+(3-5) to A / (0.2-0.4)% B')}")
-check(m.tier_rolls("(-10--8)% x") == ["-10% x", "-9% x", "-8% x"] and m.tier_rolls("no number") == ["no number"] and len(m.tier_rolls("(1-9000) y")) <= 201, "... also negative, none, and many")
-
 # what the item regex editor makes also works in the game's search, which finds nothing with (?m) in it (tried there 2026-12-24)
 pinned_ = 0
 for cls_, rows_ in m.craft_data()[0].items():

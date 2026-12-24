@@ -2377,20 +2377,50 @@ on_base("Astrolabe Amulet")
 said_ = plan_('"to dexterity"')
 check("all six influences" in said_ and "no Redeemer or Hunter or Warlord mods" in said_ and jobs_[-1]["infl"] == [1, 2, 3, 4, 5, 6]
       and not any("Fracture" in o_["cat"] for o_ in pl._res["opts"]), f"planner: an Astrolabe Amulet has every influence ({said_[:400]})")
-# a number in the regex: a run looks at it, the plan's chance is for any roll of the stat. It has to say so (numbers review 2026-12-24)
+# a number in the regex counts as it does in a run (tests/test_plan_numbers.py compares the chances with pretend crafts): the plan says which tiers
+# and rolls it counts, finds stats by a number that isn't at the end of a tier, and prices the lowest roll that matches
 on_base("Ruby Ring", "Rings")
-typed_, sv_lbl, sv_fl = [], pl.parse_lbl.config, a.vars["pl_floors"].get()
+typed_, sv_lbl, sv_fl, chance_ = [], pl.parse_lbl.config, a.vars["pl_floors"].get(), {}
+m.run_plan = lambda j, progress=None: jobs_.append(j) or []            # what goes into the calculation is enough here
+def chaos_(j):
+    how_ = {"marks": j["marks"], "want": {}} if j["marks"]["part"] else {"want": {g_: j["want"].get(g_) for s_ in j["sets"] for g_ in s_}, "want_any": j["sets"], "avoid": j["avoid"]}
+    return m.horti_simulate(j["pool"], "chaos", need=j["need"], k_dist=j["kd"], max_p=j["mp"], max_s=j["ms"], trials=40000, min_trials=40000, **how_)["p"]
 pl.parse_lbl.config = lambda **k: typed_.append(k.get("text", ""))
-for regex_, floors_, want_ in (('"[789]. to maximum life"', {}, "part"), ('"to maximum life"', {}, ""), ('"\\d+ to maximum life"', {}, ""), ('"\\d\\d\\d to maximum life"', {}, "part"),
-                               ('"\\d\\d\\d to maximum life"', {"\\d\\d\\d to maximum life": 1}, ""), ('"to fire res" "7. to maximum life"', {}, "hidden"), ('"7. to maximum life"', {}, "hidden"),
-                               ('"to fire res" "!7. to maximum life"', {}, "avoid")):
+for regex_, floors_, want_, box_ in (('"to maximum life"', {}, "", False), ('"[789]. to maximum life"', {}, "Counted for [789]. to maximum life: T", True), ('"7. to maximum life"', {}, "% of its rolls)", True),
+                                     (r'"\d+ to maximum life"', {}, "", False), (r'"\d\d\d to maximum life"', {r"\d\d\d to maximum life": 1}, "to maximum life: T1.", True),
+                                     ('"to maximum life" "7. to maximum life"', {}, "Counted for 7. to maximum life: T", True), ('"to maximum life" "^essences$"', {}, "only what an essence gives", True), ('"to fire res" "!7. to maximum life"', {}, "", False)):
     a.vars["pl_floors"].set(json.dumps(floors_))
     said_ = plan_(regex_)
-    got_ = "part" if "count every one of the stat" in said_ else "hidden" if "can't look for the number" in said_ else "avoid" if "don't know what" in said_ else ""
-    check(got_ == want_, f"planner, {regex_}, tiers {floors_}: {got_!r}, {said_[:300]!r}")
-    check(want_ != "hidden" or "cannot roll" not in said_ and "can roll" not in said_, f"... and it doesn't call it impossible: {said_[:300]!r}")
-    check(("on some of its rolls only" in typed_[-1], "without the number" in typed_[-1]) == (want_ == "part", want_ == "hidden"), f"planner, {regex_}, under the box: {typed_[-1]!r}")
+    chance_[regex_] = chaos_(jobs_[-1])
+    check(want_ in said_ and ("Counted for" in said_) == (want_[:4] in ("Coun", "% of", "to m", "only")), f"planner, {regex_}, tiers {floors_}: {said_[:300]!r}")
+    check(("only the tiers and rolls that match" in typed_[-1]) == box_ and "nothing on this" not in typed_[-1], f"planner, {regex_}, under the box: {typed_[-1]!r}")
+check(abs(chance_['"to maximum life" "7. to maximum life"'] / chance_['"7. to maximum life"'] - 1) < 0.15, f"planner: a second term on the same stat that adds nothing changes nothing ({chance_})")
+check(0 < chance_['"7. to maximum life"'] < chance_['"[789]. to maximum life"'] < chance_['"to maximum life"'] == chance_[r'"\d+ to maximum life"'], f"planner: fewer rolls, less chance ({chance_})")
+plan_('"7[5-9] to maximum life"')
+check(any("(75-79) to maximum Life" in x_ for labs__ in pl._spec["wanted"] for x_ in labs__), f"planner: the sell price is for the lowest roll that matches ({pl._spec['wanted']})")
 a.vars["pl_floors"].set(sv_fl)
+# a mod on your item: whether its own roll matches decides, not its tier
+sv_get_, sv_have_ = pl.item_box.get, (pl.have, pl.have_tiers, pl.frac_group)
+for roll_, regex_, met_, low_ in ((72, '"7. to maximum life"', 1, False), (81, '"7. to maximum life"', 0, True), (72, '"to fire res" "!7. to maximum life"', -1, False), (81, '"to fire res" "!7. to maximum life"', 0, False)):
+    pl.item_box.get = lambda *x, _r=roll_: "Item Class: Rings\nRarity: Rare\nx\nRuby Ring\n--------\nItem Level: 84\n--------\n{ Prefix Modifier \"Robust\" (Tier: 3) }\n+%d(70-84) to maximum Life\n" % _r
+    pl._read_box()
+    plan_(regex_)
+    job_ = jobs_[-1]
+    on_ = job_["marks"]["on"]["IncreasedLife"][0][1]
+    check(m.marks_met(job_["marks"], on_) == met_ and pl._scratch == (met_ == 1) and (pl._scratch or bool(job_["have_low"]) == low_), f"planner: +{roll_} life on the item, {regex_}: {on_}, {pl._scratch}, {job_['have_low']}")
+    said_ = "\n".join(t for t, _tag in put_[-1])
+    check(("has a roll that your regex doesn't match" in said_) == low_, f"... and it says so: {said_[:300]!r}")
+pl.item_box.get = sv_get_
+pl._clear_item()
+# a fractured mod picked from the list instead: its roll isn't known, so only what all of its rolls meet counts
+pl.frac_group = "IncreasedLife"
+plan_('"to maximum life" "4.% to fire res"')
+check(jobs_[-1]["frac"] == "IncreasedLife" and jobs_[-1]["marks"]["on"]["IncreasedLife"] == ((1.0, 1),) and not jobs_[-1]["have_unread"], f"planner: a fractured mod picked by hand counts ({jobs_[-1]['marks']['on']})")
+pl.frac_group = "IncreasedLife"
+plan_('"[789]. to maximum life" "to fire res"')
+said_ = "\n".join(t for t, _tag in put_[-1])
+check(jobs_[-1]["have_unread"] == ["IncreasedLife"] and "has a roll that isn't known" in said_, f"... and it says when its roll would matter ({jobs_[-1]['have_unread']}, {said_[:300]!r})")
+pl._clear_item()
 pl.parse_lbl.config = sv_lbl
 m.run_plan, m.planner_prices, m.threading.Thread, pl.after, pl._put, pl._auto_plan_later = sv_
 
