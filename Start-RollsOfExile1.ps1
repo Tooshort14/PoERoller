@@ -1,4 +1,4 @@
-# Starts the PoE Roller. On the first launch it finds Python (or downloads it from
+# Starts Rolls of Exile 1. On the first launch it finds Python (or downloads it from
 # python.org if the computer has none), sets up the program's libraries, and then opens the program.
 # Later launches skip all of that and just open the program.
 
@@ -8,14 +8,14 @@ Add-Type -AssemblyName System.Windows.Forms
 
 $AppDir       = $PSScriptRoot
 $Script       = Join-Path $AppDir "chaos_map_ui.py"
-$Root         = Join-Path $env:LOCALAPPDATA "MapChaosRoller"
+$Root         = Join-Path $env:LOCALAPPDATA "MapChaosRoller"      # the old name stays: what an older launcher set up is used again
 $PyHome       = Join-Path $Root "python"
 $Venv         = Join-Path $Root "venv"
 $InstallerUrl = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
 $Packages     = @("pyautogui", "pyperclip", "pynput", "pillow")
 
 function Show-Message($text, $icon) {
-    [System.Windows.Forms.MessageBox]::Show($text, "PoE Roller", "OK", $icon) | Out-Null
+    [System.Windows.Forms.MessageBox]::Show($text, "Rolls of Exile 1", "OK", $icon) | Out-Null
 }
 
 # True if this python can run the program (version 3.9 or newer, and tkinter is present).
@@ -55,7 +55,7 @@ function Install-Python {
         "Download and install it now?`n`n" +
         "It is about 26 MB from python.org, is installed only for this program, " +
         "and does not need administrator rights.",
-        "PoE Roller", "YesNo", "Question")
+        "Rolls of Exile 1", "YesNo", "Question")
     if ($answer -ne "Yes") { exit 1 }
 
     New-Item -ItemType Directory -Force -Path $Root | Out-Null

@@ -1,4 +1,4 @@
-# PoE Roller (Path of Exile 1)
+# Rolls of Exile 1 (Path of Exile 1; called PoE Roller up to 1.4.0)
 
 Crafting helper for Windows (Python, tkinter): repeats a craft until the item matches the player's regex, and works
 out odds and costs. Public repo: github.com/Tooshort14/PoERoller. Real players use it and spend real currency on what
@@ -83,6 +83,10 @@ search with `grep -nE "..." chaos_map_ui.py | cut -c1-160`.
 | Recombinator | `RecombTab`, functions `recomb_*` |
 | Dashboard; Settings | `DashboardTab`; `SettingsTab` |
 | Map regex builder; item regex editor | `MapRegexBuilder`; `CraftRegexEditor` |
+| Safe version (never clicks, types or looks at the screen) | `SAFE`, `NoInput`, `SafeCraftTab`; `poe1_edition.py`; `tests/smoke_safe.py` |
+
+`python tools/build_exe.py` builds both downloads: `RollsOfExile1.exe` (also published as `MapChaosRoller.exe`, for the
+updater of old versions) and `RollsOfExile1-Safe.exe`.
 
 `python tools/make_baseline.py <samples file>` rebuilds the built-in map sample from the owner's own
 `chaos_map_samples.json`.

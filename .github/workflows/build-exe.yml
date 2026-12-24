@@ -1,8 +1,8 @@
 name: Build exe
 
 # Runs on every push to main (and by hand from the Actions tab). The tests always run. When APP_VERSION in
-# chaos_map_ui.py has no release yet, it also builds the exe and publishes release v<APP_VERSION>; the in-app
-# updater then offers it to everyone. Pushes that keep the version only test, so a release is never replaced.
+# chaos_map_ui.py has no release yet, it also builds both exes (tools/build_exe.py) and publishes release
+# v<APP_VERSION>; the in-app updater then offers it to everyone. Pushes that keep the version only test, so a release is never replaced.
 on:
   push:
     branches: [main, master]
@@ -40,34 +40,36 @@ jobs:
           pip install -r requirements.txt pyinstaller
       - name: Tests (stubbed game, nothing is clicked)
         run: python tests/run_all.py
-      - name: Build
+      - name: Build both versions, with checksums
         if: steps.ver.outputs.new == 'true'
-        run: >
-          pyinstaller --noconfirm --clean --onefile --windowed --noupx
-          --name MapChaosRoller
-          --hidden-import pynput.keyboard._win32
-          --hidden-import pynput.mouse._win32
-          chaos_map_ui.py
-      - name: Checksum
-        if: steps.ver.outputs.new == 'true'
-        shell: pwsh
-        run: |
-          $h = (Get-FileHash dist/MapChaosRoller.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  MapChaosRoller.exe" | Out-File -Encoding ascii dist/MapChaosRoller.exe.sha256
+        run: python tools/build_exe.py
       - uses: actions/upload-artifact@v4
         if: steps.ver.outputs.new == 'true'
         with:
-          name: MapChaosRoller-exe
-          path: dist/MapChaosRoller.exe
+          name: RollsOfExile1-exe
+          path: |
+            dist/RollsOfExile1.exe
+            dist/RollsOfExile1-Safe.exe
       - name: Publish release
         if: steps.ver.outputs.new == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
-          name: PoE Roller v${{ steps.ver.outputs.v }}
+          name: Rolls of Exile 1 v${{ steps.ver.outputs.v }}
           target_commitish: ${{ github.sha }}
+          body: |
+            **RollsOfExile1.exe**: everything, including the runs that click for you. Automating the game goes against Grinding Gear Games' rules and can get an account banned: your own risk.
+
+            **RollsOfExile1-Safe.exe**: no automation. It never clicks, types or moves the mouse. The lowest-risk way to use it, not a promise.
+
+            Rolls of Exile 1 was called PoE Roller. MapChaosRoller.exe is the same file as RollsOfExile1.exe, so that older versions can update themselves. New here? Take one of the two above.
           generate_release_notes: true
           make_latest: true
+          fail_on_unmatched_files: true
           files: |
+            dist/RollsOfExile1.exe
+            dist/RollsOfExile1.exe.sha256
+            dist/RollsOfExile1-Safe.exe
+            dist/RollsOfExile1-Safe.exe.sha256
             dist/MapChaosRoller.exe
             dist/MapChaosRoller.exe.sha256

@@ -35,7 +35,7 @@ def fetch_code(text, opener=None):
         url = f"https://pastebin.com/raw/{m2.group(1)}"
     if not url:
         return t
-    req = urllib.request.Request(url, headers={"User-Agent": "PoERoller (build import)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "RollsOfExile1 (build import)"})
     with (opener or urllib.request.urlopen)(req, timeout=15) as r:
         return r.read().decode("utf-8").strip()
 

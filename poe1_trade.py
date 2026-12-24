@@ -16,7 +16,7 @@ STATS_URL = TRADE_API + "/data/stats"
 ITEMS_URL = TRADE_API + "/data/items"
 SEARCH_PAGE = "https://www.pathofexile.com/trade/search/{league}?q={q}"
 EXCHANGE_PAGE = "https://www.pathofexile.com/trade/exchange/{league}?q={q}"
-UA = "PoERoller/{ver} (+https://github.com/Tooshort14/PoERoller)"
+UA = "RollsOfExile1/{ver} (+https://github.com/Tooshort14/PoERoller)"
 CACHE_DAYS = 7
 
 ARMOUR_CLASSES = {"Body Armours", "Boots", "Gloves", "Helmets", "Shields"}

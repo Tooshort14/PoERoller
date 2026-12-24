@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
-- New: a Safe version without any automation. It never clicks, types, moves the mouse or takes a picture of the screen, and it looks at the clipboard only when you press its key or button. It keeps the Build crafter, Craft planner, Recombinator, Price check, Profit finder, Flip finder, Map tracker, Search regex, the map regex builder with its odds, and the regex and odds tools of the three crafting pages. A Safe version is the lowest-risk way to use the program, not a promise: Grinding Gear Games approves no tool.
+- **New name: Rolls of Exile 1** (it was PoE Roller), with a new icon. Same program: your settings, regexes and history stay, and it updates itself as usual.
+- **New: Rolls of Exile 1 Safe**, a second download without any automation. It never clicks, types, moves the mouse or takes a picture of the screen, and it looks at the clipboard only when you press its key or button. It keeps the Build crafter, Craft planner, Recombinator, Price check, Profit finder, Flip finder, Map tracker, Search regex, the map regex builder with its odds, and the regex and odds tools of the three crafting pages. It is the lowest-risk way to use the program, not a promise: Grinding Gear Games approves no tool. Each version updates only itself.
 - The "Update available" bar is on every page. In 1.4.0 it was on the Map chaos page only, and the program opens on Home, so you could miss it.
 - Map odds say whose maps were counted: the T16 Originator maps that come with the program were called "your own".
 

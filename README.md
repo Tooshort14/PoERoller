@@ -1,6 +1,25 @@
-# PoE Roller
+# Rolls of Exile 1
 
-A Windows desktop tool for **Path of Exile 1** that repeats crafts until the item matches the regex you
+Your crafting buddy for Path of Exile 1 (Windows, beta).
+
+*Formerly PoE Roller. Same program, new name: if you already have it, it updates itself as usual and keeps your settings.*
+
+## Two versions
+
+| | **RollsOfExile1.exe** | **RollsOfExile1-Safe.exe** |
+| --- | --- | --- |
+| Planners, odds, prices, map tracker, regex tools | yes | yes |
+| Rolls maps and crafts items for you, stash tools, chat keys | yes | no |
+| Clicks, types, moves the mouse or takes pictures of the screen | yes | never |
+| Looks at the clipboard | by itself while it runs, and when you copy an item | only when you press its key or a button, once per press |
+| Risk for your account | automation goes against Grinding Gear Games' rules and can get an account banned | the lowest-risk way to use it, not a promise: GGG approves no tool |
+
+The Safe version is built without the library that clicks and presses keys. Each version updates only itself. Both use the same
+settings, so don't keep both open at the same time: the one you close last saves its settings over the other's.
+
+The rest of this page is about the full version unless it says otherwise.
+
+A Windows desktop tool that repeats crafts until the item matches the regex you
 choose. Pages: **Map chaos** (rolls rare maps with Chaos Orbs, a whole inventory at a time), **Alteration crafting**,
 **Horticrafting**, **Essence / Chaos**, **Build crafter** (the tiers of a Path of Building build), **Craft planner** (works
 out the cheapest way to get the stats you want), **Recombinator**, **Price check**, **Profit finder**, **Flip finder**,
@@ -38,9 +57,9 @@ includes a map regex builder, an item regex editor and odds / cost calculators.
 
 ## Quick start
 
-1. Download **MapChaosRoller.exe** from the [latest release](https://github.com/Tooshort14/PoERoller/releases/latest).
+1. Download **RollsOfExile1.exe** or **RollsOfExile1-Safe.exe** from the [latest release](https://github.com/Tooshort14/PoERoller/releases/latest).
 2. Double-click it. Nothing to install.
-   To run it from the source code instead, double-click `Start_PoERoller.bat`: it finds Python, or offers to download it
+   To run it from the source code instead, double-click `Start_RollsOfExile1.bat`: it finds Python, or offers to download it
    from python.org, and sets up its libraries. That takes a minute or two the first time.
 3. In Path of Exile use **Windowed Fullscreen**, open your stash and put your maps in your inventory.
 4. In the program:
@@ -57,20 +76,20 @@ Windows may show "Windows protected your PC" for downloaded scripts. Click **Mor
 ## Offline version (no library downloads)
 
 On a computer with working internet, double-click `make_offline_bundle.bat`. It collects the libraries
-and makes `MapChaosRoller-offline.zip`. Whoever receives that zip does not need to download any
+and makes `RollsOfExile1-offline.zip`. Whoever receives that zip does not need to download any
 libraries; the launcher installs them from the included `wheels` folder. Build it with Python 3.12 for
 the best match, because that is the version the launcher installs. If the other computer has no Python
 at all, the launcher still downloads it from python.org.
 
-## Building a single .exe
+## Building the .exe files
 
 If you would rather send one file that needs no Python on the other computer:
 
 1. Install Python 3 on the computer that builds it.
 2. Double-click `build_exe.bat`.
-3. Send `dist\MapChaosRoller.exe`.
+3. Send `dist\RollsOfExile1.exe` or `dist\RollsOfExile1-Safe.exe`.
 
-Settings and logs are stored in `%APPDATA%\MapChaosRoller` for the `.exe`, and next to
+Settings and logs are stored in `%APPDATA%\MapChaosRoller` (the first name of this program) for the `.exe`, and next to
 `chaos_map_ui.py` when run as a script. Antivirus programs sometimes flag packaged Python programs
 that control the mouse. Scanning the file at virustotal.com first is a good idea.
 
@@ -137,9 +156,10 @@ MIT. See [LICENSE](LICENSE).
 The exe checks this project's GitHub releases when it starts. If a newer version exists, a bar
 appears at the top with **Update now**. It downloads the new exe, verifies its checksum, replaces
 itself and restarts. Your settings and presets are kept. If it ever fails, use **Manual download**.
+`MapChaosRoller.exe` in a release is the same file as `RollsOfExile1.exe`: versions up to 1.4.0 look for that name.
 
 **Publishing a new version:** raise `APP_VERSION` in `chaos_map_ui.py` and push to main. The *Build exe* workflow runs
-the tests, builds the exe and publishes the release the updater reads.
+the tests, builds both versions (`tools/build_exe.py`) and publishes the release the updater reads.
 
 ## Alteration crafting tab
 

@@ -676,6 +676,37 @@ check(pages_ == {n for n, _d in m.HomeTab.TILES}, f"Home cards match the pages (
 # the Originator maps are mostly the ones that come with the program: not "your own" (2026-12-23)
 check("your own" not in m.maps_counted(4932, m.ODDS_ORIG) and "come with the program" in m.maps_counted(4932, m.ODDS_ORIG)
       and m.maps_counted(75, "T16") == "75 of your own T16 maps", "the odds say whose maps were counted")
+# the new name (2026-12-23) and the updater: this version takes its own file, or the one under the old name from an older release
+import io
+check((m.APP_NAME, m.TAGLINE, m.FORMERLY) == ("Rolls of Exile 1", "Your crafting buddy for PoE1.", "Formerly PoE Roller"), f"the name ({m.APP_NAME})")
+hero_said, hero_text = [], a.home.hero.create_text
+a.home.hero.create_text = lambda *x, text="", **k: hero_said.append(text)
+a.home.hero.cget = lambda key: "168"
+a.home._draw_hero()
+a.home.hero.create_text = hero_text
+check(m.APP_NAME in hero_said and any(m.TAGLINE in t for t in hero_said) and any(m.FORMERLY in t for t in hero_said), f"Home says it ({hero_said})")
+
+
+def release(*names):
+    data = json.dumps({"tag_name": "v9.9.9", "body": "", "assets": [{"name": n, "browser_download_url": "url/" + n} for n in names]}).encode()
+    return lambda url, timeout=10: io.BytesIO(data)
+
+
+get_real, NEW, SAFE_EXE, OLD = m._http_get, "RollsOfExile1.exe", "RollsOfExile1-Safe.exe", "MapChaosRoller.exe"
+for names, want in (((OLD, OLD + ".sha256", SAFE_EXE, NEW, NEW + ".sha256"), NEW), ((SAFE_EXE, OLD, OLD + ".sha256"), OLD), ((SAFE_EXE, SAFE_EXE + ".sha256"), None), ((), None)):
+    m._http_get = release(*names)
+    got = m.fetch_latest_release()
+    check((got and (got["exe_url"], got["sha_url"])) == (want and ("url/" + want, "url/" + want + ".sha256")), f"the full version's update from {names}: {got}")
+m._http_get = get_real
+said_ = lambda title: m.ntfy_commands([json.dumps({"event": "message", "time": 9, "message": "stop", "title": title})], 0)
+check(said_(m.APP_NAME) == [] and said_("PoE Roller") == [] and said_("") == [(9, "stop")], "messages of the app itself are no phone commands, under the old name either")
+check(m._data_dir.__code__ and "MapChaosRoller" in m._data_dir.__code__.co_consts, "the settings folder keeps its old name")
+check(m.WHATS_NEW and m.WHATS_NEW[0][0] and "PoE Roller" in " ".join(m.WHATS_NEW[0][1]), "What's new tells about the name first")
+# the window's icon and the picture on Home come from the program itself, so the exe has them
+import base64
+for size in (64, 256):
+    pic = Image.open(io.BytesIO(base64.b64decode(getattr(m.ICON, f"PNG_{size}"))))
+    check(pic.size == (size, size) and pic.getpixel((0, 0))[3] == 0, f"the icon in {size} pixels")
 # the update bar sits over every page: in 1.4.0 it was on the Map chaos page only, and the program opens on Home
 bar_calls, side_, slaves_real, pack_real = [], W(), a.pack_slaves, a.update_bar.pack
 a.pack_slaves, a.update_bar.pack = lambda: [side_, a.tabs], lambda **k: bar_calls.append(k)

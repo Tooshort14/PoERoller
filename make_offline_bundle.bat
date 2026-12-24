@@ -26,20 +26,20 @@ if exist wheels rmdir /s /q wheels
 if errorlevel 1 goto :fail
 
 if exist _bundle rmdir /s /q _bundle
-mkdir _bundle\MapChaosRoller
-copy /y chaos_map_ui.py _bundle\MapChaosRoller\ >nul
-copy /y poe1_*.py _bundle\MapChaosRoller\ >nul
-copy /y Start_PoERoller.bat _bundle\MapChaosRoller\ >nul
-copy /y Start-PoERoller.ps1 _bundle\MapChaosRoller\ >nul
-copy /y README_FIRST.txt _bundle\MapChaosRoller\ >nul
-xcopy /e /i /q wheels _bundle\MapChaosRoller\wheels >nul
-powershell -NoProfile -Command "Compress-Archive -Path '_bundle\MapChaosRoller' -DestinationPath 'MapChaosRoller-offline.zip' -Force"
+mkdir _bundle\RollsOfExile1
+copy /y chaos_map_ui.py _bundle\RollsOfExile1\ >nul
+copy /y poe1_*.py _bundle\RollsOfExile1\ >nul
+copy /y Start_RollsOfExile1.bat _bundle\RollsOfExile1\ >nul
+copy /y Start-RollsOfExile1.ps1 _bundle\RollsOfExile1\ >nul
+copy /y README_FIRST.txt _bundle\RollsOfExile1\ >nul
+xcopy /e /i /q wheels _bundle\RollsOfExile1\wheels >nul
+powershell -NoProfile -Command "Compress-Archive -Path '_bundle\RollsOfExile1' -DestinationPath 'RollsOfExile1-offline.zip' -Force"
 if errorlevel 1 goto :fail
 rmdir /s /q _bundle
 
 echo.
 echo ============================================================
-echo  Done. Send this file:  %~dp0MapChaosRoller-offline.zip
+echo  Done. Send this file:  %~dp0RollsOfExile1-offline.zip
 echo  It still downloads Python itself if the other computer has none.
 echo ============================================================
 pause

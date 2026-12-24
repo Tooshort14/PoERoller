@@ -1,5 +1,5 @@
 """
-PoE Roller - GUI version
+Rolls of Exile 1 - crafting helper for Path of Exile 1
 Install:  pip install pyautogui pyperclip pynput
 Run:      python chaos_map_ui.py   (admin terminal recommended)
 """
@@ -24,6 +24,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog, filedialog
 import tkinter.font as tkfont
 
+import poe1_icon as ICON
 from poe1_edition import EDITION
 
 SAFE = EDITION == "safe"        # the Safe version: no automation at all
@@ -144,12 +145,22 @@ if _real_moveTo is not None:
     pyautogui.moveTo = _tracked_moveTo
 pyautogui.click = _tracked_click
 
-APP_NAME = "PoE Roller Safe" if SAFE else "PoE Roller"
-APP_VERSION = "1.4.0"
+APP_NAME = "Rolls of Exile 1 Safe" if SAFE else "Rolls of Exile 1"
+TAGLINE = "Your crafting buddy for PoE1."
+OLD_NAME = "PoE Roller"
+FORMERLY = "Formerly PoE Roller"      # for a few releases after the new name (2026-12-23)
+APP_VERSION = "1.5.0"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-23"
+WHATS_NEW_ID = "2026-12-24"
+NEWS_KEY = "whats_new_seen_safe" if SAFE else "whats_new_seen"      # each version shows its own notes once
 WHATS_NEW = [
-    ("Do this first", [
+    ("A new name", [
+        "This program was called PoE Roller. It is the same program: your settings, regexes and history are still there.",
+        "New: Rolls of Exile 1 Safe, a separate download without any automation. It never clicks, types or moves the mouse, and "
+        "keeps the planners, odds, prices and regex tools. Both use the same settings, and each one updates only itself.",
+        "The \"Update available\" bar is on every page now. In 1.4.0 it was only on the Map chaos page.",
+    ]),
+    ("Do this first, if you had a version before 1.4.0", [
         "Make your Alteration target regex again. \"Shorten names\" made short pieces that other modifiers have too, for "
         "about 1 in 4 stats, so a run could stop on the wrong item. Pieces are checked against every modifier of the item "
         "type now, and Start asks when your regex still has such a piece.",
@@ -184,9 +195,27 @@ WHATS_NEW = [
         "and loading the map device. They are the most likely thing to get an account banned. Your own risk.",
     ]),
 ]
+if SAFE:
+    WHATS_NEW = [
+        ("What this version is", [
+            "The same planners, odds, prices and regex tools as Rolls of Exile 1, without any automation. It never clicks, types or "
+            "moves the mouse, and it takes no pictures of the screen.",
+            "It looks at the clipboard only when you press its price check key or one of its buttons, once per press. It uses what it "
+            "finds there for that one answer. A price check sends the item's modifiers to the trade site to search for it.",
+            "It is the lowest-risk way to use the program, not a promise: Grinding Gear Games approves no tool.",
+        ]),
+        ("How to use it", [
+            "You craft yourself. Make a regex on one of the odds pages and see what it costs on average. Then hover the item in the "
+            "game, press Ctrl+Alt+C, and press \"Check the copied item\".",
+            "Settings and regexes are shared with the full version, if you use that one too.",
+        ]),
+    ]
 GITHUB_REPO = "Tooshort14/PoERoller"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
-EXE_ASSET = "MapChaosRoller-Safe.exe" if SAFE else "MapChaosRoller.exe"       # each version updates only to itself
+# The files of a release this version updates to, the first one it finds. Each version updates only to itself. The full one is also
+# published under its old name, for players whose updater only knows that.
+EXE_NAME = "RollsOfExile1-Safe" if SAFE else "RollsOfExile1"
+EXE_ASSETS = (EXE_NAME + ".exe",) if SAFE else (EXE_NAME + ".exe", "MapChaosRoller.exe")
 
 
 def _data_dir():
@@ -1197,14 +1226,14 @@ def words_match(query, *texts):
 
 
 def _http_get(url, timeout=10):
-    req = urllib.request.Request(url, headers={"User-Agent": "MapChaosRoller-updater",
+    req = urllib.request.Request(url, headers={"User-Agent": "RollsOfExile1-updater",
                                                "Accept": "application/vnd.github+json"})
     return urllib.request.urlopen(req, timeout=timeout)
 
 
 PRICE_API = "https://poe.ninja/poe1/api/economy"
 # poe.ninja asks apps to identify themselves; put your contact (Discord / e-mail) here.
-PRICE_UA = "MapChaosRoller-prices (PoE crafting helper; only fetched when a user presses the button)"
+PRICE_UA = "RollsOfExile1-prices (PoE crafting helper; only fetched when a user presses the button)"
 PRICE_NAMES = {"alt": "Orb of Alteration", "aug": "Orb of Augmentation", "regal": "Regal Orb",
                "exalt": "Exalted Orb", "scour": "Orb of Scouring", "trans": "Orb of Transmutation"}
 _price_cache = {}
@@ -1388,11 +1417,12 @@ def fetch_latest_release():
     with _http_get(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest") as r:
         data = json.loads(r.read().decode("utf-8"))
     assets = {a["name"]: a["browser_download_url"] for a in data.get("assets", [])}
-    if EXE_ASSET not in assets:
+    exe = next((n for n in EXE_ASSETS if n in assets), None)
+    if exe is None:
         return None
     return {"version": str(data.get("tag_name", "")).lstrip("vV"),
-            "exe_url": assets[EXE_ASSET],
-            "sha_url": assets.get(EXE_ASSET + ".sha256"),
+            "exe_url": assets[exe],
+            "sha_url": assets.get(exe + ".sha256"),
             "notes": data.get("body") or ""}
 
 
@@ -1425,7 +1455,7 @@ def download_update(info, dest, progress=None):
 
 def launch_swap(new_exe, old_exe):
     """Start a helper that waits for this program to exit, replaces the exe, and relaunches."""
-    bat = os.path.join(os.path.dirname(new_exe), "MapChaosRoller_update.bat")
+    bat = os.path.join(os.path.dirname(new_exe), EXE_NAME + "_update.bat")
     with open(bat, "w", encoding="utf-8") as f:
         f.write(f'''@echo off
 set /a n=0
@@ -4755,7 +4785,7 @@ def refresh_base_data():
     """Download the current base item data and keep it next to the config, so base levels and stats stay current
     between app releases. Returns (bases saved, bases that were not in the old table)."""
     req = urllib.request.Request("https://repoe-fork.github.io/base_items.min.json",
-                                 headers={"User-Agent": "PoERoller"})
+                                 headers={"User-Agent": "RollsOfExile1"})
     with urllib.request.urlopen(req, timeout=90) as r:
         data = json.loads(r.read().decode("utf-8"))
     names = set()
@@ -8902,7 +8932,7 @@ class SettingsTab(ttk.Frame):
         ttk.Entry(f4, textvariable=self.vars["notify_url"], width=60).grid(row=2, column=0, sticky="w")
 
         def test():
-            if send_notify(self.vars["notify_url"].get(), "Test from PoE Roller: phone alerts work."):
+            if send_notify(self.vars["notify_url"].get(), f"Test from {APP_NAME}: phone alerts work."):
                 messagebox.showinfo("Phone alerts", "Test sent. It should arrive within a few seconds.", parent=self)
             else:
                 messagebox.showwarning("Phone alerts", "Paste an address that starts with https:// first.",
@@ -9017,12 +9047,12 @@ def send_notify(url, text):
     def work():
         try:
             if "discord" in url.lower():
-                data = json.dumps({"content": text[:1900], "username": "PoE Roller"}).encode()
+                data = json.dumps({"content": text[:1900], "username": APP_NAME}).encode()
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json",
-                                                                      "User-Agent": "PoERoller"})
+                                                                      "User-Agent": "RollsOfExile1"})
             else:
-                req = urllib.request.Request(url, data=text.encode(), headers={"Title": "PoE Roller",
-                                                                               "User-Agent": "PoERoller"})
+                req = urllib.request.Request(url, data=text.encode(), headers={"Title": APP_NAME,
+                                                                               "User-Agent": "RollsOfExile1"})
             urllib.request.urlopen(req, timeout=10).read()
         except Exception:
             pass
@@ -9037,7 +9067,7 @@ class SetupGuide(tk.Toplevel):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
-        self.title("PoE Roller - setup guide")
+        self.title(f"{APP_NAME} - setup guide")
         self.configure(bg=BG)
         self.transient(app)
         self.step = 0
@@ -9235,7 +9265,7 @@ class CompactView(tk.Toplevel):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
-        self.title("PoE Roller - compact")
+        self.title(f"{APP_NAME} - compact")
         self.configure(bg=BG)
         self.resizable(False, False)
         try:
@@ -9246,7 +9276,7 @@ class CompactView(tk.Toplevel):
         pad.pack(fill="both", expand=True, padx=14, pady=12)
         head = tk.Frame(pad, bg=BG)
         head.pack(fill="x")
-        tk.Label(head, text="PoE Roller", bg=BG, fg=ACCENT, font=("Segoe UI Semibold", 13)).pack(side="left")
+        tk.Label(head, text=APP_NAME, bg=BG, fg=ACCENT, font=("Segoe UI Semibold", 13)).pack(side="left")
         self.status = tk.Label(head, text="IDLE", bg=BG, fg=MUTED, font=("Segoe UI Semibold", 10))
         self.status.pack(side="right")
         card = tk.Frame(pad, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -9362,10 +9392,21 @@ def price_key_hint(key):
             f"Hotkeys page.") if k else ""
 
 
+def icon_picture(widget, size):
+    """The program's icon as a Tk picture, or "" when it can't be shown."""
+    try:
+        return tk.PhotoImage(master=widget, data=getattr(ICON, f"PNG_{size}"))
+    except Exception:
+        return ""
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"{APP_NAME} {APP_VERSION}")
+        self._icon_img = icon_picture(self, 256)      # kept: Tk drops a picture nobody holds
+        if self._icon_img:
+            self.iconphoto(True, self._icon_img)
         self.configure(bg=BG)
         fit_window(self, 1300, 940, 1240, 760) if self._wants_sidebar() else fit_window(self, 1020, 940, 900, 560)
 
@@ -9425,9 +9466,7 @@ class App(tk.Tk):
             threading.Thread(target=self._mouse_watch, daemon=True).start()
         self.after(100, self._poll)
         self.after(2500, lambda: threading.Thread(target=self._check_update, daemon=True).start())
-        if SAFE:
-            pass                              # the guide and the news are about rolling
-        elif self._first_run:
+        if self._first_run and not SAFE:      # the guide is about rolling; Safe's news say what it is
             self.after(700, self._show_welcome)
         elif self.whats_new_seen != WHATS_NEW_ID:
             self.after(900, self.show_whats_new)
@@ -9559,7 +9598,7 @@ class App(tk.Tk):
             self._preset_sel = "Current regex"
         if self._preset_sel not in [n for n, _ in self.presets]:
             self._preset_sel = ""
-        self.whats_new_seen = str(data.pop("whats_new_seen", "") or "")
+        self.whats_new_seen = str(data.pop(NEWS_KEY, "") or "")
         self._sel_init = data.pop("selected_slots_v2", None)
         self.craft_sel_init = data.pop("craft_selected", None)
         raw_cp = data.pop("craft_presets", None)
@@ -9597,7 +9636,7 @@ class App(tk.Tk):
             data["builder_custom_mods"] = self.custom_mods
             data["builder_imported"] = self.imported_affixes
             data["regex_preset_selected"] = self.preset_var.get()
-            data["whats_new_seen"] = self.whats_new_seen
+            data[NEWS_KEY] = self.whats_new_seen
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
             if not quiet:
@@ -10272,8 +10311,8 @@ class App(tk.Tk):
         line.pack(side="left", fill="y", before=self.tabs)
         brand = tk.Frame(side, bg=NAV_BG)
         brand.pack(fill="x", padx=20, pady=(16, 4))
-        tk.Label(brand, text=APP_NAME, bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 14)).pack(anchor="w")
-        tk.Label(brand, text=f"v{APP_VERSION}", bg=NAV_BG, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w")
+        tk.Label(brand, text=APP_NAME.replace(" Safe", ""), bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 14)).pack(anchor="w")
+        tk.Label(brand, text=("Safe version  \u00b7  " if SAFE else "") + f"v{APP_VERSION}", bg=NAV_BG, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w")
         groups = {"top": (tk.Frame(side, bg=NAV_BG), ACCENT)}
         groups["top"][0].pack(fill="x", pady=(6, 0))
         for key, title, color in NAV_SECTIONS:
@@ -10362,7 +10401,7 @@ class App(tk.Tk):
             self.open_guide()
             return
         messagebox.showinfo(
-            "Welcome to the PoE Roller",
+            f"Welcome to {APP_NAME}",
             "Quick start\n\n"
             "1. In Path of Exile use Windowed Fullscreen, open your stash, and put your maps "
             "in your inventory.\n"
@@ -11109,7 +11148,7 @@ class App(tk.Tk):
             data = {}
         keep = {}
         for k, v in sorted(data.items()):
-            if k.endswith(("_x", "_y")) or k in ("whats_new_seen", "notify_url") or k.startswith("key_") \
+            if k.endswith(("_x", "_y")) or k.startswith("whats_new_seen") or k == "notify_url" or k.startswith("key_") \
                     or k.startswith("pos_") or k.endswith("_pos"):
                 continue
             keep[k] = v
@@ -11538,7 +11577,7 @@ class App(tk.Tk):
                 if not topic or not self.vars["phone_control"].get():
                     continue
                 req = urllib.request.Request(f"{topic[0]}/{topic[1]}/json?poll=1&since={since}",
-                                             headers={"User-Agent": "PoERoller"})
+                                             headers={"User-Agent": "RollsOfExile1"})
                 with urllib.request.urlopen(req, timeout=15) as r:
                     lines = r.read().decode("utf-8", errors="replace").splitlines()
                 for ts, word in ntfy_commands(lines, since):
@@ -12474,7 +12513,7 @@ class App(tk.Tk):
     def _export_settings(self):
         self._save_config(quiet=True)
         path = filedialog.asksaveasfilename(parent=self, defaultextension=".json",
-                                            initialfile="PoERoller-settings.json",
+                                            initialfile="RollsOfExile1-settings.json",
                                             filetypes=[("Settings file", "*.json")])
         if not path:
             return
@@ -12482,6 +12521,7 @@ class App(tk.Tk):
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
             data.pop("whats_new_seen", None)
+            data.pop("whats_new_seen_safe", None)
             data.pop("notify_url", None)
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -12601,7 +12641,7 @@ class App(tk.Tk):
         self.update_btn.config(state="disabled")
         self.update_label.config(text="Downloading update... 0%")
         old_exe = sys.executable
-        new_exe = os.path.join(os.path.dirname(old_exe), "MapChaosRoller.update.exe")
+        new_exe = os.path.join(os.path.dirname(old_exe), EXE_NAME + ".update.exe")
 
         def work():
             last = [-1]
@@ -20771,14 +20811,14 @@ def ntfy_topic(url):
 
 def ntfy_commands(lines, since_ts):
     """New phone commands from ntfy's JSON poll output: [(time, 'stop'|'pause'|'resume'|'status')].
-    Messages the app sent itself carry the title 'PoE Roller' and are skipped."""
+    Messages the app sent itself carry its name as the title (the old one, from an older copy) and are skipped."""
     out = []
     for line in lines:
         try:
             ev = json.loads(line)
         except Exception:
             continue
-        if ev.get("event") != "message" or ev.get("title") == "PoE Roller" or int(ev.get("time", 0)) <= since_ts:
+        if ev.get("event") != "message" or ev.get("title") in (APP_NAME, OLD_NAME) or int(ev.get("time", 0)) <= since_ts:
             continue
         word = str(ev.get("message", "")).strip().lower()
         if word in ("stop", "pause", "resume", "status"):
@@ -21824,6 +21864,8 @@ class HomeTab(ttk.Frame):
         rows = SAMPLES.get("rows")
         return len(rows) if rows is not None else None
 
+    _logo = None                                        # the picture on the banner ("" when Tk can't show it)
+
     def _draw_hero(self):
         c = self.hero
         c.delete("all")
@@ -21840,17 +21882,15 @@ class HomeTab(ttk.Frame):
                 t = math.radians(k)
                 pts += [x0 + sx * (r + r * math.cos(t)), y0 + sy * (r + r * math.sin(t))]
             c.create_polygon(pts, fill=BG, outline=BG)
-        cx, cy = 70, h // 2                             # logo: a gold hexagon (a map) with an inner facet
-        hexa = lambda rr: [v for k in range(6) for v in (cx + rr * math.cos(math.radians(60 * k - 90)),
-                                                          cy + rr * math.sin(math.radians(60 * k - 90)))]
-        c.create_polygon(hexa(34), fill=ACCENT, outline="")
-        c.create_polygon(hexa(20), fill="#7a5f2c", outline="")
-        c.create_polygon(cx, cy - 34, cx + 29.4, cy - 17, cx, cy, fill="#e2c27c", outline="")
+        cx, cy = 70, h // 2                             # logo: the icon, a gold die with a red and orange orb
+        if self._logo is None:
+            self._logo = icon_picture(self, 64)
+        if self._logo:
+            c.create_image(cx, cy, image=self._logo)
         c.create_text(124, cy - 22, text=APP_NAME, anchor="w", fill=TEXT, font=("Segoe UI Semibold", 26))
-        c.create_text(126, cy + 16, text="Odds, plans and prices for your crafts and maps. No automation." if SAFE else
-                      "Roll maps and craft items, with odds from your own rolls.", anchor="w",
+        c.create_text(126, cy + 16, text=TAGLINE + (" No automation." if SAFE else ""), anchor="w",
                       fill="#d9c9a3", font=("Segoe UI", 12))
-        c.create_text(126, cy + 40, text=f"v{APP_VERSION}", anchor="w", fill=MUTED, font=("Segoe UI", 9))
+        c.create_text(126, cy + 40, text=f"v{APP_VERSION}  \u00b7  {FORMERLY}", anchor="w", fill=MUTED, font=("Segoe UI", 9))
         chips = []
         big = getattr(self.app, "_odds_big", "")
         if big and big not in ("no odds yet", "..."):

@@ -14,7 +14,7 @@ chaos_map_crash.log
 # made by make_offline_bundle.bat
 wheels/
 _bundle/
-MapChaosRoller-offline.zip
+RollsOfExile1-offline.zip
 
 # Claude Code: this computer only
 .claude/.last_check

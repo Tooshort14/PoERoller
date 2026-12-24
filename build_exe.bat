@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo ============================================================
-echo  Building MapChaosRoller.exe  (takes a few minutes the first time)
+echo  Building RollsOfExile1.exe and RollsOfExile1-Safe.exe  (takes a few minutes)
 echo ============================================================
 
 set PY=
@@ -22,16 +22,13 @@ call .build-venv\Scripts\activate.bat || goto :fail
 python -m pip install --upgrade pip || goto :fail
 pip install -r requirements.txt || goto :fail
 
-pyinstaller --noconfirm --clean --onefile --windowed --noupx ^
-    --name MapChaosRoller ^
-    --hidden-import pynput.keyboard._win32 ^
-    --hidden-import pynput.mouse._win32 ^
-    chaos_map_ui.py || goto :fail
+python tools\build_exe.py || goto :fail
 
 echo.
 echo ============================================================
-echo  Finished. Send this one file to anyone:
-echo  %~dp0dist\MapChaosRoller.exe
+echo  Finished. Send one of these files to anyone:
+echo  %~dp0dist\RollsOfExile1.exe
+echo  %~dp0dist\RollsOfExile1-Safe.exe  (without any automation)
 echo ============================================================
 pause
 exit /b 0

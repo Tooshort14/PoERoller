@@ -61,6 +61,7 @@ FULL = {"unsafe_on": True, "phone_control": True, "watch_clip": True, "mouse_aut
         "xkey_chat1": "f5", "c_regex": '"maximum life"', "h_regex": '"fire res"', "e_regex": '"fire res"', "regex": '"pack size"', "max_rolls": 321, "chaos_x": 1234}
 FULL = {k: v for k, v in FULL.items() if k in m.DEFAULTS}
 check(len(FULL) >= 18, f"the settings are known ({sorted(set(FULL))})")
+FULL["whats_new_seen"] = "2026-12-20"
 import json
 json.dump(FULL, open(m.CONFIG_FILE, "w", encoding="utf-8"))
 m.game_in_focus = m.game_open = lambda: True
@@ -271,7 +272,18 @@ a.dashboard.refresh_whatif = whatif_real
 check(asked == [m.ODDS_ORIG] and a.map_conditions()["tier"] == m.ODDS_ORIG, f"picking a tier there counts again ({asked})")
 
 # ----- updates: only its own file
-assets = [{"name": "MapChaosRoller.exe", "browser_download_url": "full"}, {"name": "MapChaosRoller.exe.sha256", "browser_download_url": "fullsha"}]
-check(m.EXE_ASSET != "MapChaosRoller.exe" and "Safe" in m.EXE_ASSET, f"the Safe version looks for its own file ({m.EXE_ASSET})")
+import io
+for names, want in ((("MapChaosRoller.exe", "RollsOfExile1.exe", "RollsOfExile1.exe.sha256"), None),
+                    (("MapChaosRoller.exe", "RollsOfExile1.exe", "RollsOfExile1-Safe.exe", "RollsOfExile1-Safe.exe.sha256"), "RollsOfExile1-Safe.exe")):
+    data = json.dumps({"tag_name": "v9.9.9", "assets": [{"name": n, "browser_download_url": "url/" + n} for n in names]}).encode()
+    m._http_get = lambda url, timeout=10: io.BytesIO(data)
+    got = m.fetch_latest_release()
+    check((got and got["exe_url"]) == (want and "url/" + want), f"the Safe version never turns into the full one ({names}: {got})")
+check(m.APP_NAME == "Rolls of Exile 1 Safe", m.APP_NAME)
+news = " ".join(x for _t, items in m.WHATS_NEW for x in items)
+check("clipboard" in news and "never clicks" in news and not re.search(r"\bF9\b|Start asks|factory|holds Shift", news), "What's new is about this version")
+full_seen = a.whats_new_seen
+a.show_whats_new()
+check(a.whats_new_seen == m.WHATS_NEW_ID and json.load(open(m.CONFIG_FILE, encoding="utf-8")).get("whats_new_seen") == "2026-12-20", "seen here, the full version still shows its own")
 print(f"{ok} checks passed")
 os._exit(0)

@@ -1,8 +1,9 @@
-PoE Roller
+Rolls of Exile 1
 ====================
+Your crafting buddy for PoE1. Formerly PoE Roller: same program, new name.
 
 1. Unzip this folder anywhere (do not run it from inside the zip).
-2. Double-click  Start_PoERoller.bat
+2. Double-click  Start_RollsOfExile1.bat
 
 The first time, it may download Python (about 26 MB) and a few small libraries. That needs an
 internet connection and takes a minute or two. After that it opens straight away.
