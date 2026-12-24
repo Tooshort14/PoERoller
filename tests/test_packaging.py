@@ -48,4 +48,9 @@ check("-r requirements.txt" in read("build_exe.bat") and "-r requirements.txt" i
 copied = re.findall(r"^copy /y (\S+) _bundle", bundle, re.M)
 for name in used:
     check(any(re.fullmatch(c.replace(".", r"\.").replace("*", ".*"), name + ".py") for c in copied), f"make_offline_bundle.bat doesn't copy {name}.py ({copied})")
+# the source is the full version; only the Safe download swaps this file for one line
+os.environ.pop("POEROLLER_EDITION", None)
+edition = {}
+exec(read("poe1_edition.py"), edition)
+check(edition["EDITION"] == "full" and "poe1_edition" in used, "the source starts as the full version")
 print("ALL PASSED")

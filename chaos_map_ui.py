@@ -24,9 +24,52 @@ import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog, filedialog
 import tkinter.font as tkfont
 
-import pyautogui
+from poe1_edition import EDITION
+
+SAFE = EDITION == "safe"        # the Safe version: no automation at all
+SAFE_NO = "The Safe version never clicks, types or moves the mouse."
+
+
+class NoInput:
+    """What the Safe version has in the place of pyautogui, which isn't even in its download: every click, key, mouse move and
+    picture of the screen is refused. Only where the mouse is can be asked, because pop-ups open next to it."""
+
+    class FailSafeException(Exception):
+        pass
+
+    def __init__(self):
+        self.tried = []                    # for the tests: nothing in the Safe version may get as far as here
+
+    def position(self):
+        try:
+            p = ctypes.wintypes.POINT()
+            ctypes.windll.user32.GetCursorPos(ctypes.byref(p))
+            return p.x, p.y
+        except Exception:
+            return 200, 200
+
+    def size(self):
+        try:
+            return ctypes.windll.user32.GetSystemMetrics(0), ctypes.windll.user32.GetSystemMetrics(1)
+        except Exception:
+            return 1920, 1080
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+
+        def refuse(*_a, **_k):
+            self.tried.append(name)
+            raise RuntimeError(SAFE_NO)
+        return refuse
+
+
+if SAFE:
+    pyautogui = NoInput()
+else:
+    import pyautogui
 import pyperclip
-from pynput import keyboard
+from pynput import keyboard     # only its Listener is used: it hears the player's own key presses
 
 pyautogui.FAILSAFE = True   # mouse into a screen corner aborts
 pyautogui.PAUSE = 0
@@ -101,6 +144,7 @@ if _real_moveTo is not None:
     pyautogui.moveTo = _tracked_moveTo
 pyautogui.click = _tracked_click
 
+APP_NAME = "PoE Roller Safe" if SAFE else "PoE Roller"
 APP_VERSION = "1.4.0"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
 WHATS_NEW_ID = "2026-12-23"
@@ -142,7 +186,7 @@ WHATS_NEW = [
 ]
 GITHUB_REPO = "Tooshort14/PoERoller"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
-EXE_ASSET = "MapChaosRoller.exe"
+EXE_ASSET = "MapChaosRoller-Safe.exe" if SAFE else "MapChaosRoller.exe"       # each version updates only to itself
 
 
 def _data_dir():
@@ -491,6 +535,18 @@ NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Map track
              "Horticrafting": "craft", "Essence / Chaos": "craft", "Build crafter": "plan", "Craft planner": "plan",
              "Recombinator": "plan",
              "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Search regex": "tools", "Stash tools": "tools", "Settings": "bottom"}
+# The pages of the Safe version that have another name there: they are the parts of a page that need no clicks. A page of the
+# full version with None isn't in the Safe version at all.
+SAFE_PAGES = {"Map chaos": "Map regex", "Dashboard": "Map odds", "Alteration crafting": "Alteration odds", "Horticrafting": "Horticrafting odds",
+              "Essence / Chaos": "Essence odds", "Hotkeys": None, "Stash tools": None}
+for _full, _safe in SAFE_PAGES.items():
+    if SAFE and _safe:
+        NAV_ICONS[_safe], NAV_PAGES[_safe] = NAV_ICONS[_full], NAV_PAGES[_full]
+
+
+def page_name(full):
+    """What the page is called in this version, or None when it doesn't have it."""
+    return SAFE_PAGES.get(full, full) if SAFE else full
 
 
 def sec_color(sec):
@@ -689,6 +745,8 @@ def press_keys(*keys, ok=None):
 
 def key_up(k):
     """Let go of a key. pyautogui sends nothing while the mouse is in the abort corner, and the key would stay down."""
+    if SAFE:
+        return
     was, pyautogui.FAILSAFE = pyautogui.FAILSAFE, False
     try:
         pyautogui.keyUp(k)
@@ -709,6 +767,8 @@ def shift_down():
 def mask_alt():
     """Taps a key that means nothing (0xE8, unassigned) while Alt is down with Shift: in Windows those two alone switch the
     keyboard language when they go up again."""
+    if SAFE:
+        raise RuntimeError(SAFE_NO)
     try:
         for up in (0, 2):
             ctypes.windll.user32.keybd_event(0xE8, 0, up, 0)
@@ -1061,6 +1121,44 @@ def parse_terms(regex_text, normalize=True):
     quoted = re.findall(r'"([^"]+)"', regex_text)
     raw = quoted if quoted else ([regex_text.strip()] if regex_text.strip() else [])
     return [Term(t, normalize) for t in raw], raw
+
+
+def terms_match(terms, text, need=0):
+    """The rule for "is it done": nothing to avoid is on the item, and enough of the wanted terms are. need: that many of the
+    wanted ones (0 = all of them)."""
+    pos = [t for t in terms if not t.neg]
+    if not terms or not all(t.search(text) for t in terms if t.neg):
+        return False
+    need = len(pos) if need <= 0 else min(need, len(pos))
+    return sum(1 for t in pos if t.search(text)) >= need
+
+
+def check_copied(regex, key=None, need=0, names=False):
+    """Does the item on the clipboard match? Returns (text, colour) for the page. Looks at the clipboard once. need: this many
+    wanted terms are enough (0 = all of them). names: the terms can be names of modifiers, which only Ctrl+Alt+C copies."""
+    if not regex.strip():
+        return "Make a regex first.", MUTED
+    try:
+        text = pyperclip.paste() or ""
+    except Exception:
+        text = ""
+    if not re.search(r"^-{8}\s*$", text, re.M):
+        return "There is no item on the clipboard. Hover it in the game, press Ctrl+Alt+C, then this button.", ORANGE
+    if names and not has_adv_text(text) and not re.search(r"^Rarity: Normal\s*$", text, re.M):
+        if re.search(r"^Unidentified\s*$", text, re.M):
+            return "This item isn't identified. Identify it, copy it again, then press this button.", ORANGE
+        return ("There are no names of modifiers in this copy, so it can't be checked. If you pressed Ctrl+C, press Ctrl+Alt+C "
+                "instead, then this button."), ORANGE
+    try:
+        terms, raw = parse_terms(regex, key) if key else parse_terms(regex)
+        failed = [(r, t) for r, t in zip(raw, terms) if not t.search(text)]
+    except re.error as e:
+        return f"Invalid regex: {e}", RED
+    missing, avoided = [r for r, t in failed if not t.neg], [r.lstrip("!") for r, t in failed if t.neg]
+    if terms_match(terms, text, need):
+        return f"{item_name(text)}: it matches." + (f" Not on it: {', '.join(missing)}." if missing else ""), GREEN
+    return (f"{item_name(text)}: no match." + (f" On it, but you avoid it: {', '.join(avoided)}." if avoided else "")
+            + (f" Missing: {', '.join(missing)}." if missing else "")), RED
 
 
 def slot_spacing(inv1, inv2, cols, rows):
@@ -6484,15 +6582,7 @@ class HortiTab(ttk.Frame):
         own = OwnRuns(slot)
 
         def matches(text):
-            pos = [t for t in terms if not t.neg]
-            neg = [t for t in terms if t.neg]
-            if not terms or not all(t.search(text) for t in neg):
-                return False
-            if not pos:
-                return bool(neg)
-            need = cfg.get("settle", 0)
-            need = len(pos) if need <= 0 else min(need, len(pos))
-            return sum(1 for t in pos if t.search(text)) >= need
+            return terms_match(terms, text, cfg.get("settle", 0))
 
         def put(*m):
             if m[0] == "status":
@@ -6899,15 +6989,7 @@ class EssenceTab(HortiTab):
             put("done", detail + (" Budget reached." if budget["hit"] else ""), label, color)
 
         def matches(text):
-            pos = [t for t in terms if not t.neg]
-            neg = [t for t in terms if t.neg]
-            if not terms or not all(t.search(text) for t in neg):
-                return False
-            if not pos:
-                return bool(neg)
-            need = cfg.get("settle", 0)
-            need = len(pos) if need <= 0 else min(need, len(pos))
-            return sum(1 for t in pos if t.search(text)) >= need
+            return terms_match(terms, text, cfg.get("settle", 0))
 
         def wait():
             app._sleep(random.uniform(cfg["dmin"], cfg["dmax"]))
@@ -7172,6 +7254,59 @@ class EssenceTab(HortiTab):
             finish("ERROR", RED, f"Error: {e}")
         finally:
             hand.drop()
+
+
+class SafeCraftTab(ttk.Frame):
+    """A craft page of the Safe version: the regex, the window with the odds, and a look at an item the player copied. The page
+    of the full version with the runs is built but never shown, because the odds windows belong to it."""
+
+    def __init__(self, parent, app, full, open_odds, var, about, button, need=None):
+        super().__init__(parent, style="TFrame")
+        self.app, self.var, self.need = app, var, need
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        head = tk.Frame(root, bg=BG)
+        head.grid(row=0, column=0, sticky="w", pady=(0, 14))
+        sec_label(head, "craft").pack(anchor="w")
+        ttk.Label(head, text=page_name(full), style="Head.TLabel").pack(anchor="w")
+        ttk.Label(head, text=about, style="Sub.TLabel").pack(anchor="w")
+        c1, f1 = app._card(root, "WHAT YOU WANT  (every quoted term must match)")
+        c1.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        f1.columnconfigure(0, weight=1)
+        ttk.Button(f1, text=button, style="Hero.TButton", command=open_odds).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        ttk.Entry(f1, textvariable=app.vars[var], font=("Consolas", 10)).grid(row=2, column=0, sticky="ew")
+        tipped(f1, ttk.Button, "Copies the regex. In the game: Ctrl+F in the stash, then Ctrl+V. The search box takes 250 characters.", text="Copy",
+               width=6, command=self._copy).grid(row=2, column=1, padx=(6, 0))
+        tipped(f1, ttk.Button, "Erases the regex.", text="Clear", width=6, command=lambda: app.vars[var].set("")).grid(row=2, column=2, padx=(6, 0))
+        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.note.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        c2, f2 = app._card(root, "IS IT DONE?")
+        c2.grid(row=2, column=0, sticky="ew")
+        ttk.Label(f2, style="Muted.TLabel", wraplength=760, justify="left",
+                  text="Craft in the game, hover the item, press Ctrl+Alt+C, then press this button.").grid(row=1, column=0, sticky="w")
+        ttk.Button(f2, text="Check the copied item", style="Accent.TButton", command=self.check_item).grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.said = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=760)
+        self.said.grid(row=3, column=0, sticky="w", pady=(8, 0))
+
+    def _copy(self):
+        rx = str(self.app.vars[self.var].get() or "").strip()
+        if rx:
+            self.app.clipboard_clear()
+            self.app.clipboard_append(rx)
+        self.note.config(text=(f"Copied ({len(rx)} characters). In the game: Ctrl+F, then Ctrl+V."
+                               + (" The game's search box takes 250 at most." if len(rx) > 250 else "")) if rx else "There is no regex yet.")
+
+    def check_item(self):
+        try:
+            need = int(self.app.vars[self.need].get() or 0) if self.need else 0
+        except (ValueError, tk.TclError):
+            need = 0
+        said, color = check_copied(str(self.app.vars[self.var].get() or ""), craft_match_text, need, names=True)
+        self.said.config(text=said, fg=color)
+        return said, color
 
 
 class HortiOddsWindow(tk.Toplevel):
@@ -8608,7 +8743,7 @@ class SettingsTab(ttk.Frame):
         root.pack(fill="both", expand=True, padx=18, pady=16)
         sec_label(root, "bottom").pack(anchor="w")
         ttk.Label(root, text="Settings", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(root, text="Keyboard shortcuts and options shared by every tab.",
+        ttk.Label(root, text="Options for every page." if SAFE else "Keyboard shortcuts and options shared by every tab.",
                   style="Sub.TLabel").pack(anchor="w", pady=(0, 14))
         c1, f1 = app._card(root, "KEYBOARD SHORTCUTS")
         c1.pack(fill="x", pady=(0, 12))
@@ -8659,7 +8794,7 @@ class SettingsTab(ttk.Frame):
                 start=2):
             tipped(f0, ttk.Checkbutton, tp, text=text, variable=self.vars[var]).grid(
                 row=i, column=0, sticky="w", pady=2)
-        cL, fL = app._card(root, "LINKED TABS AND AUTOMATION")
+        cL, fL = app._card(root, "LINKED PAGES" if SAFE else "LINKED TABS AND AUTOMATION")
         cL.pack(fill="x", pady=(0, 12))
         for i, (var, txt, tp) in enumerate((
                 ("link_tabs", "Link the tabs (one wanted-stats regex and one item for the whole app)",
@@ -8668,25 +8803,25 @@ class SettingsTab(ttk.Frame):
                 ("auto_plan", "Work out the plan automatically when you open the Craft planner",
                  "No need to press Find the best way: the plan updates when your stats or item change."),
                 ("watch_clip", "Read items copied in game (Ctrl+Alt+C) straight into the tab you are on",
-                 "In the Craft planner it loads the item. In the Recombinator it fills item A, then item B."))):
+                 "In the Craft planner it loads the item. In the Recombinator it fills item A, then item B."))[:2 if SAFE else 3]):
             tipped(fL, ttk.Checkbutton, tp, text=txt, variable=self.vars[var]).grid(
                 row=1 + i, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Button(fL, text="Send the Craft planner stats to every tab now", command=app.link_send_now).grid(
             row=4, column=0, sticky="w", pady=(10, 0))
-        cD, fD = app._card(root, "CLOSING AND GAME DATA")
+        cD, fD = app._card(root, "GAME DATA" if SAFE else "CLOSING AND GAME DATA")
         cD.pack(fill="x", pady=(0, 12))
-        tipped(fD, ttk.Checkbutton, "Asks \"Close PoE Roller?\" when you close the main window, so a stray click on X "
-               "does not end a run.", text="Ask before closing PoE Roller", variable=self.vars["confirm_close"]).grid(
-            row=1, column=0, columnspan=3, sticky="w")
+        ask_close = tipped(fD, ttk.Checkbutton, f"Asks \"Close {APP_NAME}?\" when you close the main window, so a stray click on X "
+                           "does not end a run.", text=f"Ask before closing {APP_NAME}", variable=self.vars["confirm_close"])
+        ask_close.grid(row=1, column=0, columnspan=3, sticky="w")
         self.data_btn = ttk.Button(fD, text="Refresh base data", command=self._refresh_data)
         self.data_btn.grid(row=2, column=0, sticky="w", pady=(10, 0))
         self.data_msg = ttk.Label(fD, text="", style="Muted.TLabel", wraplength=520, justify="left")
         self.data_msg.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self._data_status()
-        c2, f2 = app._card(root, "EVERY TAB")
+        c2, f2 = app._card(root, "THE WINDOW" if SAFE else "EVERY TAB")
         c2.pack(fill="x", pady=(0, 12))
         f2.columnconfigure(3, weight=1)
-        for i, (lab, key, lo, hi, st, tp) in enumerate((
+        for i, (lab, key, lo, hi, st, tp) in enumerate(() if SAFE else (
                 ("Delay min (s)", "delay_min", 0.03, 2.0, 0.01, App.SPIN_TIPS["delay_min"]),
                 ("Delay max (s)", "delay_max", 0.05, 3.0, 0.01, App.SPIN_TIPS["delay_max"]),
                 ("Start countdown (s)", "start_delay", 1, 30, 1, App.SPIN_TIPS["start_delay"])), start=1):
@@ -8694,11 +8829,12 @@ class SettingsTab(ttk.Frame):
             InfoIcon(f2, tp).grid(row=i, column=1, padx=(6, 12))
             ttk.Spinbox(f2, textvariable=self.vars[key], from_=lo, to=hi, increment=st,
                         width=8).grid(row=i, column=2, sticky="w")
-        ttk.Label(f2, text="Stop when spent").grid(row=4, column=0, sticky="w", pady=3)
-        InfoIcon(f2, "Stops a Horticrafting, Essence or Alteration run once this much has been spent, worked out "
-                     "from the price boxes in the odds windows (Annulment orbs are not priced). 0 = no budget. "
-                     "Crafts per item are still limited by each tab's own Max boxes.").grid(row=4, column=1,
-                                                                                         padx=(6, 12))
+        budget_lbl = ttk.Label(f2, text="Stop when spent")
+        budget_lbl.grid(row=4, column=0, sticky="w", pady=3)
+        budget_tip = InfoIcon(f2, "Stops a Horticrafting, Essence or Alteration run once this much has been spent, worked out "
+                                  "from the price boxes in the odds windows (Annulment orbs are not priced). 0 = no budget. "
+                                  "Crafts per item are still limited by each tab's own Max boxes.")
+        budget_tip.grid(row=4, column=1, padx=(6, 12))
         brow = ttk.Frame(f2, style="Card.TFrame")
         brow.grid(row=4, column=2, columnspan=2, sticky="w")
         ttk.Spinbox(brow, textvariable=self.vars["budget_val"], from_=0, to=100000, increment=1,
@@ -8707,7 +8843,8 @@ class SettingsTab(ttk.Frame):
             side="left", padx=(8, 0))
         ttk.Radiobutton(brow, text="divine", value="div", variable=self.vars["budget_unit"]).pack(
             side="left", padx=(8, 0))
-        for i, (var, text, tp) in enumerate((
+        only = ("sidebar_nav", "on_top", "debug_log") if SAFE else ()
+        for i, (var, text, tp) in enumerate((o for o in (
                 ("focus_guard", "Only run while Path of Exile is the active window", EXTRA_TIPS["focus_guard"]),
                 ("mouse_autopause", "Pause when I move the mouse, resume when it is still",
                  EXTRA_TIPS["mouse_autopause"]),
@@ -8721,7 +8858,7 @@ class SettingsTab(ttk.Frame):
                 ("dry_run", "Dry run: move and read, but never click",
                  "Every run moves the mouse and reads the item as normal, but all clicks are swallowed, so no "
                  "currency is spent. The run stops after a few would-be clicks. Use it to check your positions "
-                 "and regex before a real run. The item never changes, so it will not match.")),
+                 "and regex before a real run. The item never changes, so it will not match.")) if not only or o[0] in only),
                 start=5):
             tipped(f2, ttk.Checkbutton, tp, text=text, variable=self.vars[var],
                    command=self._apply).grid(row=i, column=0, columnspan=4, sticky="w",
@@ -8729,8 +8866,10 @@ class SettingsTab(ttk.Frame):
         cO, fO = app._card(root, "OVER THE GAME")
         cO.pack(fill="x", pady=(0, 12))
         for i, (key, text, tip) in enumerate((
-                ("overlay_on", "Show pop-ups over the game (price checks, alerts)",
+                ("overlay_on", "Show price checks over the game" if SAFE else "Show pop-ups over the game (price checks, alerts)",
                  "Small windows next to the mouse. They never take the keyboard from the game."),
+                ("overlay_hud", "Show the Map tracker's clock over the game",
+                 "The time and deaths of the map you are in, in a corner of the game. Clicks go through it.") if SAFE else
                 ("overlay_hud", "Show a status panel over the game while something runs",
                  "Run status, chaos used, matches and odds in a corner of the game. Clicks go through it.")), 1):
             ttk.Checkbutton(fO, text=text, variable=self.vars[key]).grid(row=i, column=0, columnspan=2, sticky="w",
@@ -8775,7 +8914,7 @@ class SettingsTab(ttk.Frame):
         cP, fP = app._card(root, "PROFILES")
         cP.pack(fill="x", pady=(0, 12))
         ttk.Label(fP, style="Muted.TLabel", wraplength=640, justify="left",
-                  text="Keep a set of settings per character or league (positions, regexes, targets) and switch "
+                  text=f"Keep a set of settings per character or league ({'' if SAFE else 'positions, '}regexes, targets) and switch "
                        "between them.").grid(row=1, column=0, columnspan=5, sticky="w", pady=(0, 8))
         self.prof_var = tk.StringVar()
         self.prof_cb = ttk.Combobox(fP, textvariable=self.prof_var, values=self._profiles(), width=24,
@@ -8797,6 +8936,9 @@ class SettingsTab(ttk.Frame):
                "the last item read, ready to paste into a bug report.",
                text="Copy bug report", command=app.copy_bug_report).pack(side="left")
         ttk.Label(f3, text=GGG_NOTICE, style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        if SAFE:                              # keys, orbs, checks and alerts for runs
+            for w in (c1, cF, c0, cU, c4, budget_lbl, budget_tip, brow, ask_close):
+                w.grid_remove() if w in (budget_lbl, budget_tip, brow, ask_close) else w.pack_forget()
         self.refresh()
 
     def _apply(self):
@@ -9223,7 +9365,7 @@ def price_key_hint(key):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title(f"PoE Roller {APP_VERSION}")
+        self.title(f"{APP_NAME} {APP_VERSION}")
         self.configure(bg=BG)
         fit_window(self, 1300, 940, 1240, 760) if self._wants_sidebar() else fit_window(self, 1020, 940, 900, 560)
 
@@ -9265,7 +9407,8 @@ class App(tk.Tk):
         self.overlay = Overlay(self)
         self._log_gen = 0
         self.log_restart()
-        threading.Thread(target=self._phone_watch, daemon=True).start()
+        if not SAFE:
+            threading.Thread(target=self._phone_watch, daemon=True).start()
         self.attributes("-topmost", self.vars["on_top"].get())
 
         # global F8 stop
@@ -9278,10 +9421,13 @@ class App(tk.Tk):
         self.setup_guide = None
         self._mp_on = False
         self._mp_sync()
-        threading.Thread(target=self._mouse_watch, daemon=True).start()
+        if not SAFE:
+            threading.Thread(target=self._mouse_watch, daemon=True).start()
         self.after(100, self._poll)
         self.after(2500, lambda: threading.Thread(target=self._check_update, daemon=True).start())
-        if self._first_run:
+        if SAFE:
+            pass                              # the guide and the news are about rolling
+        elif self._first_run:
             self.after(700, self._show_welcome)
         elif self.whats_new_seen != WHATS_NEW_ID:
             self.after(900, self.show_whats_new)
@@ -9555,10 +9701,18 @@ class App(tk.Tk):
         self._sec = "roll"
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True)
+        # over every page: the program opens on Home, and the bar used to be on the Map chaos page only
+        self.update_bar = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground=ACCENT)
+        self.update_label = tk.Label(self.update_bar, bg=CARD, fg=TEXT, anchor="w", padx=10, pady=6)
+        self.update_label.pack(side="left", fill="x", expand=True)
+        self.update_btn = ttk.Button(self.update_bar, text="Update now", command=self._do_update)
+        self.update_btn.pack(side="right", padx=(6, 8), pady=4)
+        ttk.Button(self.update_bar, text="Later", command=self.update_bar.pack_forget
+                   ).pack(side="right", pady=4)
         map_scroll = ScrollFrame(self.tabs)
         self.map_page = map_scroll
         map_tab = map_scroll.inner
-        self.tabs.add(map_scroll, text="  Map chaos  ")
+        self._add_page(map_scroll, "Map chaos")
         root = tk.Frame(map_tab, bg=BG)
         root.pack(fill="both", expand=True, padx=18, pady=16)
         root.columnconfigure(0, weight=0)
@@ -9569,20 +9723,14 @@ class App(tk.Tk):
         head = tk.Frame(root, bg=BG)
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
         sec_label(head, "roll").pack(anchor="w")
-        ttk.Label(head, text="Map chaos", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(head, text=page_name("Map chaos"), style="Head.TLabel").pack(anchor="w")
         tk.Label(head, text=f"v{APP_VERSION}", bg=BG, fg=MUTED, font=("Segoe UI", 9)
                  ).place(relx=1.0, y=2, anchor="ne")
-        ttk.Label(head, text="Rolls a rare map with chaos orbs until it matches your regex.  "
+        ttk.Label(head, text="Make a stash search for the maps you want, and see how many Chaos Orbs one takes on average." if SAFE else
+                             "Rolls a rare map with chaos orbs until it matches your regex.  "
                              + hk_help("start", "stop") + "   |   mouse to screen corner = abort",
                   style="Sub.TLabel").pack(anchor="w")
 
-        self.update_bar = tk.Frame(head, bg=CARD, highlightthickness=1, highlightbackground=ACCENT)
-        self.update_label = tk.Label(self.update_bar, bg=CARD, fg=TEXT, anchor="w", padx=10, pady=6)
-        self.update_label.pack(side="left", fill="x", expand=True)
-        self.update_btn = ttk.Button(self.update_bar, text="Update now", command=self._do_update)
-        self.update_btn.pack(side="right", padx=(6, 8), pady=4)
-        ttk.Button(self.update_bar, text="Later", command=self.update_bar.pack_forget
-                   ).pack(side="right", pady=4)
         self.update_info = None
 
         # left column
@@ -9708,7 +9856,8 @@ class App(tk.Tk):
             row=3, column=3, sticky="e", pady=(8, 0), padx=(0, 6))
         tipped(f3, ttk.Button, 'Checks the item text on your clipboard against the regex above. Hover an item in-game and press Ctrl+C first.', text="Test on clipboard", command=self.test_clipboard).grid(
             row=3, column=4, sticky="e", pady=(8, 0), padx=(0, 6))
-        tipped(f3, ttk.Button, 'Saves positions and options now. They are also saved automatically when you close the program.', text="Save settings", command=self._save_config).grid(
+        self.save_btn = tipped(f3, ttk.Button, 'Saves positions and options now. They are also saved automatically when you close the program.', text="Save settings", command=self._save_config)
+        self.save_btn.grid(
             row=3, column=5, sticky="e", pady=(8, 0))
         arow = ttk.Frame(f3, style="Card.TFrame")
         arow.grid(row=5, column=0, columnspan=6, sticky="w", pady=(8, 0))
@@ -9868,46 +10017,65 @@ class App(tk.Tk):
                command=self._hits_copy).grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.hits, self._hit_cell = [], None
 
+        if SAFE:                              # only the regex and its odds: the rest of the page is for runs
+            for w in (left, c4, c4b, c5, c6, arow, wrow, self.save_btn):
+                w.grid_remove()
+            root.columnconfigure(0, weight=0)
+            tipped(f3, ttk.Button, "Copies the regex. In the game: Ctrl+F in the stash, then Ctrl+V.", text="Copy",
+                   command=self._copy_regex).grid(row=3, column=5, sticky="e", pady=(8, 0))
+            self.copied_said = tk.Label(f3, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=760)
+            self.copied_said.grid(row=9, column=0, columnspan=6, sticky="w", pady=(8, 0))
+
         # crafting tab (built last: it uses the inventory grid size set up above)
         self._sec = "craft"
         self.craft = CraftTab(self.tabs, self)
-        self.tabs.add(self.craft, text="  Alteration crafting  ")
         self.horti = HortiTab(self.tabs, self)
-        self.tabs.add(self.horti, text="  Horticrafting  ")
         self.essence = EssenceTab(self.tabs, self)
-        self.tabs.add(self.essence, text="  Essence / Chaos  ")
+        if SAFE:                              # the pages with the runs are built, because the odds windows belong to them, but never shown
+            self.safe_craft = SafeCraftTab(self.tabs, self, "Alteration crafting", self.craft.open_editor, "c_regex",
+                                           "Odds and regex for the stats you want on a magic item. You use the Alterations yourself.",
+                                           "Item regex editor and odds...")
+            self.safe_horti = SafeCraftTab(self.tabs, self, "Horticrafting", self.horti.open_odds, "h_regex",
+                                           "Odds, expected crafts and lifeforce cost for a Horticrafting Station craft. You do the crafts yourself.",
+                                           "Odds, Cost & regex...", "h_settle")
+            self.safe_essence = SafeCraftTab(self.tabs, self, "Essence / Chaos", self.essence.open_odds, "e_regex",
+                                             "Odds, expected essences and cost for an essence on your item. You use the essences yourself.",
+                                             "Odds, Cost & regex...", "e_settle")
+        for full, page, safe in (("Alteration crafting", self.craft, "safe_craft"), ("Horticrafting", self.horti, "safe_horti"),
+                                 ("Essence / Chaos", self.essence, "safe_essence")):
+            self._add_page(getattr(self, safe) if SAFE else page, full)
         self._sec = "plan"
         self.build_tab = BuildTab(self.tabs, self)
-        self.tabs.add(self.build_tab, text="  Build crafter  ")
+        self._add_page(self.build_tab, "Build crafter")
         self.planner = PlannerTab(self.tabs, self)
-        self.tabs.add(self.planner, text="  Craft planner  ")
+        self._add_page(self.planner, "Craft planner")
         self.recomb = RecombTab(self.tabs, self)
-        self.tabs.add(self.recomb, text="  Recombinator  ")
+        self._add_page(self.recomb, "Recombinator")
         self._sec = "roll"
         self.dashboard = DashboardTab(self.tabs, self)
-        self.tabs.add(self.dashboard, text="  Dashboard  ")
+        self._add_page(self.dashboard, "Dashboard")
         self.tracker = CL.MapTracker(folder=DATA_DIR, strategy=lambda: self.tracker_tab.current_strategy())
         self._still_in = False                # Track maps was ticked off in a map, and you haven't left it since
         self.log_status = "Looking for the log file..."
         self.tracker_tab = TrackerTab(self.tabs, self)
-        self.tabs.add(self.tracker_tab, text="  Map tracker  ")
+        self._add_page(self.tracker_tab, "Map tracker")
         self._sec = "market"
         self.price = PriceTab(self.tabs, self)
-        self.tabs.add(self.price, text="  Price check  ")
+        self._add_page(self.price, "Price check")
         self.profit = ProfitTab(self.tabs, self)
-        self.tabs.add(self.profit, text="  Profit finder  ")
+        self._add_page(self.profit, "Profit finder")
         self.flip = FlipTab(self.tabs, self)
-        self.tabs.add(self.flip, text="  Flip finder  ")
+        self._add_page(self.flip, "Flip finder")
         self._sec = "tools"
         self.hotkeys_tab = HotkeysTab(self.tabs, self)
-        self.tabs.add(self.hotkeys_tab, text="  Hotkeys  ")
+        self._add_page(self.hotkeys_tab, "Hotkeys")
         self.library = LibraryTab(self.tabs, self)
-        self.tabs.add(self.library, text="  Search regex  ")
+        self._add_page(self.library, "Search regex")
         self.stash = StashTab(self.tabs, self)
-        self.tabs.add(self.stash, text="  Stash tools  ")
+        self._add_page(self.stash, "Stash tools")
         self._sec = "bottom"
         self.settings = SettingsTab(self.tabs, self)
-        self.tabs.add(self.settings, text="  Settings  ")
+        self._add_page(self.settings, "Settings")
         self._sec = "top"
         self.home = HomeTab(self.tabs, self)
         self.tabs.insert(0, self.home, text="  Home  ")
@@ -9915,6 +10083,12 @@ class App(tk.Tk):
         if self.vars["sidebar_nav"].get():
             self._build_sidebar()
         self._link_setup()
+
+    def _add_page(self, widget, full):
+        """A page for the menu, under the name it has in this version. One that this version doesn't have is never shown."""
+        name = page_name(full)
+        if name:
+            self.tabs.add(widget, text=f"  {name}  ")
 
     # ---------- linked tabs ----------
     LINK_REGEX = ("pl_regex", "h_regex", "e_regex", "c_regex")
@@ -9924,7 +10098,7 @@ class App(tk.Tk):
         """One wanted-stats regex and one item (type, base, level) shared by every item tab."""
         self._linking = False
         try:
-            self._clip_last = pyperclip.paste() or ""
+            self._clip_last = "" if SAFE else pyperclip.paste() or ""
         except Exception:
             self._clip_last = ""
         self._clip_next = "A"
@@ -9937,7 +10111,8 @@ class App(tk.Tk):
         self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._fit_later(250), add="+")
         self.bind("<Configure>", lambda e: self._fit_later(250) if e.widget is self else None, add="+")
         self.after(900, self._fit_labels)
-        self.after(1500, self._clip_watch)
+        if not SAFE:                          # Safe reads the clipboard once per key press or button, never by itself
+            self.after(1500, self._clip_watch)
 
     def _link_on(self):
         try:
@@ -9980,7 +10155,7 @@ class App(tk.Tk):
         except Exception:
             return
         for tab in (self.planner, self.recomb, self.horti):
-            if cur is tab and hasattr(tab, "pull"):
+            if (cur is tab or SAFE and tab is self.horti and cur is self.safe_horti) and hasattr(tab, "pull"):
                 try:
                     tab.pull()
                 except Exception:
@@ -10097,7 +10272,7 @@ class App(tk.Tk):
         line.pack(side="left", fill="y", before=self.tabs)
         brand = tk.Frame(side, bg=NAV_BG)
         brand.pack(fill="x", padx=20, pady=(16, 4))
-        tk.Label(brand, text="PoE Roller", bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 14)).pack(anchor="w")
+        tk.Label(brand, text=APP_NAME, bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 14)).pack(anchor="w")
         tk.Label(brand, text=f"v{APP_VERSION}", bg=NAV_BG, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w")
         groups = {"top": (tk.Frame(side, bg=NAV_BG), ACCENT)}
         groups["top"][0].pack(fill="x", pady=(6, 0))
@@ -10579,10 +10754,10 @@ class App(tk.Tk):
             if v.isdigit() and int(v) > 0 and k != "Item Quantity":
                 nums[k] = int(v) // 10 * 10 if st.get("opt10", True) else int(v)
         nums_or = bool(st.get("nums_or", False))
-        wp, ws = self.vars["m_wp"].get(), self.vars["m_ws"].get()
+        wp, ws = self._count_box("m_wp"), self._count_box("m_ws")
         mwp = int(wp) if str(wp).isdigit() else 0
         mws = int(ws) if str(ws).isdigit() else 0
-        pre, suf = self.vars["m_pre"].get(), self.vars["m_suf"].get()
+        pre, suf = self._count_box("m_pre"), self._count_box("m_suf")
         opre = int(pre) if str(pre).isdigit() else 0
         osuf = int(suf) if str(suf).isdigit() else 0
         either = self.vars["m_wmode"].get() != "Both"
@@ -10601,8 +10776,8 @@ class App(tk.Tk):
                  "builder.", RED)
             return
         if not want and not avoid and not nums and not (mwp or mws or opre or osuf):
-            show("Odds: mark modifiers or stats in the Regex builder, or set the counts above, to see how likely "
-                 "this is to roll.", MUTED)
+            show("Odds: mark modifiers or stats in the Regex builder" + ("" if SAFE else ", or set the counts above,") +
+                 " to see how likely this is to roll.", MUTED)
             return
         show("Working out the odds...", MUTED)
 
@@ -10643,14 +10818,14 @@ class App(tk.Tk):
                 lo, hi = wilson(h, n)
                 if h:
                     one_m = n / h
-                    meas = (f"Counted on {n:,} of your own rerolled {tier} maps: {h} matched, about {one_m:,.0f} "
+                    meas = (f"Counted on {maps_counted(n, tier)}: {h} matched, about {one_m:,.0f} "
                             f"chaos per match (likely between {1 / hi:,.0f} and {1 / lo:,.0f})")
                     if h < 5:
                         meas += ", few matches so far, so rough"
                     meas += "."
                     mcol = GREEN if one_m <= 300 else (ACCENT if one_m <= 2000 else RED)
                 else:
-                    meas = (f"Counted on {n:,} of your own rerolled {tier} maps: none matched, so it is probably "
+                    meas = (f"Counted on {maps_counted(n, tier)}: none matched, so it is probably "
                             f"worse than 1 chaos in {n / 3:,.0f} per match.")
                     mcol = RED
             if orig and meas and n >= 150:
@@ -10664,13 +10839,14 @@ class App(tk.Tk):
                 if meas and n >= 150:
                     col = mcol
             big, sub, bcol = "no odds yet", "", MUTED
+            whose = "real maps" if orig or SAFE else "of your maps"
             if meas and n >= 150:
                 bcol = mcol
                 if h:
                     big = f"1 in {n / h:,.0f}"
-                    sub = f"likely {1 / hi:,.0f} to {1 / lo:,.0f}  |  {n:,} of your maps"
+                    sub = f"likely {1 / hi:,.0f} to {1 / lo:,.0f}  |  {n:,} {whose}"
                 else:
-                    big, sub = f"worse than 1 in {n / 3:,.0f}", f"none of {n:,} of your maps matched"
+                    big, sub = f"worse than 1 in {n / 3:,.0f}", f"none of {n:,} {whose} matched"
             elif p != "error" and hits:
                 big, sub, bcol = f"1 in {1 / p:,.0f}", "simulated estimate", col
             elif p != "error":
@@ -10701,8 +10877,19 @@ class App(tk.Tk):
             self.regex_status.config(text=f"Invalid regex: {e}", foreground=RED)
             return False
 
+    def _copy_regex(self):
+        rx = self.regex_text.get("1.0", "end").strip()
+        if rx:
+            self.clipboard_clear()
+            self.clipboard_append(rx)
+        self.copied_said.config(text=f"Copied ({len(rx)} characters). In the game: Ctrl+F, then Ctrl+V." if rx else "There is no regex yet.", fg=MUTED)
+
     def test_clipboard(self):
         if not self._check_regex():
+            return
+        if SAFE:                              # there is no log to write the lines to
+            said, color = check_copied(self.regex_text.get("1.0", "end").strip())
+            self.copied_said.config(text=said, fg=color)
             return
         text = pyperclip.paste()
         if not text.strip():
@@ -10771,6 +10958,10 @@ class App(tk.Tk):
                 self.q.put(("hk_set", cap, name))
             return
         if name is None:
+            return
+        if SAFE:                              # the price check key is the only one
+            if name == self.xhk.get("price"):
+                self.q.put(("xhk", "price"))
             return
         hk = self.hk
         names = (name, NUMPAD.get(name) if self.hand is not None and self.hand.orb is not None else None)
@@ -10922,7 +11113,7 @@ class App(tk.Tk):
                     or k.startswith("pos_") or k.endswith("_pos"):
                 continue
             keep[k] = v
-        out = [f"PoE Roller {APP_VERSION}", f"Python {sys.version.split()[0]} on {sys.platform}", ""]
+        out = [f"{APP_NAME} {APP_VERSION}", f"Python {sys.version.split()[0]} on {sys.platform}", ""]
         out.append("== Settings (positions left out) ==")
         out.append(json.dumps(keep, indent=1, ensure_ascii=False)[:6000])
         for name, tab in (("Map", self), ("Alteration", self.craft), ("Horticrafting", self.horti),
@@ -11038,6 +11229,11 @@ class App(tk.Tk):
                      "regex": self.regex_text.get("1.0", "end").strip(), "items": items})
 
     # ---------- pause when the person uses the mouse ----------
+    def _count_box(self, name):
+        """The boxes "Needs at least" and "Wanted mods" of the map page. Only the roller can count those, so Safe has no such
+        boxes, and what the full version saved in them has no say there."""
+        return "" if SAFE else self.vars[name].get()
+
     def map_conditions(self):
         """The Map tab's target as the odds code wants it: tier, want / avoid sets, stat minimums and counts."""
         st = self.builder_state if isinstance(self.builder_state, dict) else {}
@@ -11051,7 +11247,7 @@ class App(tk.Tk):
                 nums[k] = int(v) // 10 * 10 if st.get("opt10", True) else int(v)
 
         def num(name):
-            v = self.vars[name].get()
+            v = self._count_box(name)
             return int(v) if str(v).isdigit() else 0
         return dict(tier=tier, want=set(st.get("want", [])), avoid=set(st.get("avoid", [])),
                     and_mode=bool(st.get("and", False)), nums=nums, nums_or=bool(st.get("nums_or", False)),
@@ -11090,7 +11286,7 @@ class App(tk.Tk):
         elif key in HK_MODS:
             note = "Pick a normal key, not Shift, Ctrl or Alt on its own."
         elif key in self.hk.values():
-            note = f"{hk_show(key)} is already a Start / Stop / Pause key."
+            note = f"{hk_show(key)} is a Start / Stop / Pause key" + (" of the full version. Pick another one." if SAFE else " already.")
         elif key in [v for k, v in self.xhk.items() if k != name]:
             note = f"{hk_show(key)} is already used on another hotkey."
         else:
@@ -11105,7 +11301,7 @@ class App(tk.Tk):
 
     def xhk_fire(self, name):
         """One of your own keys was pressed. They press keys in the game and use the clipboard, so not in the middle of a run."""
-        if not game_in_focus() or self._any_run() and not self.pause_event.is_set():
+        if not game_in_focus() or self._any_run() and not self.pause_event.is_set() or SAFE and name != "price":
             return
         if name == "price":
             self.price_check()
@@ -11176,13 +11372,15 @@ class App(tk.Tk):
         pct = int(self.vars["pc_pct"].get() or 90)
         status = STATUS_OPTIONS.get(self.vars["pc_status"].get(), "securable")
         pseudo = bool(self.vars["pc_pseudo"].get())
-        covered = text is None and self.overlay.close_pops()
+        covered = text is None and not SAFE and self.overlay.close_pops()
 
         def work():
             res = {}
             try:
                 txt = text
-                if txt is None:
+                if txt is None and SAFE:
+                    txt = pyperclip.paste()               # what the player copied: one look for one key press
+                elif txt is None:
                     if covered:
                         time.sleep(0.15)                  # the game notices the mouse again
                     if not empty_clipboard():
@@ -11200,7 +11398,9 @@ class App(tk.Tk):
                     self._clip_last = txt
                 item = TR.parse_item(txt or "")
                 if not item:
-                    res = {"name": "No item", "error": "No item text came back. Hover an item in the game and try "
+                    res = {"name": "No item", "error": "There is no item on the clipboard. Hover an item in the game, press Ctrl+Alt+C, "
+                                                       "then this key." if SAFE else
+                                                       "No item text came back. Hover an item in the game and try "
                                                        "again (it uses Ctrl+Alt+C). " + price_key_hint(
                                                            self.vars["xkey_price"].get())}
                     raise StopIteration
@@ -11536,7 +11736,7 @@ class App(tk.Tk):
 
     def _auto_note(self, paused):
         try:
-            self.title(f"PoE Roller {APP_VERSION}" + ("  -  paused: mouse in use" if paused else ""))
+            self.title(f"{APP_NAME} {APP_VERSION}" + ("  -  paused: mouse in use" if paused else ""))
         except Exception:
             pass
 
@@ -12236,11 +12436,11 @@ class App(tk.Tk):
             ask = bool(self.vars["confirm_close"].get())
         except (KeyError, tk.TclError):
             ask = True
-        if ask:
-            msg = "Close PoE Roller?"
+        if ask and not SAFE:                  # Safe has no run that a stray click could end
+            msg = f"Close {APP_NAME}?"
             if self.run_active:
                 msg += "\n\nA run is still going. Closing stops it."
-            if not messagebox.askyesno("Close PoE Roller?", msg, parent=self):
+            if not messagebox.askyesno(f"Close {APP_NAME}?", msg, parent=self):
                 return
         self.stop_event.set()
         for page in (self, self.craft, self.horti, self.essence):      # a run lets go of its keys (Shift) as it ends
@@ -12388,7 +12588,8 @@ class App(tk.Tk):
         if not frozen:
             self.update_btn.config(text="Open download page",
                                    command=lambda: webbrowser.open(RELEASES_PAGE))
-        self.update_bar.pack(fill="x", pady=(8, 0))
+        first = next(w for w in self.pack_slaves() if w is not self.update_bar)
+        self.update_bar.pack(side="top", fill="x", before=first)
 
     def _do_update(self):
         if self.run_active:
@@ -15088,6 +15289,21 @@ def tier_rows(tier):
     return rows
 
 
+def maps_counted(n, tier):
+    """Whose maps the odds were counted on: tier_rows adds the built-in ones to the Originator maps."""
+    if tier == ODDS_ORIG:
+        return f"{n:,} real {tier} maps (with the ones that come with the program)"
+    return f"{n:,} saved {tier} maps" if SAFE else f"{n:,} of your own {tier} maps"
+
+
+def few_maps(tier, n):
+    """Why the saved maps say nothing about this tier. Safe rolls no maps, so what comes with the program is all it has."""
+    if SAFE:
+        return (f"There are {n} saved {tier} maps, too few to count. Set the map tier on this page to {ODDS_ORIG}: "
+                f"{len(baseline_rows()):,} real ones come with the program.")
+    return f"Needs at least 60 saved {tier} maps; {n} so far."
+
+
 def measured_odds(tier, **cond):
     """(maps of this tier remembered, how many pass). Tier is a builder tier such as 'T16' or the Originator label.
     Originator maps also include the built-in sample, minus any map the user's own file already holds."""
@@ -15440,8 +15656,8 @@ class MapRegexBuilder(tk.Toplevel):
         ob = ttk.Frame(of, style="Card.TFrame")
         ob.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         tipped(ob, ttk.Button, 'Copies the regex to your clipboard.', text="Copy", command=self._copy).pack(side="left")
-        tipped(ob, ttk.Button, 'Sends this regex to the Map chaos tab so you can start rolling.', text="Use in roller", command=self._use).pack(side="left", padx=6)
-        tipped(ob, ttk.Button, 'Saves this regex under a name so you can load it later from the Map chaos tab.', text="Save as preset...", command=self._save_preset).pack(side="left")
+        tipped(ob, ttk.Button, 'Puts this regex on the Map regex page.' if SAFE else 'Sends this regex to the Map chaos tab so you can start rolling.', text="Use this regex" if SAFE else "Use in roller", command=self._use).pack(side="left", padx=6)
+        tipped(ob, ttk.Button, f'Saves this regex under a name so you can load it later from the {page_name("Map chaos")} page.', text="Save as preset...", command=self._save_preset).pack(side="left")
         tipped(ob, ttk.Button, 'Resets every want/avoid mark and the regex.', text="Clear all", command=self._clear_all).pack(side="right")
 
         ec, ef = builder_card(right, "ESTIMATED CHAOS TO ROLL  (pick a tier above the list, or leave All tiers to see every tier)")
@@ -15963,7 +16179,7 @@ class MapRegexBuilder(tk.Toplevel):
             messagebox.showinfo("Regex", "Nothing selected yet.", parent=self)
             return
         self.app.apply_builder_regex(self.regex)
-        self.count_lbl.config(text="Sent to the roller's regex box.", foreground=BLUE)
+        self.count_lbl.config(text="It's on the Map regex page now." if SAFE else "Sent to the roller's regex box.", foreground=BLUE)
 
     def _save_preset(self):
         if not self.regex:
@@ -17766,6 +17982,8 @@ def plan_want_tiers(sets, raws, floors, accept=None):
 
 
 ESSENCE_NORMAL_ONLY = ("Whispering", "Muttering", "Weeping", "Wailing")
+SAFE_NOTICE = ("This version never clicks, types or moves the mouse. It is the lowest-risk way to use the tool, not a promise: Grinding Gear "
+               "Games never confirms that a tool is allowed. Use it at your own risk.")
 GGG_NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
 
 
@@ -19531,6 +19749,8 @@ def give_back(old):
 
 def send_chat(text):
     """Type one chat command in the game: Enter, paste, Enter. One message to the server."""
+    if SAFE:
+        raise RuntimeError(SAFE_NO)
     old = None
     try:
         old = pyperclip.paste()
@@ -19847,8 +20067,9 @@ class PriceTab(ttk.Frame):
     def refresh(self):
         k = hk_show(self.app.xhk.get("price", "")) or "not set"
         self.key_lbl.config(text=k)
-        self.sub.config(text=f"Hover an item in the game and press {k}. Shows what the same item sells for now, "
-                             f"and a price for your Merchant's Tab.")
+        self.sub.config(text=(f"Hover an item in the game, copy it with Ctrl+Alt+C, then press {k}." if SAFE else
+                              f"Hover an item in the game and press {k}.") + " Shows what the same item sells for now, "
+                             "and a price for your Merchant's Tab.")
 
     def _paste_check(self):
         try:
@@ -20288,8 +20509,9 @@ class TrackerTab(ttk.Frame):
         ttk.Button(f2, text="Browse...", command=self._browse).grid(row=1, column=1, padx=(6, 0))
         ttk.Checkbutton(f2, text="Track maps", variable=v["tracker_on"], command=self.app.tracker_switch).grid(row=2, column=0, sticky="w",
                                                                               pady=(8, 0))
-        ttk.Checkbutton(f2, text="Pause a run when someone whispers you", variable=v["pause_on_whisper"]).grid(
-            row=3, column=0, sticky="w")
+        if not SAFE:
+            ttk.Checkbutton(f2, text="Pause a run when someone whispers you", variable=v["pause_on_whisper"]).grid(
+                row=3, column=0, sticky="w")
         self.log_note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=420, justify="left")
         self.log_note.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
         # strategy
@@ -20466,7 +20688,8 @@ class LibraryTab(ttk.Frame):
         sec_label(hd, "tools").pack(anchor="w")
         ttk.Label(hd, text="Search regex", style="Head.TLabel").pack(anchor="w")
         ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
-                  text="Searches for the stash and vendor search box. Pick one, then press the paste key in the game: "
+                  text="Searches for the stash and vendor search box. Pick one and press Copy. In the game: Ctrl+F, then Ctrl+V." if SAFE else
+                       "Searches for the stash and vendor search box. Pick one, then press the paste key in the game: "
                        "it opens the search box and pastes it (the same as Ctrl+F, Ctrl+V).").pack(anchor="w")
         c1, f1 = app._card(root, "LIBRARY")
         c1.grid(row=1, column=0, sticky="ew", pady=(0, 12))
@@ -20482,11 +20705,11 @@ class LibraryTab(ttk.Frame):
         bar.grid(row=2, column=0, sticky="w", pady=(10, 0))
         ttk.Button(bar, text="Copy", style="Accent.TButton", command=self._copy).pack(side="left")
         ttk.Button(bar, text="Refresh my saved regexes", command=self.fill).pack(side="left", padx=(8, 0))
-        tk.Label(bar, text="Paste key", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left", padx=(24, 6))
         self.key_lbl = tk.Label(bar, text="", bg=FIELD, fg=ACCENT, width=8, pady=3, font=("Segoe UI Semibold", 10))
-        self.key_lbl.pack(side="left")
-        ttk.Button(bar, text="Set key", command=lambda: app.xhk_capture("regex", self.refresh)).pack(side="left",
-                                                                                                   padx=(6, 0))
+        if not SAFE:
+            tk.Label(bar, text="Paste key", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left", padx=(24, 6))
+            self.key_lbl.pack(side="left")
+            ttk.Button(bar, text="Set key", command=lambda: app.xhk_capture("regex", self.refresh)).pack(side="left", padx=(6, 0))
         self.note = ttk.Label(f1, text="", style="Muted.TLabel")
         self.note.grid(row=3, column=0, sticky="w", pady=(8, 0))
         self.items = []
@@ -20511,7 +20734,7 @@ class LibraryTab(ttk.Frame):
             g, n, rx = self.items[int(s[0])]
             self.app.lib_regex = rx.replace("\n", " ")
             k = hk_show(self.app.xhk.get("regex", ""))
-            self.note.config(text=f"Selected: {n}" + (f". Press {k} in the game to paste it." if k else
+            self.note.config(text=f"Selected: {n}" + (". Press Copy." if SAFE else f". Press {k} in the game to paste it." if k else
                                                       ". Set a paste key to paste it from the game."))
 
     def _copy(self):
@@ -20524,6 +20747,8 @@ class LibraryTab(ttk.Frame):
 
 def paste_search(text):
     """Open the game's search box (Ctrl+F), replace what is there, paste. Local only: nothing goes to the server."""
+    if SAFE:
+        raise RuntimeError(SAFE_NO)
     old = None
     try:
         old = pyperclip.paste()
@@ -21551,6 +21776,10 @@ class HomeTab(ttk.Frame):
              ("Search regex", "Stash searches, pasted with one key"),
              ("Stash tools", "Price a whole tab, recipe sets, find items"),
              ("Settings", "Overlay, phone alerts and options"))
+    SAFE_TEXTS = {"Map chaos": "Make a map search and see what it costs to roll", "Dashboard": "Cheaper targets, counted on real maps",
+                  "Alteration crafting": "Odds and regex for Alterations on magic items", "Horticrafting": "Odds and lifeforce cost of a station craft",
+                  "Essence / Chaos": "Odds and cost of an essence on your item", "Search regex": "Ready-made stash searches to copy",
+                  "Price check": "What an item sells for: copy it, press the key", "Settings": "Pop-ups, linked pages, profiles"}
 
     def __init__(self, parent, app):
         super().__init__(parent, style="TFrame")
@@ -21576,15 +21805,16 @@ class HomeTab(ttk.Frame):
         self.stats = {}
         for i, (key, label, color) in enumerate((("maps", "Maps saved", ACCENT), ("odds", "Map odds now", ACCENT),
                                                  ("used", "Chaos used this run", GREEN),
-                                                 ("hits", "Matches this run", GREEN))):
+                                                 ("hits", "Matches this run", GREEN))[:2 if SAFE else 4]):
             card = RoundCard(strip, padding=14)
             card.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 7, 0 if i == 3 else 7))
             v = tk.Label(card.inner, text="\u2014", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 18), anchor="w")
             v.pack(anchor="w")
             tk.Label(card.inner, text=label, bg=CARD, fg=color, font=("Segoe UI", 9), anchor="w").pack(anchor="w")
             self.stats[key] = v
-        tk.Label(root, text="Automating the game goes against Grinding Gear Games' rules and can get an account "
-                            "banned. Use this at your own risk.", bg=BG, fg=MUTED, font=("Segoe UI", 9),
+        tk.Label(root, text=SAFE_NOTICE if SAFE else
+                            "Automating the game goes against Grinding Gear Games' rules and can get an account "
+                            "banned. Use this at your own risk.", bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1000, justify="left",
                  anchor="w").grid(row=3, column=0, sticky="w", pady=(18, 0))
         tk.Label(root, text=GGG_NOTICE, bg=BG, fg=MUTED, font=("Segoe UI", 8), anchor="w").grid(
             row=4, column=0, sticky="w", pady=(2, 0))
@@ -21616,8 +21846,9 @@ class HomeTab(ttk.Frame):
         c.create_polygon(hexa(34), fill=ACCENT, outline="")
         c.create_polygon(hexa(20), fill="#7a5f2c", outline="")
         c.create_polygon(cx, cy - 34, cx + 29.4, cy - 17, cx, cy, fill="#e2c27c", outline="")
-        c.create_text(124, cy - 22, text="PoE Roller", anchor="w", fill=TEXT, font=("Segoe UI Semibold", 26))
-        c.create_text(126, cy + 16, text="Roll maps and craft items, with odds from your own rolls.", anchor="w",
+        c.create_text(124, cy - 22, text=APP_NAME, anchor="w", fill=TEXT, font=("Segoe UI Semibold", 26))
+        c.create_text(126, cy + 16, text="Odds, plans and prices for your crafts and maps. No automation." if SAFE else
+                      "Roll maps and craft items, with odds from your own rolls.", anchor="w",
                       fill="#d9c9a3", font=("Segoe UI", 12))
         c.create_text(126, cy + 40, text=f"v{APP_VERSION}", anchor="w", fill=MUTED, font=("Segoe UI", 9))
         chips = []
@@ -21680,8 +21911,9 @@ class HomeTab(ttk.Frame):
             self.stats["maps"].config(text=f"{n:,}" if n is not None else "\u2014")
             big = getattr(a, "_odds_big", "")
             self.stats["odds"].config(text=big if big and big != "..." else "\u2014")
-            self.stats["used"].config(text=f"{int(a.rolls or 0):,}")
-            self.stats["hits"].config(text=str(len(a.hits)))
+            if not SAFE:
+                self.stats["used"].config(text=f"{int(a.rolls or 0):,}")
+                self.stats["hits"].config(text=str(len(a.hits)))
             self._draw_hero()
         except Exception:
             pass
@@ -21705,9 +21937,10 @@ class DashboardTab(ttk.Frame):
         _hd = tk.Frame(root, bg=BG)
         _hd.grid(row=0, column=0, sticky="w")
         sec_label(_hd, "roll").pack(anchor="w")
-        ttk.Label(_hd, text="Dashboard", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(_hd, text=page_name("Dashboard"), style="Head.TLabel").pack(anchor="w")
         ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
-                  text="Live numbers for the Map chaos run, and what your saved maps say about loosening a stat "
+                  text="Counted on real maps that were rolled and saved: what loosening a stat minimum does, and cheaper targets." if SAFE
+                       else "Live numbers for the Map chaos run, and what your saved maps say about loosening a stat "
                        "minimum.").grid(row=1, column=0, sticky="w", pady=(0, 12))
         kp = tk.Frame(root, bg=BG)
         kp.grid(row=2, column=0, sticky="ew", pady=(0, 12))
@@ -21784,7 +22017,28 @@ class DashboardTab(ttk.Frame):
         self.recent = ttk.Label(ri, text="No matches yet.", style="Muted.TLabel", justify="left")
         self.recent.pack(anchor="w")
         app.tabs.bind("<<NotebookTabChanged>>", self._tab_changed, add="+")
+        if SAFE:                              # no runs: only the two cards about the odds stay
+            for w in (kp, co, vo, ro):
+                w.grid_remove()
+            wo.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=0)
+            tr = tk.Frame(wi, bg=CARD)
+            tr.pack(fill="x", pady=(0, 6), before=self.wi_box)
+            tk.Label(tr, text="Map tier", bg=CARD, fg=TEXT, font=("Segoe UI", 10)).pack(side="left")
+            tb = ttk.Combobox(tr, textvariable=app.vars["m_odds_tier"], state="readonly", width=14, values=ODDS_TIERS[1:])
+            tb.pack(side="left", padx=8)
+            tb.bind("<<ComboboxSelected>>", self.tier_picked)
+            Tooltip(tb, "The same setting as on the Map regex page.")
+            self.ct_note.config(text="Keeps your Want / Avoid, and looks for the highest stat minimums that still fit the budget, counted on the "
+                                     "saved maps. Change the minimums in the Regex builder to use one.")
+            return
         self._tick()
+
+    def tier_picked(self, _event=None):
+        """Safe only: another map tier was picked on this page."""
+        self.ct_note.config(text="")
+        for w in self.ct_box.winfo_children():
+            w.destroy()
+        self.refresh_whatif()
 
     def _price_hit(self):
         self.pv_btn.config(state="disabled")
@@ -21899,18 +22153,18 @@ class DashboardTab(ttk.Frame):
             try:
                 rows = tier_rows(cond["tier"])
                 if len(rows) < 60:
-                    out, n, note = [], len(rows), f"Needs at least 60 saved {cond['tier']} maps; {len(rows)} so far."
+                    out, n, note = [], len(rows), few_maps(cond["tier"], len(rows))
                 elif not cond["nums"]:
                     out, n, note = [], len(rows), "Set at least one stat minimum in the Regex builder first."
                 else:
                     out, n = cheaper_targets(rows, cond, budget)
                     if not out:
-                        note = "None of your saved maps pass these Want / Avoid settings at any minimum."
+                        note = f"None of {'the' if SAFE else 'your'} saved maps pass these Want / Avoid settings at any minimum."
                     elif out[0].get("over"):
                         note = (f"Nothing fits {budget:,.0f} chaos while keeping your Want / Avoid. The cheapest "
                                 f"options are shown; loosen Want / Avoid or raise the budget.")
                     else:
-                        note = (f"Counted on {n:,} of your {cond['tier']} maps. Strictest options first; options "
+                        note = (f"Counted on {maps_counted(n, cond['tier'])}. Strictest options first; options "
                                 f"with fewer than 5 matches are left out.")
             except Exception as exc:
                 out, n, note = [], 0, f"Could not search: {exc}"
@@ -21947,7 +22201,7 @@ class DashboardTab(ttk.Frame):
                 rows = tier_rows(cond["tier"])
                 n = len(rows)
                 if n < 60:
-                    out, note = [], f"Needs at least 60 saved {cond['tier']} maps; {n} so far. Roll some maps first."
+                    out, note = [], few_maps(cond["tier"], n) + ("" if SAFE else " Roll some maps first.")
                 elif not cond["nums"]:
                     out, note = [], "Set a stat minimum (for example Item Rarity) in the Regex builder to see what loosening it does."
                 else:
@@ -21969,7 +22223,7 @@ class DashboardTab(ttk.Frame):
                             if h2 > base * 1.1:
                                 out.append((f"{k} {v}+ instead of {cur}+", h2))
                     out = out[:1] + sorted(out[1:], key=lambda x: x[1])[:5]
-                    note = f"Counted on {n:,} of your own {cond['tier']} maps. Matches also need your Want / Avoid and counts."
+                    note = f"Counted on {maps_counted(n, cond['tier'])}. Matches also need your Want / Avoid{'' if SAFE else ' and counts'}."
             except Exception as exc:
                 out, note, n = [], f"Could not count: {exc}", 0
             if gen == self._wi_gen:
@@ -21989,8 +22243,8 @@ class DashboardTab(ttk.Frame):
             tk.Label(row, text=odds, bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(side="right")
             bar = tk.Canvas(self.wi_box, height=8, bg=FIELD, highlightthickness=0)
             bar.pack(fill="x")
-            bar.bind("<Configure>", lambda e, b=bar, hh=h: (b.delete("all"), b.create_rectangle(
-                0, 0, e.width * hh / top, 8, fill=ACCENT if label.startswith("Your") else BLUE, outline="")))
+            bar.bind("<Configure>", lambda e, b=bar, hh=h, now=label.startswith("Your"): (b.delete("all"), b.create_rectangle(
+                0, 0, e.width * hh / top, 8, fill=ACCENT if now else BLUE, outline="")))
         self.wi_note.config(text=note)
 
 
@@ -22984,8 +23238,9 @@ class PlannerTab(ttk.Frame):
     def _paste_image(self):
         img = clipboard_image()
         if img is None:
-            if pyperclip.paste().strip():
-                self._paste_text()
+            text = pyperclip.paste()
+            if text.strip():
+                self._paste_text(text)
                 return
             self.item_lbl.config(text="There is no picture on the clipboard. Take a screenshot of the item first "
                                       "(Win+Shift+S), then press Paste picture.")
@@ -23045,9 +23300,9 @@ class PlannerTab(ttk.Frame):
         self.item_box.insert("1.0", box["text"])
         self._read_box(from_picture=True)
 
-    def _paste_text(self):
+    def _paste_text(self, text=None):
         try:
-            text = pyperclip.paste()
+            text = pyperclip.paste() if text is None else text
         except Exception:
             text = ""
         if not text.strip():
@@ -23967,7 +24222,7 @@ class CraftRegexEditor(tk.Toplevel):
                                "press Enter to pick the top match, or choose one from the list.")
         tier_box = ttk.Frame(bar, style="Card.TFrame")
         tier_box.grid(row=0, column=3, padx=(4, 0))
-        tipped(tier_box, ttk.Checkbutton, 'Closes this editor automatically once you press Use as target / final regex, so you can go straight to crafting.', text="Close window after Use as target / final regex",
+        tipped(tier_box, ttk.Checkbutton, 'Closes this editor once you press Use this regex.' if SAFE else 'Closes this editor automatically once you press Use as target / final regex, so you can go straight to crafting.', text="Close window after Use this regex" if SAFE else "Close window after Use as target / final regex",
                         variable=app_vars["c_close_editor"]).grid(row=0, column=0, sticky="w",
                                                                   pady=(0, 4))
         tiers_row = ttk.Frame(tier_box, style="Card.TFrame")
@@ -24089,11 +24344,12 @@ class CraftRegexEditor(tk.Toplevel):
         self.note.grid(row=3, column=0, sticky="w")
         btns = ttk.Frame(rf, style="Card.TFrame")
         btns.grid(row=4, column=0, sticky="w", pady=(8, 0))
-        tipped(btns, ttk.Button, 'Sends the regex to the crafting tab as the TARGET: Alterations are spammed until the item matches.', text="Use as target regex", style="Accent.TButton", command=lambda: self._send("c_regex")
+        tipped(btns, ttk.Button, 'Puts the regex on the Alteration odds page.' if SAFE else 'Sends the regex to the crafting tab as the TARGET: Alterations are spammed until the item matches.', text="Use this regex" if SAFE else "Use as target regex", style="Accent.TButton", command=lambda: self._send("c_regex")
                    ).pack(side="left")
-        tipped(btns, ttk.Button, 'Sends the regex to the crafting tab as the FINAL check used after Augment or Annul.', text="Use as final regex", style="Accent.TButton", command=lambda: self._send("c_final_regex")
+        if not SAFE:
+            tipped(btns, ttk.Button, 'Sends the regex to the crafting tab as the FINAL check used after Augment or Annul.', text="Use as final regex", style="Accent.TButton", command=lambda: self._send("c_final_regex")
                    ).pack(side="left", padx=6)
-        tipped(btns, ttk.Button, 'Copies the regex to your clipboard.', text="Copy", command=self._copy).pack(side="left")
+        tipped(btns, ttk.Button, 'Copies the regex to your clipboard.', text="Copy", command=self._copy).pack(side="left", padx=(6 if SAFE else 0, 0))
 
     # ---------- data ----------
     def _rows(self):
@@ -24504,8 +24760,9 @@ class CraftRegexEditor(tk.Toplevel):
         if shared:
             msg += "Shared names (also used by other stats on this item type): " + \
                    ", ".join(dict.fromkeys(shared)) + ". "
-        self.note.config(text=msg + "Terms are affix names, so the crafting tab copies items "
-                                    "with Ctrl+Alt+C to see them.")
+        self.note.config(text=msg + ("Terms are affix names: copy items with Ctrl+Alt+C, so that they are in the text." if SAFE else
+                                     "Terms are affix names, so the crafting tab copies items "
+                                     "with Ctrl+Alt+C to see them."))
         self._current = rx
         fk = self._fin_keys()
         tstates = {k: v for k, v in self._states().items() if not (v == "want" and k in fk)}
@@ -28973,6 +29230,23 @@ _HORTI_B64 = (
 )
 
 
+def _refuse(*_a, **_k):
+    """In the Safe version: what a run, a Pick, a position test or a stash tool of the full version would do."""
+
+
+if SAFE:
+    for _cls, _names in ((App, ("start", "toggle_pause", "test_positions", "test_read", "pick_position", "open_guide", "phone_command")),
+                         (CraftTab, ("start", "toggle_pause", "test_positions", "test_read", "pick_position", "_pick")),
+                         (HortiTab, ("start", "toggle_pause", "test_positions", "test_read", "_test_positions", "_test_read", "pick_position", "_pick")),
+                         (EssenceTab, ("start", "test_positions", "test_read")),
+                         (StashTab, ("_pick", "scan", "_work", "factory", "load_device", "move", "move_set", "show_grid"))):
+        for _n in _names:
+            if _n in _cls.__dict__:
+                setattr(_cls, _n, _refuse)
+    learn_icon = find_icons = _refuse
+    HomeTab.TILES = tuple((page_name(n), HomeTab.SAFE_TEXTS.get(n, d)) for n, d in HomeTab.TILES if page_name(n))
+
+
 if __name__ == "__main__":
     try:
         App().mainloop()
@@ -28981,7 +29255,7 @@ if __name__ == "__main__":
         try:
             _root = tk.Tk()
             _root.withdraw()
-            messagebox.showerror("PoE Roller",
+            messagebox.showerror(APP_NAME,
                                  f"The program hit an error and had to close.\n\nDetails were saved to:\n{CRASH_FILE}")
         except Exception:
             pass

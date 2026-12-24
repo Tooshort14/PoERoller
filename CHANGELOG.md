@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New: a Safe version without any automation. It never clicks, types, moves the mouse or takes a picture of the screen, and it looks at the clipboard only when you press its key or button. It keeps the Build crafter, Craft planner, Recombinator, Price check, Profit finder, Flip finder, Map tracker, Search regex, the map regex builder with its odds, and the regex and odds tools of the three crafting pages. A Safe version is the lowest-risk way to use the program, not a promise: Grinding Gear Games approves no tool.
+- The "Update available" bar is on every page. In 1.4.0 it was on the Map chaos page only, and the program opens on Home, so you could miss it.
+- Map odds say whose maps were counted: the T16 Originator maps that come with the program were called "your own".
+
 ## 1.4.0
 
 - Keep the orb in hand (Map chaos, Alteration, Orb spam): the roller holds Shift, so the orb stays on the cursor and every further orb is one click on the item. That is about a third faster. With an Alteration in hand it uses an Orb of Augmentation with Alt + click. Both are on and have a tick box. While it runs, pause before you click anything yourself: your click would use the orb.

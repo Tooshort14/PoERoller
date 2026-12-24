@@ -673,6 +673,17 @@ check(len(sets_h2) == 2 and pool_b2.entries[i_h2][0] in sets_h2[0], f"a hybrid's
 # every page in the side menu has its card on the Home page (Build crafter had none, live 2026-12-21)
 pages_ = set(m.NAV_PAGES) - {"Home"}
 check(pages_ == {n for n, _d in m.HomeTab.TILES}, f"Home cards match the pages ({pages_ ^ {n for n, _d in m.HomeTab.TILES}})")
+# the Originator maps are mostly the ones that come with the program: not "your own" (2026-12-23)
+check("your own" not in m.maps_counted(4932, m.ODDS_ORIG) and "come with the program" in m.maps_counted(4932, m.ODDS_ORIG)
+      and m.maps_counted(75, "T16") == "75 of your own T16 maps", "the odds say whose maps were counted")
+# the update bar sits over every page: in 1.4.0 it was on the Map chaos page only, and the program opens on Home
+bar_calls, side_, slaves_real, pack_real = [], W(), a.pack_slaves, a.update_bar.pack
+a.pack_slaves, a.update_bar.pack = lambda: [side_, a.tabs], lambda **k: bar_calls.append(k)
+a._show_update({"version": "99.0.0"})
+a.pack_slaves = lambda: [a.update_bar, side_, a.tabs]        # found again while the bar is still there
+a._show_update({"version": "99.0.1"})
+a.pack_slaves, a.update_bar.pack = slaves_real, pack_real
+check([(k.get("side"), k.get("before") is side_) for k in bar_calls] == [("top", True)] * 2, f"the update bar is over every page ({bar_calls})")
 # the sell price belongs to the plan on screen: nothing to price before a plan or while a new one runs, and editing
 # the boxes afterwards doesn't change what is priced (numbers review 2026-12-21)
 pl._priced = None
