@@ -223,6 +223,9 @@ def _data_dir():
     folder that is wiped on exit, so files go in %APPDATA% instead. As a plain script they
     stay next to the script, as before."""
     if getattr(sys, "frozen", False):
+        if sys.platform != "win32":
+            import poe1_system
+            return poe1_system.data_dir()
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
         folder = os.path.join(base, "MapChaosRoller")
         try:
@@ -29289,6 +29292,9 @@ if SAFE:
 
 if __name__ == "__main__":
     try:
+        if sys.platform != "win32":       # Linux and macOS: all that is different there is in this one file, which Windows never loads
+            import poe1_system
+            poe1_system.install(globals())
         App().mainloop()
     except Exception:
         log_error("startup", *sys.exc_info())

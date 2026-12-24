@@ -21,13 +21,18 @@ def check(good, what):
 
 # every module that the program's files import, at the top or inside a function
 own = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(ROOT, "poe1_*.py"))}
+OTHERS = "poe1_system"                       # only Linux and macOS load it (tests/test_system.py)
+
+
+def imports(name):
+    return {full.split(".")[0] for node in ast.walk(ast.parse(read(name + ".py")))
+            for full in ([a.name for a in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) and not node.level else [])}
+
+
 used, todo = {}, ["chaos_map_ui"]
 while todo:
     name = todo.pop()
-    used[name] = set()
-    for node in ast.walk(ast.parse(read(name + ".py"))):
-        for full in [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) and not node.level else []:
-            used[name].add(full.split(".")[0])
+    used[name] = imports(name) - {OTHERS}
     todo += [m for m in used[name] & own if m not in used and m not in todo]
 libraries = {m for mods in used.values() for m in mods} - own - set(sys.stdlib_module_names)
 check({"PIL", "pyautogui", "pynput", "pyperclip"} <= libraries, f"the libraries are found: {sorted(libraries)}")
@@ -40,6 +45,12 @@ lists = {"requirements.txt": read("requirements.txt").split(),
 for place, packages in lists.items():
     missing = {PIP_NAMES.get(m, m).lower() for m in libraries} - {p.lower() for p in packages}
     check(not missing, f"{place} doesn't have {', '.join(sorted(missing))}")
+# Linux and macOS need a few more, and only there
+more = {{"Xlib": "python-xlib", "AppKit": "pyobjc-framework-cocoa", "Foundation": "pyobjc-framework-cocoa"}.get(m, "pyobjc-framework-" + m.lower() if m in ("Quartz", "CoreText", "ApplicationServices") else m)
+        for m in imports(OTHERS) - {"PIL"} - own - set(sys.stdlib_module_names)}
+listed = {line.split(";")[0].strip().lower() for line in read("requirements-linux-mac.txt").splitlines()}
+check({"python-xlib", "pyobjc-framework-quartz", "certifi"} <= more <= listed and "-r requirements.txt" in listed, f"requirements-linux-mac.txt doesn't have {', '.join(sorted(more - listed))}")
+check(not more & {p.lower() for packages in lists.values() for p in packages}, "Windows isn't asked for them")
 # the launcher installs them again when one is missing: a computer set up by an older launcher has no Pillow yet
 asked = set(re.split(r",\s*", re.search(r'\$vpy -c "import ([^"]+)"', launcher).group(1)))
 check(libraries <= asked, f"the launcher doesn't look whether {', '.join(sorted(libraries - asked))} is there")
@@ -66,7 +77,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_exe
 safe, full = build_exe.command("safe", "src", "dist"), build_exe.command("full", "src", "dist")
 left_out = {safe[i + 1] for i, x in enumerate(safe) if x == "--exclude-module"}
-check({"pyautogui", "pyscreeze", "mouseinfo", "pygetwindow"} <= left_out and "--exclude-module" not in full, f"Safe is built without the library that clicks ({left_out})")
+check({"pyautogui", "pyscreeze", "mouseinfo", "pygetwindow"} <= left_out and {full[i + 1] for i, x in enumerate(full) if x == "--exclude-module"} == {OTHERS, "poe1_screen"}, f"Safe is built without the library that clicks ({left_out})")
 check("RollsOfExile1-Safe" in safe and "RollsOfExile1" in full and "--icon" in safe and "--icon" in full, "names and icon")
 line = {}
 exec(build_exe.SAFE_EDITION, line)

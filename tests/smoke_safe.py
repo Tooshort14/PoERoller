@@ -109,9 +109,9 @@ READS.clear(), WRITES.clear()
 # every other way for a program to press keys, click or look at the screen: none in the source but the one tried above ("the Alt trick")
 import ast
 ROOT = os.path.join(HERE, "..")
-RAW = re.compile(r"keybd_event|mouse_event|SendInput|SetCursorPos|PostMessage|SendMessage|Controller\(|ImageGrab\.grab\(|BitBlt|import (?:keyboard|mouse|pydirectinput)\b|SendKeys")
+RAW = re.compile(r"keybd_event|mouse_event|SendInput|SetCursorPos|PostMessage|SendMessage|Controller\(|ImageGrab\.grab\(|get_image\(|fake_input|CGEventPost|CGWindowListCreateImage|BitBlt|import (?:keyboard|mouse|pydirectinput)\b|SendKeys")
 raw = []
-for f in ["chaos_map_ui.py"] + sorted(n for n in os.listdir(ROOT) if n.startswith("poe1_") and n.endswith(".py")):
+for f in ["chaos_map_ui.py"] + sorted(n for n in os.listdir(ROOT) if n.startswith("poe1_") and n.endswith(".py") and n != "poe1_screen.py"):     # no Safe download has that file (test_system.py)
     code = open(os.path.join(ROOT, f), encoding="utf-8").read()
     spots = [(n.lineno, n.end_lineno, n.name) for n in ast.walk(ast.parse(code)) if isinstance(n, ast.FunctionDef)]
     for i, line in enumerate(code.splitlines(), 1):

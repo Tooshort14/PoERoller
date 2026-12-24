@@ -26,8 +26,8 @@ def command(edition, src, dist):
     """The PyInstaller call for one version, from the folder src."""
     out = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed", "--noupx", "--name", NAMES[edition],
            "--icon", os.path.join(ROOT, "RollsOfExile1.ico"), "--distpath", dist, "--workpath", os.path.join(src, "build"), "--specpath", src]
-    system = "_win32" if os.name == "nt" else "_xorg"           # on Linux only to try a build
-    out += ["--hidden-import", f"pynput.keyboard.{system}", "--hidden-import", f"pynput.mouse.{system}"]
+    system = "_win32" if os.name == "nt" else "_xorg"           # tools/build_linux_mac.py builds the versions for Linux and macOS
+    out += ["--hidden-import", f"pynput.keyboard.{system}", "--hidden-import", f"pynput.mouse.{system}", "--exclude-module", "poe1_system", "--exclude-module", "poe1_screen"]
     for name in CLICKS if edition == "safe" else ():
         out += ["--exclude-module", name]
     return out + [os.path.join(src, "chaos_map_ui.py")]
