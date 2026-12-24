@@ -701,7 +701,10 @@ m._http_get = get_real
 said_ = lambda title: m.ntfy_commands([json.dumps({"event": "message", "time": 9, "message": "stop", "title": title})], 0)
 check(said_(m.APP_NAME) == [] and said_("PoE Roller") == [] and said_("") == [(9, "stop")], "messages of the app itself are no phone commands, under the old name either")
 check(m._data_dir.__code__ and "MapChaosRoller" in m._data_dir.__code__.co_consts, "the settings folder keeps its old name")
-check(m.WHATS_NEW and m.WHATS_NEW[0][0] and "PoE Roller" in " ".join(m.WHATS_NEW[0][1]), "What's new tells about the name first")
+check(m.APP_VERSION in m.WHATS_NEW[0][0], f"What's new starts with this version ({m.WHATS_NEW[0][0]!r})")
+check(any("PoE Roller" in x for _t, items in m.WHATS_NEW for x in items), "What's new still tells players of 1.4.0 about the name")
+log_ = open(os.path.join(os.path.dirname(m.__file__), "CHANGELOG.md"), encoding="utf-8").read()
+check(re.search(r"^## (.+)$", log_, re.M).group(1).strip() == m.APP_VERSION, "the changelog starts with this version")
 # the window's icon and the picture on Home come from the program itself, so the exe has them
 import base64
 for size in (64, 256):

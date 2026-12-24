@@ -149,11 +149,21 @@ APP_NAME = "Rolls of Exile 1 Safe" if SAFE else "Rolls of Exile 1"
 TAGLINE = "Your crafting buddy for PoE1."
 OLD_NAME = "PoE Roller"
 FORMERLY = "Formerly PoE Roller"      # for a few releases after the new name (2026-12-23)
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-24"
+WHATS_NEW_ID = "2026-12-24 1.5.1"
 NEWS_KEY = "whats_new_seen_safe" if SAFE else "whats_new_seen"      # each version shows its own notes once
 WHATS_NEW = [
+    ("New in 1.5.1", [
+        "Your regex means the same as in the game's stash search. Runs rolled past items when it had a number in it "
+        "(\"7. to maximum life\"), or ^ or $. Those tries no longer count in \"Your own results\".",
+        "A regex from the item regex editor can be pasted into the stash search. Some found nothing there. Old saved ones work "
+        "too: copy them again.",
+        "Find is new: it finds the orbs you picked, also when their number changed. It often said \"Found 0\" before.",
+        "The planner's regex for a modifier with two lines works in a run. No item could match it before.",
+        "The Craft planner says when its odds count rolls that your regex doesn't match.",
+        "Updating no longer asks a question in the middle, waits when a run is going, and works from any folder.",
+    ]),
     ("A new name", [
         "This program was called PoE Roller. It is the same program: your settings, regexes and history are still there.",
         "New: Rolls of Exile 1 Safe, a separate download without any automation. It never clicks, types or moves the mouse, and "
@@ -197,6 +207,14 @@ WHATS_NEW = [
 ]
 if SAFE:
     WHATS_NEW = [
+        ("New in 1.5.1", [
+            "Your regex means the same as in the game's stash search. \"Check the copied item\" missed items when it had a number in it "
+            "(\"7. to maximum life\"), or ^ or $.",
+            "A regex from the item regex editor can be pasted into the stash search. Some found nothing there. Old saved ones work "
+            "too: copy them again.",
+            "The Craft planner says when its odds count rolls that your regex doesn't match.",
+            "Updating no longer asks a question in the middle, and works from any folder.",
+        ]),
         ("What this version is", [
             "The same planners, odds, prices and regex tools as Rolls of Exile 1, without any automation. It never clicks, types or "
             "moves the mouse, and it takes no pictures of the screen.",

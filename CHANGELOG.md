@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.1
+
+- **Your regex means the same as in the game's stash search.** A number in it (`"7. to maximum life"`) never matched the detailed copy, which has the range behind it (`+75(70-79)`), and `^` and `$` stood for the whole item instead of a line. Runs rolled past such items, on every crafting page. A regex made for the detailed copy, with the range in it, still works.
+- "Your own results" leave out tries of older versions whose regex had one of these in it. Your file stays as it is.
+- The item regex editor wrote `(?m)` into some regexes, and the stash search finds nothing with that. It no longer does, and older saved regexes are copied and pasted without it.
+- Craft planner: its words for a modifier with two lines (armour and life) work in a run. With linked pages they went to the crafting pages, where no item could match them.
+- Craft planner: it says when the odds count tiers or rolls that your regex doesn't match, and no longer calls a wanted stat impossible because of a number in the regex.
+- **Find** looks for an orb at full sharpness and at any size. Up to 1.5.0 it often said "Found 0" for an orb you had just picked. The number on the stack may change, and an orb that looks nearly the same isn't taken for it.
+- The Find button is readable while the mouse is on it.
+- Updating: no "Close?" question in the middle, which froze the program after a "No". With a run going it waits for you to press "Restart now". No black window. It works from a folder with any letter in its name, where the program closed and didn't come back, and when a file can't be replaced the old version opens again. (The update *to* 1.5.1 is still done by your old version: answer its question with Yes.)
+
 ## 1.5.0
 
 - **New name: Rolls of Exile 1** (it was PoE Roller), with a new icon. Same program: your settings, regexes and history stay, and it updates itself as usual.

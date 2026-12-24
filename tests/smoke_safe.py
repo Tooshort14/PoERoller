@@ -294,6 +294,7 @@ for names, want in ((("MapChaosRoller.exe", "RollsOfExile1.exe", "RollsOfExile1.
 check(m.APP_NAME == "Rolls of Exile 1 Safe", m.APP_NAME)
 news = " ".join(x for _t, items in m.WHATS_NEW for x in items)
 check("clipboard" in news and "never clicks" in news and not re.search(r"\bF9\b|Start asks|factory|holds Shift", news), "What's new is about this version")
+check(m.APP_VERSION in m.WHATS_NEW[0][0], f"What's new starts with this version ({m.WHATS_NEW[0][0]!r})")
 full_seen = a.whats_new_seen
 a.show_whats_new()
 check(a.whats_new_seen == m.WHATS_NEW_ID and json.load(open(m.CONFIG_FILE, encoding="utf-8")).get("whats_new_seen") == "2026-12-20", "seen here, the full version still shows its own")
