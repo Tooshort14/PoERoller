@@ -174,16 +174,17 @@ for k, v in keep.items():
 # a packed program brings its own OpenSSL, and that looks for the certificates where the computer that built it had them: no price and no
 # update would come through on another Linux or a Mac
 import ssl
-env = {}
-S.certificates(env)
-check(os.path.isfile(env["SSL_CERT_FILE"]) and len(ssl.create_default_context(cafile=env["SSL_CERT_FILE"]).get_ca_certs()) > 50, f"the certificates of this computer: {env}")
-places, S.CERTIFICATES = S.CERTIFICATES, ("/nowhere/a.pem",)
-env = {}
-S.certificates(env)
-check("certifi" in env["SSL_CERT_FILE"] and os.path.isfile(env["SSL_CERT_FILE"]), f"or else the ones that come with the program: {env}")
-S.CERTIFICATES, env = places, {"SSL_CERT_FILE": "/my/own.pem"}
-S.certificates(env)
-check(env == {"SSL_CERT_FILE": "/my/own.pem"}, "a player's own setting stays")
+if S.LINUX or S.MAC:
+    env = {}
+    S.certificates(env)
+    check(os.path.isfile(env["SSL_CERT_FILE"]) and len(ssl.create_default_context(cafile=env["SSL_CERT_FILE"]).get_ca_certs()) > 50, f"the certificates of this computer: {env}")
+    places, S.CERTIFICATES = S.CERTIFICATES, ("/nowhere/a.pem",)
+    env = {}
+    S.certificates(env)
+    check("certifi" in env["SSL_CERT_FILE"] and os.path.isfile(env["SSL_CERT_FILE"]), f"or else the ones that come with the program: {env}")
+    S.CERTIFICATES, env = places, {"SSL_CERT_FILE": "/my/own.pem"}
+    S.certificates(env)
+    check(env == {"SSL_CERT_FILE": "/my/own.pem"}, "a player's own setting stays")
 env = {"LD_LIBRARY_PATH": "/tmp/_MEI1", "LD_LIBRARY_PATH_ORIG": "/mine", "_MEIPASS2": "x", "_PYI_ARCHIVE_FILE": "y", "HOME": "/h"}
 S.for_others(env)
 check(env == {"LD_LIBRARY_PATH": "/mine", "HOME": "/h"}, f"a browser opened from the program doesn't get the program's own libraries: {env}")
