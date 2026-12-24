@@ -478,6 +478,25 @@ check(got["clicks"] == 0 and got["copies"] > 0 and got["used"] == 0, f"a dry run
 a.vars["dry_run"].set(False)
 got, log = play()
 check(got["used"] == 4 and got["lifted"] == 0 and got["clicks"] == 8, f"a real run uses 4 orbs, stops at the map it was told to and never lifts it: {got}\n{log[-600:]}")
+for t in a.tabs.tabs():                            # as a player has it: on that page, with the status panel over the game
+    if a.tabs.tab(t, "text").strip() == "Map chaos":
+        a.tabs.select(t)
+a.vars["overlay_on"].set(True)
+run_for(300)
+regex(f'"Roll number {said()["item"] + 5} "')
+panel, shot = [], os.environ.get("ROE1_PICTURE")
+
+
+def panel_there(g):
+    panel.extend(c.winfo_id() for c in a.winfo_children() if c.winfo_class() == "Toplevel" and c.winfo_viewable() and not panel)
+    if g["used"] >= 3 and shot:
+        subprocess.run(["import", "-window", "root", shot] if S.LINUX else ["screencapture", "-x", shot])
+    return g["used"] >= 3
+
+
+got, log = play(panel_there)
+check(got["used"] == 5 and got["lifted"] == 0 and panel, f"with the status panel over the game it goes on just the same: {got} {panel}\n{log[-600:]}")
+a.vars["overlay_on"].set(False)
 got, log = play()
 check(got["clicks"] == 0 and got["copies"] >= 1, f"the map matches already: nothing is clicked ({got})")
 a.vars["hold_orb"].set(True)
