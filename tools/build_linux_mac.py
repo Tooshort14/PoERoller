@@ -79,6 +79,32 @@ def other_fonts(text, mono):
     return text.replace('"Segoe UI', '"Selawik').replace('"Consolas"', f'"{mono}"')
 
 
+# Every Linux desktop has these, in the version that understands its own font settings. The older ones of the computer that builds don't.
+SYSTEMS_OWN = ("libfontconfig.so", "libfreetype.so", "libexpat.so", "libpng16.so", "libbrotlicommon.so", "libbrotlidec.so")
+
+
+def without_systems_own(call, src):
+    """PyInstaller can only leave libraries out from inside a spec file: makes one of the call, and returns the call that uses it."""
+    from PyInstaller.utils.cliutils import makespec
+    name = call[call.index("--name") + 1]
+    own = {"--noconfirm": 0, "--clean": 0, "--distpath": 1, "--workpath": 1}
+    keep, rest, i = [], [], 3
+    while i < len(call):
+        n = own.get(call[i])
+        (rest if n is not None else keep).extend(call[i:i + 1 + (n or 0)])
+        i += 1 + (n or 0)
+    subprocess.run([sys.executable, makespec.__file__, *keep], check=True, cwd=src)
+    spec = os.path.join(src, name + ".spec")
+    with open(spec, encoding="utf-8") as f:
+        text = f.read()
+    mark = "pyz = PYZ(a.pure)"
+    if text.count(mark) != 1:
+        sys.exit("PyInstaller writes its spec files differently now")
+    with open(spec, "w", encoding="utf-8") as f:
+        f.write(text.replace(mark, f"a.binaries = [b for b in a.binaries if not b[0].startswith({SYSTEMS_OWN!r})]\n" + mark))
+    return call[:3] + rest + [spec]
+
+
 def command(edition, src, dist, mac=MAC):
     """The PyInstaller call for one version, from the folder src."""
     out = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--noupx", "--name", NAMES[edition], "--distpath", dist,
@@ -109,12 +135,16 @@ def build(edition, dist, version):
         if edition == "safe":
             with open(os.path.join(src, "poe1_edition.py"), "w", encoding="utf-8") as f:
                 f.write(SAFE_EDITION)
-        subprocess.run(command(edition, src, os.path.join(src, "out")), check=True, cwd=src)
+        call = command(edition, src, os.path.join(src, "out"))
+        subprocess.run(call if MAC else without_systems_own(call, src), check=True, cwd=src)
         app = os.path.join(src, "out", name + (".app" if MAC else ""))
         inside = modules(os.path.join(app, "Contents", "MacOS", name) if MAC else app)
         clicks = sorted(n for n in inside if n.split(".")[0].lower() in LEFT_OUT)
         if not {"poe1_edition", "poe1_system", "poe1_trade", "certifi", "pynput.keyboard." + ("_darwin" if MAC else "_xorg")} <= inside:
             sys.exit(f"{name}: a part is missing or can't be seen ({len(inside)} names)")
+        old = sorted(n for n in inside if n.startswith(SYSTEMS_OWN))
+        if old and not MAC:
+            sys.exit(f"{name}: it still brings its own {old}")
         if bool(clicks) != (edition == "full"):
             sys.exit(f"{name}: what clicks or looks at the screen is {'in' if clicks else 'not in'} it: {clicks}")
         folder = os.path.join(src, "pack", name)

@@ -8,6 +8,7 @@ import poe1_system
 
 
 def reached():
+    urllib.request.install_opener(None)            # Python keeps the certificates of the first request; the program sets them before that
     try:
         urllib.request.urlopen("https://api.github.com/repos/Tooshort14/PoERoller", timeout=20).read()
     except urllib.error.HTTPError:
