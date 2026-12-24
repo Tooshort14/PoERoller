@@ -519,7 +519,8 @@ def swap_and_restart(new, old):
 
 
 # =====================================================================
-#  FONTS: Selawik (Microsoft, free license) is as wide as the Segoe UI the pages are laid out for
+#  FONTS: Selawik (Microsoft, free license) is as wide as the Segoe UI the pages are laid out for. DejaVu and our own Rolls Symbols
+#  (tools/make_symbols.py) have the icons, which not every Linux can draw
 # =====================================================================
 def load_fonts():
     """Makes the font files that come with the program known to this process. True when it worked."""

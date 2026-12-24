@@ -52,6 +52,16 @@ for edition in ("full", "safe"):
 text = build.other_fonts('font=("Segoe UI Semibold", 10), font=("Segoe UI", 9), ("Consolas", 9)', "Menlo")
 check(text == 'font=("Selawik Semibold", 10), font=("Selawik", 9), ("Menlo", 9)', f"the copy that is built gets the fonts that come with it: {text}")
 check(not [w for w in ("Segoe", "Consolas") if f'"{w}' in build.other_fonts(source, "Menlo")], "everywhere")
+try:                                              # every icon and sign in the program is in the fonts that come with it
+    from fontTools.ttLib import TTFont
+except ImportError:
+    print("fonttools isn't here, so the icons weren't checked")
+else:
+    import glob
+    have = set().union(*(TTFont(f, lazy=True).getBestCmap() for f in glob.glob(os.path.join(ROOT, "fonts", "*.ttf"))))
+    signs = {c for f in [os.path.join(ROOT, "chaos_map_ui.py")] + glob.glob(os.path.join(ROOT, "poe1_*.py")) for n in ast.walk(ast.parse(open(f, encoding="utf-8").read()))
+             if isinstance(n, ast.Constant) and isinstance(n.value, str) for c in n.value if 0x7E < ord(c) < 0xE000 and c.isprintable()}
+    check(len(signs) > 30 and not {c for c in signs if ord(c) not in have}, f"signs without a font: {sorted(c for c in signs if ord(c) not in have)}")
 workflow = open(os.path.join(ROOT, ".github", "workflows", "linux-mac.yml"), encoding="utf-8").read()
 check("branches: [linux-mac]" in workflow and "main" not in workflow.split("jobs:")[0].replace("# ", ""), "the build for Linux and macOS doesn't run on what players on Windows get")
 check("prerelease: true" in workflow and "make_latest: false" in workflow and "make_latest: true" not in workflow, "its page is a pre-release: the updater for Windows only sees the latest release")

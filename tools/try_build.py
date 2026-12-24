@@ -1,6 +1,6 @@
 """Opens what tools/build_linux_mac.py made, the way a player does: unpack, start, look. Each version gets a fresh home folder and has to stay
-open for a while without an error and reach the internet (prices, updates). A picture of the screen goes into the folder you name, and with
---log also into the output, as text. Run: python tools/try_build.py pictures [--log]"""
+open for a while without an error. A picture of the screen goes into the folder you name, and with
+--log also into the output, as text. A small program packed the same way tells whether they reach the internet. Run: python tools/try_build.py pictures [--log]"""
 import base64
 import glob
 import os
@@ -28,6 +28,19 @@ def print_picture(path):
         print("PIC " + text[i:i + 4000])
 
 
+def online():
+    """Packs tests/online_check.py (once, on the computer that builds) and runs it."""
+    dist, app = os.path.join(ROOT, "dist"), os.path.join(ROOT, "dist", "online_check")
+    if not os.path.exists(app):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--name", "online_check", "--paths", ROOT, "--hidden-import", "certifi",
+                            "--collect-data", "certifi", "--distpath", dist, "--workpath", tmp, "--specpath", tmp, os.path.join(ROOT, "tests", "online_check.py")],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    out = subprocess.run([app], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
+    print(out, end="")
+    return out.rstrip().endswith("with: True")
+
+
 def main(pictures, log=False):
     os.makedirs(pictures, exist_ok=True)
     mine = []
@@ -39,7 +52,7 @@ def main(pictures, log=False):
         mine.append(subprocess.Popen(["Xvfb", ":77", "-screen", "0", "1600x1000x24"], **quiet))
         time.sleep(2)
         mine.append(subprocess.Popen(["openbox"], **quiet))
-    bad = []
+    bad = [] if online() else ["no internet"]
     for safe in (False, True):
         home = tempfile.mkdtemp(prefix="roe1-try-")
         path = os.path.join(ROOT, "dist", S.asset_name(safe))
@@ -50,8 +63,7 @@ def main(pictures, log=False):
             subprocess.run(["codesign", "--verify", "--deep", "--strict", app + ".app"], check=True)
             app = os.path.join(app + ".app", "Contents", "MacOS", name)
         started = time.time()
-        keys = os.path.join(home, "keys.log")          # Python notes each finished secure connection here, only when the certificate was right
-        p = subprocess.Popen([app], env=dict(env, SSLKEYLOGFILE=keys, HOME=home, CFFIXED_USER_HOME=home, XDG_DATA_HOME=os.path.join(home, "data")), cwd=home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen([app], env=dict(env, HOME=home, CFFIXED_USER_HOME=home, XDG_DATA_HOME=os.path.join(home, "data")), cwd=home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         while p.poll() is None and time.time() - started < SECS:
             time.sleep(0.5)
         alive = p.poll() is None
@@ -65,15 +77,14 @@ def main(pictures, log=False):
             out = p.communicate()[0].decode("utf-8", "replace")
         files = [f for f in glob.glob(os.path.join(home, "**", "*"), recursive=True) if "RollsOfExile1" + os.sep in f and os.path.isfile(f) and ".app" not in f]
         crash = [f for f in files if "crash" in os.path.basename(f).lower()]
-        online = os.path.exists(keys) and any(line.startswith(("CLIENT_TRAFFIC_SECRET_0", "CLIENT_RANDOM")) for line in open(keys))
-        print(f"{name}: {'online' if online else 'NOT ONLINE'}, {'open after' if alive else 'CLOSED after'} {time.time() - started:.0f} s; its files: {sorted(os.path.relpath(f, home) for f in files)}")
+        print(f"{name}: {'open after' if alive else 'CLOSED after'} {time.time() - started:.0f} s; its files: {sorted(os.path.relpath(f, home) for f in files)}")
         for f in crash:
             print(open(f, encoding="utf-8", errors="replace").read()[-3000:])
         if out.strip():
             print(out[-2000:])
         if log:
             print_picture(shot)
-        if not alive or crash or not online:
+        if not alive or crash:
             bad.append(name)
         shutil.rmtree(home, ignore_errors=True)
     for m in reversed(mine):

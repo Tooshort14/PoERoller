@@ -46,7 +46,7 @@ for place, packages in lists.items():
     missing = {PIP_NAMES.get(m, m).lower() for m in libraries} - {p.lower() for p in packages}
     check(not missing, f"{place} doesn't have {', '.join(sorted(missing))}")
 # Linux and macOS need a few more, and only there
-more = {{"Xlib": "python-xlib", "AppKit": "pyobjc-framework-cocoa", "Foundation": "pyobjc-framework-cocoa"}.get(m, "pyobjc-framework-" + m.lower() if m in ("Quartz", "CoreText", "ApplicationServices") else m)
+more = {{"Xlib": "python-xlib", "AppKit": "pyobjc-framework-cocoa", "Foundation": "pyobjc-framework-cocoa", "objc": "pyobjc-core"}.get(m, "pyobjc-framework-" + m.lower() if m in ("Quartz", "CoreText", "ApplicationServices") else m)
         for m in imports(OTHERS) - {"PIL"} - own - set(sys.stdlib_module_names)}
 listed = {line.split(";")[0].strip().lower() for line in read("requirements-linux-mac.txt").splitlines()}
 check({"python-xlib", "pyobjc-framework-quartz", "certifi"} <= more <= listed and "-r requirements.txt" in listed, f"requirements-linux-mac.txt doesn't have {', '.join(sorted(more - listed))}")

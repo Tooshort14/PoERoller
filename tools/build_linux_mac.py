@@ -125,7 +125,10 @@ def build(edition, dist, version):
             f.write((MAC_TEXT if MAC else LINUX_TEXT).format(
                 name="Rolls of Exile 1" + ("" if full else " Safe"), version=version, file=name, notice=NOTICE, chip="Apple chip, M1 and newer" if "AppleChip" in poe1_system.asset_name(False) else "Intel",
                 what=(MAC_FULL if full else MAC_SAFE) if MAC else LINUX_FULL if full else LINUX_SAFE))
-        shutil.copy(os.path.join(ROOT, "fonts", "OFL.txt"), os.path.join(folder, "FONT_LICENSE.txt"))
+        with open(os.path.join(folder, "FONT_LICENSES.txt"), "w", encoding="utf-8") as f:
+            for lic in ("OFL.txt", "DejaVu-LICENSE.txt"):
+                with open(os.path.join(ROOT, "fonts", lic), encoding="utf-8") as a:
+                    f.write(a.read() + "\n\n")
         path = os.path.join(dist, poe1_system.asset_name(not full))
         if MAC:
             subprocess.run(["ditto", "-c", "-k", "--keepParent", folder, path], check=True)
