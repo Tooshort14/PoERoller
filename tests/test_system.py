@@ -140,6 +140,25 @@ runs = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef) for f in n
         and any(isinstance(x, ast.Call) and "Thread" in ast.unparse(x.func) for x in ast.walk(f))}
 check(runs == {"App", "CraftTab", "HortiTab", "EssenceTab"}, f"every page with a Start button is in the list ({runs})")
 
+# macOS: every click and key says what is held, and nothing stays on afterwards
+sent = []
+quartz = types.SimpleNamespace(kCGHIDEventTap=0, CGEventCreateMouseEvent=lambda src, kind, at, button: {"what": kind, "at": at}, CGEventCreateKeyboardEvent=lambda src, code, down: {"what": (code, down)},
+                               CGEventSetFlags=lambda e, f: e.update(flags=f), CGEventPost=lambda tap, e: sent.append((e["what"], e["flags"])))
+osx = types.SimpleNamespace(keyboardMapping={"ctrl": 59, "alt": 58, "shift": 56, "c": 8, "nothing": None})
+S.Held(osx, quartz)
+for k in ("ctrl", "alt", "c"):
+    osx._keyDown(k)
+for k in ("c", "alt", "ctrl"):
+    osx._keyUp(k)
+check(sent == [((59, True), 0x40000), ((58, True), 0xC0000), ((8, True), 0xC0000), ((8, False), 0xC0000), ((58, False), 0x40000), ((59, False), 0)], f"Ctrl+Alt+C: {sent}")
+sent.clear()
+osx._keyDown("shift")
+osx._sendMouseEvent("click", 5, 6, 0)
+osx._keyUp("shift")
+osx._sendMouseEvent("click", 5, 6, 0)
+osx._keyDown("nothing")
+check(sent == [((56, True), 0x20000), ("click", 0x20000), ((56, False), 0), ("click", 0)], f"Shift + click, then a plain one: {sent}")
+
 # updates: only from a page with a file for this system, so never the one for Windows, and Windows never gets this one
 name = S.asset_name(False)
 check(name != S.asset_name(True) and "Safe" in S.asset_name(True) and name.endswith((".tar.gz", ".zip")), "each version has its own file")
