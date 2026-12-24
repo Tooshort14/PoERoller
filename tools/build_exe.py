@@ -57,6 +57,8 @@ def build(edition, dist):
     inside = modules(path)
     if not {"poe1_edition", "poe1_icon", "poe1_trade", "pynput", "pynput.keyboard._win32" if EXE else "pynput.keyboard._xorg"} <= inside:
         sys.exit(f"{path}: can't see what is in it, so nothing is released ({len(inside)} names)")
+    if {"poe1_system", "poe1_screen"} & inside:
+        sys.exit("Files that are only for Linux and macOS got into the program for Windows.")
     clicks = sorted(n for n in inside if n.split(".")[0].lower() in CLICKS)
     if edition == "safe" and clicks:
         sys.exit(f"The library that clicks got into the Safe version: {clicks}")

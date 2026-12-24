@@ -84,6 +84,7 @@ search with `grep -nE "..." chaos_map_ui.py | cut -c1-160`.
 | Dashboard; Settings | `DashboardTab`; `SettingsTab` |
 | Map regex builder; item regex editor | `MapRegexBuilder`; `CraftRegexEditor` |
 | Safe version (never clicks, types or looks at the screen) | `SAFE`, `NoInput`, `SafeCraftTab`; `poe1_edition.py`; `tests/smoke_safe.py` |
+| Linux and macOS: everything that differs from Windows | `poe1_system.py`, `poe1_screen.py` (Windows never loads them); `tools/build_linux_mac.py`; `tests/test_system.py`; branch `linux-mac` |
 
 `python tools/build_exe.py` builds both downloads: `RollsOfExile1.exe` (also published as `MapChaosRoller.exe`, for the
 updater of old versions) and `RollsOfExile1-Safe.exe`.

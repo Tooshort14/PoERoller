@@ -29,7 +29,7 @@ HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file_
 FOLDER = "RollsOfExile1"
 MARK = "__ROLLS_OF_EXILE_EMPTY_"          # in the clipboard while the program waits for the game's text
 _count = itertools.count(1)
-OWN = {"id": 0}                           # an X window of the program: all its windows have ids of the same range
+OWN = {"id": 0, "win": None}              # the main window, and its X id: all windows of the program have ids of the same range
 
 
 def is_game(*names):
@@ -182,15 +182,26 @@ class X11:
         except Exception:
             return None
 
+    def ours(self, win):
+        """Is this one of the program's own windows?"""
+        mask = self.d.display.info.resource_id_mask
+        return bool(win and OWN["id"] and win.id & ~mask == OWN["id"] & ~mask)
+
+    def owns_clipboard(self):
+        try:
+            return self.ours(self.d.get_selection_owner(self.d.intern_atom("CLIPBOARD")))
+        except Exception:
+            return False
+
     def own_at_mouse(self):
         """Is the mouse over a window of this program?"""
         try:
-            mask, w = self.d.display.info.resource_id_mask, self.d.screen().root
+            w = self.d.screen().root
             for _ in range(12):
                 w = w.query_pointer().child
                 if not w:
                     return False
-                if OWN["id"] and w.id & ~mask == OWN["id"] & ~mask:
+                if self.ours(w):
                     return True
         except Exception:
             pass
@@ -654,7 +665,19 @@ def install(g):
     # ---------- the clipboard
     if LINUX:
         clip = XClipboard()
-        g["pyperclip"].copy, g["pyperclip"].paste = clip.copy, clip.paste
+
+        def paste():
+            """Text copied in a box of this program is Tk's, and Tk hands it over only while the main loop runs: the main thread would wait for
+            itself."""
+            if threading.current_thread() is threading.main_thread() and OWN["win"] is not None:
+                try:
+                    OWN["win"].winfo_pointerx()        # what Tk still has to tell the X server goes out first
+                    if m.owns_clipboard():
+                        return OWN["win"].clipboard_get()
+                except Exception:
+                    return ""
+            return clip.paste()
+        g["pyperclip"].copy, g["pyperclip"].paste = clip.copy, paste
 
     # ---------- the window
     app_init, frame_init, hframe_init = App.__init__, g["ScrollFrame"].__init__, g["HScrollFrame"].__init__
@@ -662,7 +685,7 @@ def install(g):
     def init(self, *a, **k):
         load_fonts()
         app_init(self, *a, **k)
-        OWN["id"] = self.winfo_id()
+        OWN.update(id=self.winfo_id(), win=self)
         for cls in ("TSpinbox", "TCombobox"):          # as with <MouseWheel>: scrolling the page must not change numbers under the mouse
             for ev in ("<Button-4>", "<Button-5>") if LINUX else ():
                 self.unbind_class(cls, ev)

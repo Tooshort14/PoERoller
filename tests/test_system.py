@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import types
 
@@ -427,6 +428,22 @@ def play(during=None, secs=40):
     after = said()
     return {k: after[k] - before[k] for k in ("used", "clicks", "lifted", "copies", "item")}, a.log_box.get("1.0", "end")
 
+
+# text that was copied in one of the program's own boxes, and one of its buttons reads it: it must not wait for itself
+a.regex_text.delete("1.0", "end")
+a.regex_text.insert("1.0", "from — here")
+a.regex_text.tag_add("sel", "1.0", "end-1c")
+a.regex_text.focus_force()
+a.regex_text.event_generate("<<Copy>>")
+started = time.time()
+read = m.pyperclip.paste()
+check(read == "from — here" and time.time() - started < 0.3, f"its own text, at once: {read!r} after {time.time() - started:.2f} s")
+got = []
+threading.Thread(target=lambda: got.append(m.pyperclip.paste())).start()
+run_for(1500)
+check(got == ["from — here"], f"also from a run: {got}")
+m.pyperclip.copy("")
+check(m.pyperclip.paste() == "", "and empty is empty")
 
 regex('"Roll number 4 "')
 got, log = play(lambda g: g["clicks"] or a.after(4000, a.stop))

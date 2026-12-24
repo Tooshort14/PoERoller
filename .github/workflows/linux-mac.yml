@@ -59,8 +59,22 @@ jobs:
             pictures/
           if-no-files-found: warn
 
+  windows:                                      # nothing of this may change anything there: all tests, and both programs build without these files
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - run: python tests/run_all.py
+      - run: python tools/build_exe.py
+
   publish:
-    needs: build
+    needs: [build, windows]
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-22.04
     permissions:
