@@ -153,6 +153,9 @@ for SCALE[0] in SCALES:
             check(w.winfo_rootx() + w.winfo_width() <= sw and w.winfo_rooty() + w.winfo_height() <= sh,
                   (f"{SCALE[0]:.0%}", name, w.title(), "larger than the screen", w.winfo_geometry(), sw, sh))
             look_over(w, w, f"{name}: {w.title()}")
+        if name == "Luck card":                      # over the program's own window: where Windows put it by itself, it lay over the stash and its orbs (25 Dec 2026)
+            dx, dy = (opened[0].winfo_rootx() + opened[0].winfo_width() / 2 - app.winfo_rootx() - app.winfo_width() / 2, opened[0].winfo_rooty() - app.winfo_rooty())
+            check(abs(dx) < 12 and 0 < dy < 130 * SCALE[0], (f"{SCALE[0]:.0%}", name, "not over the program's window", dx, dy))
         if len(opened) > 1 and name.endswith(("builder", "editor")):        # the list or the odds beside it: only where there is room
             (ax, aw), (bx, bw) = ((w.winfo_rootx(), w.winfo_width()) for w in opened[:2])
             hidden = min(ax + aw, bx + bw) - max(ax, bx)

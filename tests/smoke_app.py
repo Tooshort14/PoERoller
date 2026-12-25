@@ -936,8 +936,8 @@ latin_ = {c_: ord(c_.upper()) for c_ in "abcdefghijklmnopqrstuvwxyz"}
 russian_ = dict({c_: -1 for c_ in latin_}, enter=13, ctrl=17)
 check(sorted(m.fill_letters(russian_)) == sorted(latin_) and russian_ == dict(latin_, enter=13, ctrl=17), f"letters without a key get their own ({russian_})")
 check(m.fill_letters(dict(latin_)) == [] and m.fill_letters(None) == [], "a Latin keyboard stays as it is")
-# another program can have Ctrl+Alt+C for all of Windows: the game never gets it. PoE1's Ctrl+C leaves out the modifiers' names, and a run would roll past
-# a hit; with Shift as well the game gives the whole text
+# another program can have Ctrl+Alt+C for all of Windows (Claude's app has it on the owner's PC): the game never gets it. With Shift as well it gives the same
+# text, and so does Ctrl+C, with and without Shift (all tried in 3.30.0f, 25 Dec 2026)
 keys_seen_, sv_down, sv_taken, sv_shift = [], pg.keyDown, m.keys_taken, m.shift_down
 pg.keyDown = lambda k: keys_seen_.append(k)
 for taken_, held_, adv_, want_ in (((), False, True, ["ctrl", "alt", "c"]), ((False,), False, True, ["ctrl", "shift", "alt", "c"]), ((False,), True, True, ["ctrl", "alt", "c"]),
@@ -952,6 +952,46 @@ m.press_copy(True)
 check("Another program" in m.COPY_HINT[0], "with the orb in hand the app can't add Shift, it is down already: it says why nothing is read")
 m.press_copy(False)
 check(m.COPY_HINT[0] == "", "Ctrl+C is not in the way of that")
+# then a run copies with Ctrl+C, and so it does when a copy brings nothing: a program that watches the keyboard can take the keys without Windows knowing. But only
+# with the names of the modifiers in the text: without them a run would roll past a hit that it knows by its name (numbers review 2026-12-25)
+ADV_, m.keys_taken = "Item Class: Rings\nRarity: Magic\nA Ring\n--------\n{ Prefix Modifier \"Hale\" (Tier: 10) }\n+9 to maximum Life\n", lambda shift: False
+def swallowed_(k):
+    keys_seen_.append(k)
+    if k == "c" and slot_[0] and "alt" not in keys_seen_[-3:]:
+        clip["text"] = slot_[0]
+pg.keyDown, slot_, was_way = swallowed_, [ADV_], dict(m.COPY_WAY)
+m.COPY_WAY.update(plain=False, ok=0.0)
+def copy_():
+    keys_seen_.clear(); clip["text"] = ""
+    return m.read_clip(a, True), "+".join(keys_seen_)
+got_, again_ = copy_(), copy_()
+check(got_ == (ADV_, "ctrl+alt+c+ctrl+c"), f"nothing came back: the other keys {got_}")
+check(again_ == (ADV_, "ctrl+c"), f"... and from then on only those {again_}")
+slot_[0] = NO_NAMES_ = "Item Class: Rings\nRarity: Magic\nA Ring\n--------\n+9 to maximum Life\n"
+got_, again_ = copy_(), copy_()
+check(got_ == ("", "ctrl+c+ctrl+alt+c") and "names" in m.COPY_HINT[0] and not m.COPY_WAY["plain"], f"one text without the names: it isn't used, and the other keys are tried again {got_} {m.COPY_HINT}")
+check(again_ == ("", "ctrl+alt+c+ctrl+c") and "names" in m.COPY_HINT[0], f"... every time {again_}")
+for what_, text_ in (("a white item", "Item Class: Rings\nRarity: Normal\nRuby Ring\n--------\nItem Level: 84\n"), ("an unidentified one", NO_NAMES_.replace("+9 to maximum Life", "Unidentified")),
+                     ("another language", NO_NAMES_.replace("Rarity: Magic", "Seltenheit: Magisch"))):
+    slot_[0] = text_
+    check(copy_()[0] == text_, f"{what_}: no names to miss")
+m.keys_taken = lambda shift: True
+slot_[0] = ADV_
+got_, again_ = copy_(), copy_()
+check(got_ == again_ == (ADV_, "ctrl+c") and not m.COPY_HINT[0], f"Windows knows that they are taken: Ctrl+C at once {got_} {m.COPY_HINT}")
+slot_[0] = NO_NAMES_
+got_ = copy_()
+check(got_[0] == "" and "Another program" in m.COPY_HINT[0], f"... without the names: nothing is read, and it says why {got_} {m.COPY_HINT}")
+m.keys_taken = lambda shift: False
+slot_[0] = ""
+m.COPY_WAY.update(plain=False, ok=0.0)
+check(copy_() == ("", "ctrl+alt+c+ctrl+c") and not m.COPY_HINT[0], f"an empty slot: both were tried {m.COPY_HINT}")
+m.COPY_WAY.update(plain=False, ok=m.time.time() - 5)
+check(copy_() == ("", "ctrl+alt+c"), "Ctrl+Alt+C worked a moment ago: an empty slot is just empty, and costs no second try")
+pg.keyDown = lambda k: (keys_seen_.append(k), clip.update(text=ADV_) if k == "c" else None)
+m.COPY_WAY.update(plain=False, ok=0.0)
+check(copy_() == (ADV_, "ctrl+alt+c") and m.time.time() - m.COPY_WAY["ok"] < 5 and not m.COPY_WAY["plain"], "as always when the game gets them")
+m.COPY_WAY.update(was_way)
 pg.keyDown, m.keys_taken, m.shift_down = sv_down, sv_taken, sv_shift
 asked_keys_ = []
 class User32_:

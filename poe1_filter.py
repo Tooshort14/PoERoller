@@ -1,6 +1,6 @@
 """
 Loot filter add-on (no window): a copy of the player's own item filter that shows the base he crafts on first. His filter is never
-changed: the copy is "<name> + RollsOfExile1.filter" in the same folder, picked in the game's options under Item Filter.
+changed: the copy is "<name> + RollsOfExile1.filter" in the game's folder, picked in the game's options under Item Filter.
 
 Rules of the blocks: https://www.pathofexile.com/item-filter/about (read 2026-12-24). The first block that fits an item decides, so ours is on top.
 """
@@ -13,6 +13,7 @@ MARK = "# ---- Rolls of Exile 1: the base you craft on (made by the program, wri
 END = "# ---- end of Rolls of Exile 1 ----"
 SUFFIX = " + RollsOfExile1"
 ALONE = "RollsOfExile1"
+FOLLOWED = "OnlineFilters"
 INFLUENCES = ("Shaper", "Elder", "Crusader", "Redeemer", "Hunter", "Warlord")       # the planner's numbers 1 to 6
 
 
@@ -34,12 +35,35 @@ def filter_folder():
     return next((f for f in (os.path.join(d, GAME) for d in documents()) if os.path.isdir(f)), None)
 
 
-def list_filters(folder):
-    """The player's own filters (without our copies)."""
+def followed(folder):
+    """{as it is listed: (its name, its file)} of the filters the player follows on the website. The game keeps them in OnlineFilters, named by an ID; a line
+    at the top has the name."""
+    found, out = [], {}
     try:
-        return sorted((f[:-7] for f in os.listdir(folder) if f.lower().endswith(".filter") and SUFFIX not in f and f[:-7] != ALONE), key=str.lower)
+        files = sorted(os.listdir(os.path.join(folder, FOLLOWED)))
     except (OSError, TypeError):
-        return []
+        return out
+    for f in files:
+        path = os.path.join(folder, FOLLOWED, f)
+        try:
+            with open(path, "rb") as h:
+                named = re.search(rb"^(?:\xef\xbb\xbf)?#[ \t]*name:[ \t]*([^\r\n]*)", h.read(4096), re.M | re.I)
+        except OSError:                              # a folder, or it can't be read
+            continue
+        found.append((named and named.group(1).decode("utf-8", "replace").strip() or f, f, path))
+    for name, f, path in sorted(found, key=lambda x: (x[0].lower(), x[1])):
+        label = f"{name} (followed)"
+        out[label if label not in out else f"{name} (followed, {f})"] = name, path
+    return out
+
+
+def list_filters(folder):
+    """The player's own filters (without our copies), then the ones he follows on the website."""
+    try:
+        own = sorted((f[:-7] for f in os.listdir(folder) if f.lower().endswith(".filter") and SUFFIX not in f and f[:-7] != ALONE), key=str.lower)
+    except (OSError, TypeError):
+        own = []
+    return own + [x for x in followed(folder) if x not in own]
 
 
 def block(base, ilvl=1, influences=()):
@@ -66,23 +90,26 @@ def without_ours(data):
 
 
 def write(base_filter, base, ilvl, influences=(), folder=None):
-    """Writes "<base_filter> + RollsOfExile1.filter" (base_filter "": a filter with only our block). Returns its path. The player's
-    text goes in byte for byte, whatever letters are in it. Raises when a file of that name isn't one of ours."""
+    """Writes "<name of base_filter> + RollsOfExile1.filter" (base_filter: one of list_filters(); "": a filter with only our block). Returns its path. The
+    player's text goes in byte for byte, whatever letters are in it. Raises when a file of that name isn't one of ours."""
     folder = folder or filter_folder()
     if not folder:
         raise OSError("the game's folder My Games\\Path of Exile wasn't found in your documents")
     mine = block(base, ilvl, influences)
     if not mine:
         raise ValueError("no base")
-    original = b""
+    original, name = b"", base_filter
     if base_filter:
-        name = base_filter + ".filter"
-        with open(os.path.join(folder, next((f for f in os.listdir(folder) if f.lower() == name.lower()), name)), "rb") as f:
+        file = next((f for f in os.listdir(folder) if f.lower() == (base_filter + ".filter").lower()), None)
+        theirs = None if file else followed(folder).get(base_filter)
+        name, path = theirs or (base_filter, os.path.join(folder, file or base_filter + ".filter"))
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", name)[:100].strip(" .") or "followed"          # a name on the website can have what Windows doesn't take
+        with open(path, "rb") as f:
             original = f.read()
         if original[:2] in (b"\xff\xfe", b"\xfe\xff"):
             original = original.decode("utf-16").encode("utf-8")
         original = without_ours(original[3:] if original.startswith(b"\xef\xbb\xbf") else original)
-    path = os.path.join(folder, (base_filter + SUFFIX if base_filter else ALONE) + ".filter")
+    path = os.path.join(folder, (name + SUFFIX if name else ALONE) + ".filter")
     if os.path.exists(path):
         with open(path, "rb") as f:
             if MARK.encode() not in f.read():

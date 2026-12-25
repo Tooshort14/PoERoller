@@ -193,6 +193,7 @@ WHATS_NEW = [
         "too: copy them again.",
         "When the server is slow, the run waits for the new roll. Before, the next orb could land on it, even on a hit.",
         "Find is new: it finds the orbs you picked, also when their number changed. It often said \"Found 0\" before.",
+        "Smart augment uses its Orbs of Augmentation on items of a low level, too.",
         "The Craft planner's odds count exactly the tiers and rolls that your regex matches. With a number in it they were often 3 to "
         "4 times too good. All odds are estimates.",
         "Search terms from the Craft planner and \"Plan this item\" work in a run. Some could match no item before, so the run never "
@@ -977,23 +978,33 @@ def keys_taken(shift, user32=None, error=None):
         return False
 
 
+def copy_name():
+    """The keys that the player copies an item with, for Safe: not the ones that another program has."""
+    return "Ctrl+C" if keys_taken(False) else "Ctrl+Alt+C"
+
+
 def press_copy(adv, ok=None):
-    """Ctrl+C, or Ctrl+Alt+C when adv, held one key after another (see press_keys). When another program has taken Ctrl+Alt+C, Shift
-    goes with it: the game gives the same text then. Plain Ctrl+C has no names of modifiers in PoE1: a run would roll past a hit."""
+    """Ctrl+C, or Ctrl+Alt+C when adv (the text with the names of the modifiers), held one key after another (see press_keys). When another program has taken
+    Ctrl+Alt+C, Shift goes with it: the game gives the same text then."""
     OWN_COPY[0], COPY_HINT[0] = time.time(), ""
     keys = ("ctrl", "alt", "c") if adv else ("ctrl", "c")
     if adv:
         held = shift_down()                     # the orb in hand
         if keys_taken(held):
             if held or keys_taken(True):
-                COPY_HINT[0] = ("Another program has taken Ctrl+Alt+C for itself (a shortcut in its settings), so the game never gets it: "
-                                "change it there or close that program.")
+                COPY_HINT[0] = COPY_TAKEN
             else:
                 keys = ("ctrl", "shift", "alt", "c")
     return press_keys(*keys, ok=ok)
 
 
+COPY_TAKEN = "Another program has taken Ctrl+Alt+C for itself (a shortcut in its settings), so the game never gets it: change it there or close that program."
+COPY_NAMELESS = ("Something on this PC keeps Ctrl+Alt+C from the game, and Ctrl+C doesn't give the names of the modifiers here. Close the program that uses "
+                 "Ctrl+Alt+C, or change its shortcut.")
+PLAIN_COPY = ("The copies of your item don't name its modifiers (the game sent a plain copy), so affix names cannot be matched{}. Try Test read, and check that "
+              "no other program uses Ctrl+Alt+C.")
 COPY_HINT = [""]          # why the last copy can't have worked: other programs have its keys. Shown when an item can't be read
+COPY_WAY = {"plain": False, "ok": 0.0}          # plain: on this PC only Ctrl+C brings the text of an item (read_clip found out). ok: when Ctrl+Alt+C last did
 
 
 def copy_keys(app, adv):
@@ -1323,7 +1334,9 @@ class FastMode:
     the player why."""
     NAMES = ("From here on Fast mode uses Alterations only: ", "the app can't tell the item's own name from its modifiers",
              "there is no room for it in the game's search box", "the game's search doesn't show which items have room for an Orb of Augmentation")
-    WAIT = 6.0                            # seconds a new roll may take to show up (it takes .06 to .12). Then the stack and the item are read
+    # seconds. A new roll takes .11 to .22 to show up (3.30.0f, 25 Dec 2026). Nothing new after SOON: the orb stack is read; its number changes together
+    # with the item, so an orb that is gone gave the same roll once more. WAIT: how long the answer of the server may take
+    SOON, WAIT = 1.0, 6.0
     AREA = (.385, .815, .575, .848)       # the text in the stash's search box, in heights of the game's window from its left top corner (3.30.0f)
     EMPTY = (.30, .77)                    # a spot under the stash where no item is
 
@@ -1336,8 +1349,10 @@ class FastMode:
         self.typed = self.search = FM.wanted(self.raws, need, one)[0]             # search: the regex alone
         self.room, self.names_of, self.plain, self.changed = room, [], False, changed
         self.off, self.why, self.watch, self.waits, self.strikes, self.told, self.again, self.doubt = "", None, None, None, 0, False, 0, None
+        self.seen = 0                             # orbs in a row whose new roll was seen
         self.terms, self.names = terms, normalize is craft_match_text        # names: the run looks at the names of the modifiers, too
         self.box = None                           # the Watch while the game's search box may have the keys
+        self.eyes = None                          # the Watch whose search is in the box
         hand.pace, hand.free = self.pace, self.free
         if not self.typed:
             self.stop(f"your regex is longer than the {FM.BOX} letters that the game's search box takes")
@@ -1412,7 +1427,8 @@ class FastMode:
             return False
         pyperclip.copy(words or " ")
         release_modifiers()
-        ok = None if not self.hand.focus else (lambda: not self.hand.away())
+        def ok():
+            return not self.app.stop_event.is_set() and not (self.hand.focus and self.hand.away())
         self.box = self.watch
         done = press_keys("ctrl", "f", ok=ok)
         self.app._sleep(0.08)
@@ -1484,8 +1500,10 @@ class FastMode:
             if watch.light() != self.says(text):
                 self._leave(open_)
                 return self.doubts(text, "the light of the stash search doesn't fit the item")
-            self.shown = self.words()
             self._enter(open_)
+            # while the box has the keys a cursor blinks behind the words; it goes away up to a tenth of a second after that (3.30.0f)
+            self.app._sleep(0.2 * (1 + self.again))
+            self.shown, self.eyes = self.words(), watch
         except LookupError as e:
             return self.stop(str(e))
         if not self.told:
@@ -1526,6 +1544,24 @@ class FastMode:
             self.box = None                       # it can't be left, whatever it is: the next copy shows whether that matters
         return self.box is None
 
+    def clear(self):
+        """The run is over by itself: empties the search box when the run's search is still in it, or the whole stash would stay grey. Called before the page
+        hears of the end: its window can come to the front then. After the stop key no key is pressed any more."""
+        watch, self.eyes = self.eyes, None
+        if watch is None or self.app.stop_event.is_set():
+            return
+        self.hand.drop()
+        self.watch = watch
+        try:
+            if not self.hand.hold_up() and self.words() == self.shown and self.type(""):
+                self._enter(self.words() != self.shown)
+        except (LookupError, Halted, pyautogui.FailSafeException):
+            pass
+        except Exception:
+            log_error("Emptying the search box", *sys.exc_info())
+        finally:
+            self.watch = self.box = None
+
     def _find_box(self):
         """Finds the item's box on the screen while the orb is in hand (it can be in another place then). The mouse leaves the item for a moment."""
         watch = self.watch
@@ -1563,14 +1599,15 @@ class FastMode:
             self.slot.rolled()
             did()
         try:
-            self.why = self._orbs(more, one)
+            self.why = self._orbs(more, one, self.says(text))
         except LookupError as e:
             self.why = ""
             self.stop(str(e))
         return n[0] > 0 or self.why in ("late", "wait")
 
-    def _orbs(self, more, did):
-        """Orb after orb while the item stays grey. Returns why it stopped: "lit", "look" (time to read the item once), "stack" (it is empty), "limit",
+    def _orbs(self, more, did, known):
+        """Orb after orb while the item stays grey. known: the light of the item that the run just read: one that is lit and not done (one of two wanted
+        modifiers, for example) gets its orb, too. Returns why it stopped: "lit", "look" (time to read the item once), "stack" (it is empty), "limit",
         "wait" (the run is held up), "late" (nothing new came after the last click), or "" (the screen isn't clear)."""
         watch, hand, n = self.watch, self.hand, 0
         if watch.window is None:
@@ -1587,15 +1624,15 @@ class FastMode:
                 self.stop("the search in your stash keeps changing")
             return ""
         at = tuple(pyautogui.position())
-        text, light = watch.look()
+        text, light = watch.steady()                  # right after a copy the item's box can still show what Alt shows
         while more():
             self.alive()
-            if light == "grey" and n < FM.EVERY and self.pace(0.05):
+            if light == known and n < FM.EVERY and self.pace(0.05):
                 text, light = watch.look()            # it waited: is everything still as it was?
             self.alive()
             if hand.hold_up():
                 return "wait"
-            if light != "grey" or not watch.there(text) or tuple(pyautogui.position()) != at:
+            if light != known or not watch.there(text) or tuple(pyautogui.position()) != at:
                 return "lit" if light == "lit" else ""
             if n >= FM.EVERY:
                 return "look"
@@ -1607,7 +1644,7 @@ class FastMode:
             got, blind = None, None
             try:
                 try:
-                    got = watch.next_roll(text, time.perf_counter, self.WAIT, self.held)
+                    got = watch.next_roll(text, time.perf_counter, self.SOON, self.held)
                 except LookupError as e:
                     blind = e
                 held = self.held()
@@ -1615,8 +1652,9 @@ class FastMode:
                     self.slot.hold()
                     got = None
                 used = bool(got) or self._used()
-                while used and not got and time.perf_counter() - hand.clicked < self.WAIT:
-                    self.alive()                      # nobody saw its roll, and it can still be on its way: the item is read when it has to be there
+                end = time.perf_counter() + 1.0
+                while used and not got and not held and time.perf_counter() < end and not self.app.pause_event.is_set():
+                    self.alive()                      # the same roll again. A second more, in case the item ever changes after the number on the stack
                     self.app._sleep(0.1)
             except Halted:                            # the click was made, so it counts, as in the normal way
                 did()
@@ -1628,15 +1666,20 @@ class FastMode:
             if not got:
                 return "wait" if held else "late"
             text, light = got
-            n += 1
+            n, known, self.seen = n + 1, "grey", self.seen + 1
         return "limit"
 
     def _used(self):
         """The screen doesn't say whether the last click used an orb. The stack does, as soon as the server has answered."""
         def wait():
             self.alive()
-            self.app._sleep(Slot.AGAIN)
-            return time.perf_counter() - self.hand.clicked < self.WAIT
+            early = time.perf_counter() - self.hand.clicked < self.WAIT
+            if early:
+                self.app._sleep(Slot.AGAIN)
+            if self.app.pause_event.is_set():
+                self.slot.hold()
+                return True                       # the answer can have come in the pause: the stack is read once more, however long that was
+            return early
         return not self.guard.missed(self.orb, wait=wait)
 
     def read(self, text):
@@ -1654,7 +1697,8 @@ class FastMode:
             self.doubts(text, "the light of the stash search and the item's text don't agree")
             return True
         if not light or why in ("late", ""):
-            self.strikes += 1
+            self.strikes = 1 if self.seen >= 5 else self.strikes + 1         # now and then the same roll comes twice, or the server is slow: no reason to stop
+            self.seen = 0
             if self.strikes >= 4:
                 self.stop("the screen or the server isn't steady enough")
         return False
@@ -1699,16 +1743,26 @@ def grown_item(magic, rare):
     return "Rarity: Rare" in rare and kept_mods(magic, rare)
 
 
+def unnamed(text):
+    """The copy of a magic or rare item without the names of its modifiers: a run that knows its target by name would roll past it."""
+    return craft_rarity(text) in ("Magic", "Rare") and not has_adv_text(text) and not re.search(r"^Unidentified\s*$", text, re.M)
+
+
 def read_clip(app, adv):
-    """Press the copy keys and wait for the item text. With Ctrl+Alt+C, if the text comes back
-    without affix headers the copy is tried once more; app.adv_missing says whether it still lacked them."""
-    text = ""
+    """Press the copy keys and wait for the item text. With Ctrl+Alt+C, if the text comes back without affix headers the copy is tried once more
+    (unnamed() says whether it still lacks them). When another program has those keys, Ctrl+C is pressed instead, and it's the second try when they
+    bring nothing and didn't work a moment ago (a program that watches the keyboard can swallow them, and Windows doesn't know of that). Ctrl+C gave the
+    same text in 3.30.0f (25 Dec 2026, with and without Shift). Where it doesn't name the modifiers its text isn't used: COPY_HINT says why."""
+    text, hint = "", ""
+    held = adv and shift_down()                 # the orb in hand
+    gone = adv and keys_taken(held) and (held or keys_taken(True))
+    plain = not adv or gone or COPY_WAY["plain"]
     for attempt in (0, 1):
         if attempt:
             pyperclip.copy("")
             app._sleep(0.2)
         text = ""
-        if not copy_keys(app, adv):
+        if not copy_keys(app, not plain):
             break
         end = time.time() + (0.6 if not attempt else 0.9)
         while time.time() < end and not app.stop_event.is_set():
@@ -1716,9 +1770,25 @@ def read_clip(app, adv):
             text = pyperclip.paste()
             if text:
                 break
-        if not adv or not text or has_adv_text(text) or app.stop_event.is_set():
+        if not adv or app.stop_event.is_set():
             break
-    app.adv_missing = bool(adv and text and not has_adv_text(text))
+        if text and not plain:
+            COPY_WAY.update(plain=False, ok=time.time())
+        elif has_adv_text(text):
+            COPY_WAY["plain"] = not gone
+        if has_adv_text(text):
+            break
+        if plain and unnamed(text):
+            text, hint, COPY_WAY["plain"] = "", COPY_TAKEN if gone else COPY_NAMELESS, False
+            if gone:
+                break
+            plain = False
+        elif plain and text or not text and (gone or COPY_WAY["plain"] or time.time() - COPY_WAY["ok"] < 60):
+            break                                 # an item without modifiers, or an empty slot
+        elif not text:
+            plain = not plain
+    if hint and not text:
+        COPY_HINT[0] = hint
     return text
 
 
@@ -5177,6 +5247,8 @@ class CraftTab(ttk.Frame):
             return sum(1 for t in pos if t.search(text)) >= n
 
         def finish(label, color, detail):
+            if fast and label not in ("ABORTED", "ERROR"):
+                fast.clear()
             history_add({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "craft",
                          "result": label, "detail": detail, "counts": dict(counts),
                          "hits": len(matched),
@@ -5197,10 +5269,8 @@ class CraftTab(ttk.Frame):
                 put("log", "Smart augment needs Ctrl+Alt+C copy (to see prefix/suffix). It is off "
                            "for this run.", ACCENT)
             else:
-                def sides_at(ilvl=None):
-                    side_map = craft_side_map(cfg.get("target_class"), ilvl)
-                    return {id(t): craft_term_sides(t, side_map) for t in pos_terms}
-                smart["sides"], smart["at"] = sides_at(), sides_at
+                side_map = craft_side_map(cfg.get("target_class"))
+                smart["sides"] = {id(t): craft_term_sides(t, side_map) for t in pos_terms}
                 smart["on"] = bool(pos_terms)
                 if smart["on"]:
                     desc = ", ".join(
@@ -5330,9 +5400,12 @@ class CraftTab(ttk.Frame):
                         continue
                     if new:
                         own.item(text)
-                        new, lvl = False, re.search(r"^Item Level: (\d+)", text, re.M)
-                        if smart["on"] and lvl:                  # a stat this item can't roll is no reason for an Augmentation
-                            smart["sides"] = smart["at"](int(lvl.group(1)))
+                        new = False
+                        if cfg.get("adv") and unnamed(text) and not cur.get("nameless"):
+                            cur["nameless"] = True
+                            put("log", PLAIN_COPY.format(", and Smart augment can't work" if smart["on"] else ""), RED)
+                        if smart["on"]:                          # a stat this item can't roll is no reason for an Augmentation
+                            smart["sides"] = item_sides(pos_terms, text, cfg.get("target_class"))
                         way()
                         base = slots_base(text)
                         cur["slots"] = magic_slots(base)
@@ -7911,12 +7984,9 @@ class HortiTab(ttk.Frame):
                 if new:
                     own.item(text)
                     new = False
-                if getattr(app, "adv_missing", False) and not state.get("adv_warned"):
-                    state["adv_warned"] = True
-                    put("log", "Ctrl+Alt+C copy did not give affix details (the game sent a plain copy), so "
-                               "affix names cannot be matched and the Annul / Exalt fix-up cannot count mods. "
-                               "Try Test read. Check the game's Ctrl+Alt+C option and that no other program "
-                               "uses that shortcut.", RED)
+                if cfg.get("adv") and unnamed(text) and not state.get("nameless"):
+                    state["nameless"] = True
+                    put("log", PLAIN_COPY.format(", and the Annul / Exalt fix-up cannot count mods" if cfg.get("fx_on") else ""), RED)
                 state["item"] = text
                 if cfg.get("fx_on"):
                     pos_t = [t for t in terms if not t.neg]
@@ -8200,6 +8270,8 @@ class EssenceTab(HortiTab):
                     "annul": st["ann"] + fx_live["annul"], "exalt": st["exa"] + fx_live["exalt"]}
 
         def finish(label, color, detail):
+            if fast and label not in ("ABORTED", "ERROR"):
+                fast.clear()
             entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": "essence", "result": label,
                      "detail": detail, "counts": counts_now(),
                      "hits": 1 if label == "MATCH" else 0, "secs": round(time.time() - started, 1),
@@ -8370,6 +8442,9 @@ class EssenceTab(HortiTab):
                         finish("ERROR", RED, "Orb spam needs a Rare item at the Item position (this one is "
                                              f"{craft_rarity(text) or 'not a Rare'}).")
                         return
+                if cfg.get("adv") and unnamed(text) and not st.get("nameless"):
+                    st["nameless"] = True
+                    put("log", PLAIN_COPY.format(", and the Annul / Exalt fix-up cannot count mods" if cfg.get("fx_on") else ""), RED)
                 if craft_rarity(text) in ("Unique", "Currency"):
                     finish("ERROR", RED, "That item cannot be crafted (unique or not an item).")
                     return
@@ -13642,6 +13717,8 @@ class App(tk.Tk):
             # ---------- single map ----------
             if cfg["mode"] != "inventory":
                 outcome, text = roll_one(cfg["map"], cfg["max_rolls"], "Map")
+                if fast:
+                    fast.clear()
                 if outcome == "match":
                     q.put(("match", text, total))
                 else:
@@ -18422,17 +18499,15 @@ def magic_name(text):
     return (name, own.strip()) if found and own.strip() else ("", "")
 
 
-def craft_side_map(cls=None, ilvl=None):
+def craft_side_map(cls=None):
     """Lower-case affix names and stat texts -> set of sides ("P", "S") they can occupy,
-    for one item type, or for every item type when cls is empty or unknown. ilvl: only what an item of that level can roll."""
+    for one item type, or for every item type when cls is empty or unknown. Only the best tiers are in these lists (see item_sides)."""
     by_class, _ = craft_data()
     classes = [cls] if cls in by_class else list(by_class)
     m = {}
     for c in classes:
         for r in by_class[c]:
             for t in craft_all(r):
-                if ilvl and len(t) > 1 and isinstance(t[1], (int, float)) and t[1] > ilvl:
-                    continue
                 for key in (craft_term_of(t).lower(), t[0].lower()):
                     if key:
                         m.setdefault(key, set()).add(r[3])
@@ -19731,22 +19806,62 @@ def item_base(text):
     return (it,) + found if found else None
 
 
+def item_rolls(text):
+    """([(side, name, lines) of every modifier and tier that this item can roll], the name of its base). Cluster jewels and flasks: the best tiers of the
+    type, as the item regex editor lists them, whatever the item's level. An empty list when the app doesn't know what the item can roll."""
+    found = item_base(text)
+    if found:
+        it, ci, vi, base = found
+        infl = {HORTI_INFL.index(x) if isinstance(x, str) else int(x) for x in it.influences}
+        pool, label = plan_pool(ci, vi, int(it.ilvl or 100), base_influences(base, infl), base)
+        out = []
+        for i in range(pool.n):
+            _group, side, _tags, _w, tiers = pool.entries[i][:5]
+            allowed = {n for _lvl, _w, n in tiers}
+            out += [(side, name, lines) for n, name, lines in label.rolls(i) if n in allowed] or [(side, "", label(i))]          # no text: its label
+        # the pools lack the modifiers of three influences, and some of the others on two-handed weapons and rune daggers. The item regex editor's list has
+        # them all, but not their lowest tiers, so an item's level says nothing there
+        on = {HORTI_INFL[k] for k in base_influences(base, infl) if k}
+        for r in craft_data()[0].get(horti_data()["names"][str(ci)], ()) if on else ():
+            out += [(r[3], t[2], t[0]) for t in craft_all(r) if r[2] in on]
+        return out, base
+    lists, first = craft_data()[0], re.match(r"\s*Item Class: (.+)", text)
+    cls = next((c for c in lists if "Cluster" in c and c[:-1] in text), first.group(1).strip() if first else "")
+    return [(r[3], t[2], t[0]) for r in lists.get(cls, ()) for t in r[6:] if t], cls[:-1]
+
+
+_ITEM_SIDES = {}
+
+
+def item_sides(terms, text, cls=None):
+    """{id(term): the sides ("P", "S") of the modifiers with it that this item can roll}. An empty set: none, so no Orb of Augmentation can bring it. An item
+    that the app doesn't know: all modifiers of the type cls, or of every type."""
+    try:
+        rolls, base = item_rolls(text)
+    except Exception:
+        log_error("What an item can roll", *sys.exc_info())
+        rolls = []
+    if not rolls:
+        sides = craft_side_map(cls)
+        return {id(t): craft_term_sides(t, sides) for t in terms}
+    own, out = (base, *re.findall(r"^(?:Item Level: \d+|\w+ Item)(?=\s*$)", text, re.M)), {}         # its level and its influences
+    for t in terms:                                       # kept: Safe's helper asks after every copy
+        key = own, t.rx.pattern, t.with_ranges
+        if key not in _ITEM_SIDES:
+            if len(_ITEM_SIDES) > 200:
+                _ITEM_SIDES.clear()
+            _ITEM_SIDES[key] = {side for side, name, lines in rolls if any(bits for _part, bits, _t in roll_marks(((t.rx, t.with_ranges),), lines, name))}
+        out[id(t)] = _ITEM_SIDES[key]
+    return out
+
+
 def search_misses(terms, text):
     """True when a hit of this regex could stay dark in the game's stash search. The runs look at the names of the modifiers, too, each on a line of its
     own; the game shows them only in the name of a magic item ("Virile Ruby Ring of the Yeti"), and nowhere on a rare one. Goes through every tier
     that this item can roll. None when the app doesn't know the item's modifiers."""
-    magic, found = craft_rarity(text) == "Magic", item_base(text)
+    magic = craft_rarity(text) == "Magic"
     try:
-        if found:
-            it, ci, vi, base = found
-            infl = {HORTI_INFL.index(x) if isinstance(x, str) else int(x) for x in it.influences}
-            pool, label = plan_pool(ci, vi, int(it.ilvl or 100), base_influences(base, infl), base)
-            tiers = [(pool.entries[i][1], name, lines) for i in range(pool.n) for _tier, name, lines in label.rolls(i)]
-        else:                                             # cluster jewels and flasks: the best tiers, as the item regex editor lists them
-            lists, first = craft_data()[0], re.match(r"\s*Item Class: (.+)", text)
-            cls = next((c for c in lists if "Cluster" in c and c[:-1] in text), first.group(1).strip() if first else "")
-            base = cls[:-1]
-            tiers = [(r[3], t[2], t[0]) for r in lists.get(cls, ()) for t in r[6:] if t]
+        tiers, base = item_rolls(text)
         for side, name, lines in tiers:
             shown = "" if not magic else f"{name} {base}" if side == "P" else f"{base} {name}"
             for t in terms:
@@ -22336,6 +22451,12 @@ class LuckCard(tk.Toplevel):
         self.note = tk.Label(bar, text="", bg=CARD, fg=GREEN, font=("Segoe UI", 9))
         self.note.pack(side="left", padx=10)
         ttk.Button(bar, text="Close", command=self.destroy).pack(side="right")
+        # over the program's own window. Where Windows puts it by itself, it lay over the stash and its orbs (seen 25 Dec 2026)
+        self.update_idletasks()
+        wide = self.winfo_reqwidth()
+        x, y = ((app.winfo_rootx() + (app.winfo_width() - wide) // 2, app.winfo_rooty() + grown(70)) if app.winfo_viewable() else
+                ((self.winfo_screenwidth() - wide) // 2, self.winfo_screenheight() // 4))
+        self.geometry(f"+{x}+{y}")
 
     def copy(self):
         try:
@@ -24282,7 +24403,7 @@ class LiveHelper(tk.Toplevel):
         self.kind, self.seen, self.last_next, self.using, self.other = kind, "", None, None, ""
         self.uses, self.augs, self.finished, self.got = 0, 0, False, None
         self.kind_var.set(next(t for k, t, *_x in self.KINDS if k == kind))
-        self.status.config(text=self.HOW, fg=MUTED)
+        self.status.config(text=self.HOW.replace("Ctrl+Alt+C", copy_name()), fg=MUTED)
         self.verdict.config(text="")
         self.switch.pack_forget()
         self._show(self.goal(), None, "Copy your item first.")
@@ -24311,9 +24432,7 @@ class LiveHelper(tk.Toplevel):
             return ["Scroll of Wisdom"], "Scroll of Wisdom"
         if self.kind == "alt":
             if rarity == "Magic":
-                found, lvl = item_base(text), re.search(r"^Item Level: (\d+)", text, re.M)
-                sides = craft_side_map(horti_data()["names"][str(found[1])] if found else None, int(lvl.group(1)) if lvl else None)
-                if augment_fits(text, goal["terms"], {id(t): craft_term_sides(t, sides) for t in goal["terms"]}, magic_slots(slots_base(text))):
+                if augment_fits(text, goal["terms"], item_sides(goal["terms"], text), magic_slots(slots_base(text))):
                     return ["Orb of Augmentation", "Orb of Alteration"], "Orb of Augmentation"
                 return ["Orb of Alteration"], "Orb of Alteration"
             name = {"Normal": "Orb of Transmutation", "Rare": "Orb of Scouring"}.get(rarity)
@@ -24384,9 +24503,8 @@ class LiveHelper(tk.Toplevel):
         key = goal["regex"].strip() + (f"|at least {goal['need']}" if goal["need"] else "")
         smart = None
         if self.augs:
-            found, lvl = item_base(before), re.search(r"^Item Level: (\d+)", before, re.M)
-            sides = craft_side_map(horti_data()["names"][str(found[1])] if found else None, int(lvl.group(1)) if lvl else None)
-            smart = {"sides": {t.raw: craft_term_sides(t, sides) for t in goal["terms"]}, "pair": True, "open": True}
+            sides = item_sides(goal["terms"], before)
+            smart = {"sides": {t.raw: sides[id(t)] for t in goal["terms"]}, "pair": True, "open": True}
         luck_after(self.app, self.kind, key, [{"with": name, "item": before, "tries": self.uses, "hits": 1, "won": True, "adv": has_adv_text(before), "smart": smart}],
                    {"alt": "Alteration", "essence": "orb", "horti": "craft"}[self.kind], "", "Counted from your copies.")
 
@@ -24532,7 +24650,7 @@ class SweepTab(ttk.Frame):
         self.app.ears_look()
         self.btn.config(text="\u25a0 Done" if self.on else "\u25b6 Start", style="Stop.TButton" if self.on else "Start.TButton")
         if self.on:
-            self._say("Listening. Copy the items with Ctrl+Alt+C.", GREEN)
+            self._say(f"Listening. Copy the items with {copy_name()}.", GREEN)
             if self.prices is None:
                 self._get_prices()
         elif not self.rows:
@@ -26891,8 +27009,8 @@ class PlannerTab(ttk.Frame):
         self.fl_box = ttk.Combobox(fr, textvariable=self.fl_var, state="readonly", width=34, values=self._filters())
         self.fl_box.pack(side="left", padx=(8, 0))
         self.fl_box.bind("<Button-1>", lambda e: self.fl_box.config(values=self._filters()))
-        Tooltip(self.fl_box, "The filter files in the game's folder (Documents, My Games, Path of Exile). Yours is never changed: the copy is "
-                             "\"<name> + RollsOfExile1\". A filter you follow on the website isn't a file here: save it as a file first.")
+        Tooltip(self.fl_box, "The filter files in the game's folder (Documents, My Games, Path of Exile), and the filters you follow on the website. "
+                             "Yours is never changed: the copy is \"<name> + RollsOfExile1\".")
         tipped(fr, ttk.Button, "Writes the copy with the base and item level above. Press it again after you picked another base.",
                text="Write filter", style="Accent.TButton", command=self.write_filter).pack(side="left", padx=(10, 0))
         self.fl_note = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
@@ -26998,7 +27116,9 @@ class PlannerTab(ttk.Frame):
             self.fl_note.config(text=f"Couldn't write the filter: {e}.", foreground=RED)
             return
         self.fl_note.config(text=f"Wrote \"{os.path.basename(path)[:-7]}\": {base}, item level {ilvl} or more. Pick it in the game's options under "
-                                 "Item Filter. If it's picked already, press the reload button there.", foreground=GREEN)
+                                 "Item Filter. If it's picked already, press the reload button there."
+                                 + (" The game updates the filter you follow, but not this copy: write it again after an update."
+                                    if mine in FL.followed(FL.filter_folder()) else ""), foreground=GREEN)
 
     # ---------- share codes ----------
     def copy_code(self):

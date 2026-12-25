@@ -185,6 +185,13 @@ made_ = open(os.path.join(fdir_, "Mine + RollsOfExile1.filter"), encoding="utf-8
 check('"Opal Ring"' in made_ and "ItemLevel >= 83" in made_ and "HasInfluence Shaper\n" in made_ and made_.endswith("Hide\n") and said_["foreground"] == m.GREEN and "Opal Ring" in said_["text"], f"{made_[:300]} {said_}")
 pl.fl_var.set(pl.NO_FILTER), pl.write_filter()
 check(os.path.exists(os.path.join(fdir_, "RollsOfExile1.filter")), "without a filter of his own")
+os.makedirs(os.path.join(fdir_, "OnlineFilters"))
+open(os.path.join(fdir_, "OnlineFilters", "G4AtJ5"), "w").write("#name:Theirs\nHide\n")
+check(pl._filters() == ["Mine", "Theirs (followed)", pl.NO_FILTER], f"so are the ones he follows on the website ({pl._filters()})")
+pl.fl_var.set("Mine"), pl.write_filter()
+check("update" not in said_["text"], f"his own file: nothing to explain ({said_})")
+pl.fl_var.set("Theirs (followed)"), pl.write_filter()
+check(said_["foreground"] == m.GREEN and "Theirs + RollsOfExile1" in said_["text"] and "update" in said_["text"], f"the game updates that filter, but not the copy ({said_})")
 m.FL.filter_folder = lambda: None
 pl.fl_var.set("Mine"), pl.write_filter()
 check(said_["foreground"] == m.RED and "wasn't found" in said_["text"], f"no folder: it says so ({said_})")

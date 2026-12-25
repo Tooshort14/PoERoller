@@ -1,6 +1,6 @@
-# Fast mode: the game's own stash search says whether an orb hit. A pretend game with a screen draws what the real one draws: a gold line around the
-# item while the search matches it, a box with the item's text that blinks when a new roll comes, a glow after every orb, a search box under the
-# stash. The clock is a pretend one too, so a run of minutes takes a moment. Run: python tests/smoke_fast.py
+# Fast mode: the game's own stash search says whether an orb hit. A pretend game with a screen draws what the real one draws (looked up in PoE1 3.30.0f,
+# 25 Dec 2026): a gold line around the item while the search matches it, right beside those of its neighbours, a box with the item's text, a glow after every
+# orb, a search box under the stash with a blinking cursor. The clock is a pretend one too, so a run of minutes takes a moment. Run: python tests/smoke_fast.py
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,6 +64,25 @@ for more_ in ([], close_):
                     b_[(y * W_ + x) * 4:(y * W_ + x) * 4 + 4] = b"\x10\x20\x10\x00"
             got_ = FM.frame_around(bytes(b_), paint(W_, H_), W_, H_, 170, 250)
             check(got_ == (120, 90, 227, 305), f"something of {size_} points lies over the corner {cx_}, {cy_}, {len(more_)} lit cells beside it ({got_})")
+# the first column of a tab: the game draws no line on the left there (3.30.0f, 25 Dec 2026). Every side, as if it were the missing one
+def open_(box, side, others=(), dots=(), hidden=()):
+    x1, y1, x2, y2 = box
+    b_ = bytearray(paint(W_, H_, [(*box, GOLD), *others], dots))
+    gone_ = {"left": [(x1, y) for y in range(y1 + 1, y2)], "right": [(x2, y) for y in range(y1 + 1, y2)], "top": [(x, y1) for x in range(x1 + 1, x2)], "bottom": [(x, y2) for x in range(x1 + 1, x2)]}
+    for x, y in [*(gone_[side] if side else ()), *hidden]:
+        b_[(y * W_ + x) * 4:(y * W_ + x) * 4 + 4] = b"\x10\x20\x10\x00"
+    return FM.frame_around(bytes(b_), paint(W_, H_), W_, H_, 170, 250)
+
+
+x1, y1, x2, y2 = mine_[:4]
+for side_ in ("left", "right", "top", "bottom"):
+    check(open_(mine_[:4], side_) == mine_[:4], f"no line on the {side_} side: {open_(mine_[:4], side_)}")
+    along_ = [(x, y_) for x in range(x1, x2) for y_ in (y1, y2)] if side_ in ("left", "right") else [(x_, y) for y in range(y1, y2) for x_ in (x1, x2)]
+    q_ = random.Random(side_)
+    for n_ in range(40):                                                          # letters lie over a part of the two lines beside the gap
+        some_ = q_.sample(along_, len(along_) // 5)
+        got_ = open_(mine_[:4], side_, hidden=some_)
+        check(got_ and all(abs(p - q) <= 4 for p, q in zip(got_, mine_[:4])), f"no line on the {side_} side, and letters over the others: {got_}")
 lit_, grey_ = GOLD + b"\0", bytes((15, 20, 15, 0))
 line_ = FM.Line([4 * i for i in range(200)], lit_ * 200, grey_ * 200)
 check(line_.read(lit_ * 200) == "lit" and line_.read(grey_ * 200) == "grey" and line_.read(lit_ * 100 + grey_ * 100) == "", "lit, grey, not sure")
@@ -107,16 +126,19 @@ check(FM.by_name(["<<set:MS>><<set:M>>\u041e\u0433\u043d\u0435\u043d\u043d\u043e
 check(FM.control(["a", "!b", "c|d"], lambda p: p == "b") == ['"!a" "b" "!c|d"'], "the control: the same parts, each true for the item now")
 check([len(x) for x in FM.control(["y" * 120, "z" * 120, "w" * 120], lambda p: False)] == [247, 123], "in two parts when it's long")
 check([FM.speed_words(i) for i in (1, 3, 7)] == ["1 orb a second", "3 orbs a second", "No limit"] and FM.gap(7) == 0 and FM.gap(0) == 1 and abs(FM.gap(3) - 1 / 3) < 1e-9, "the slider's words")
-for n_, speed_, words_ in ((500, 3, "500 orbs in about 3 minutes"), (500, 7, "500 orbs in about 80 seconds"), (1, 1, "1 orb in a few seconds"), (20, 2, "20 orbs in about 10 seconds"),
+for n_, speed_, words_ in ((500, 3, "500 orbs in about 3 minutes"), (500, 7, "500 orbs in about 90 seconds"), (1, 1, "1 orb in a few seconds"), (20, 2, "20 orbs in about 10 seconds"),
                            (300, 1, "300 orbs in about 5 minutes"), (100000, 1, "100,000 orbs in about 28 hours"), (10000, 2, "10,000 orbs in about 1.5 hours")):
     check(FM.how_long(n_, speed_) == words_, f"how long: {FM.how_long(n_, speed_)}")
-check([FM.how_long(500, 3, x_) for x_ in (0, 50, 125, 250)] == [f"500 orbs in about {n_} minutes" for n_ in (3, 4, 5, 8)], f"longer when it stops for other orbs ({[FM.how_long(500, 3, x_) for x_ in (0, 50, 125, 250)]})")
+check([FM.how_long(500, 3, x_) for x_ in (0, 50, 125, 250)] == [f"500 orbs in about {n_} minutes" for n_ in (3, 4, 6, 9)], f"longer when it stops for other orbs ({[FM.how_long(500, 3, x_) for x_ in (0, 50, 125, 250)]})")
 
 # ---------------------------------------------------------------- a pretend game with a screen
 SW, SH = 1500, 700                                                                # its window
 ORB_, ITEM_, CELL, OTHER_ = (60, 300), (220, 330), (190, 240, 260, 380), (400, 330)      # OTHER_: another item of the player's
 AREA = (269, 570, 403, 594)                                                       # its search box
 MAIN = threads.current_thread()
+
+
+DOTS = {}
 
 
 class Clock:
@@ -160,12 +182,13 @@ def rare_text(k, hit):
 
 class Screen:
     """An orb stack and an item in the stash, and the screen. text(k, hit): the item after k orbs. hits: at which orbs the wanted mod is there. lag: orb
-    number -> seconds until its roll shows. deaf: clicks the game misses. blink: does the box vanish for a moment when a roll comes? same: orbs that give the
-    roll before once more. at: click number -> what happens at that moment. inventory: nothing lights up there. closed: the stash isn't open. blind: the screen
-    can't be read. short: the search doesn't see the names of a rare item's modifiers (it never shows them). beside: (column, row) -> the text of the item that far
-    from it in a full tab of small items: their lines are 2 points apart, and light up by their own text. together: the number on the stack
-    changes with the item, not at the click (which of the two the real game does isn't known)."""
-    def __init__(self, text=rare_text, hits=(12,), stack=400, name="Chaos Orb", lag=None, deaf=(), blink=True, same=(), at=None, inventory=False, closed=False, blind=False, beside=None, together=False):
+    number -> seconds until its roll shows. deaf: clicks the game misses. blink: does the box vanish for a moment when a roll comes? (Not in 3.30.0f.) same: orbs
+    that give the roll before once more. at: click number -> what happens at that moment. inventory: nothing lights up there. closed: the stash isn't open.
+    blind: the screen can't be read. beside: (column, row) -> the text of the item that far from it in a full tab of small items: their lines are right
+    beside its own, and light up by their own text. together: the number on the stack changes with the item (3.30.0f), not at the click. first: the item is in
+    the first column of the tab, where the game draws no line on the left."""
+    def __init__(self, text=rare_text, hits=(12,), stack=400, name="Chaos Orb", lag=None, deaf=(), blink=False, same=(), at=None, inventory=False, closed=False, blind=False, beside=None, together=True,
+                 first=False):
         self.make, self.hits, self.stack, self.name, self.lag, self.deaf, self.blink, self.same = text, set(hits), stack, name, lag or {}, set(deaf), blink, set(same)
         self.events, self.inventory, self.closed, self.blind, self.beside = at or {}, inventory, closed, blind, beside
         self.cell, self.drawn, self.together = (205, 315, 235, 345) if beside else CELL, {}, together
@@ -173,6 +196,8 @@ class Screen:
         self.search, self.focus, self.gone_until, self.glow_until, self.lifted, self.chat, self.rolled_over = "", False, 0, 0, False, False, 0
         self.times, self.searches, self.copies, self.looks, self.others, self.steps, self.extra = [], [], 0, 0, [], 0, lambda: None
         self.spot, self.stray, self.wrong = not closed, 0, 0                                    # spot: the item is in the stash (closed from the start: it's in the inventory)
+        self.first, self.caret_until, self.alt_until, self.nudged, self.corner, self.late, self.drag = first, 0, 0, False, False, [], 0
+        self.nameless = self.swallowed = False                                                   # Ctrl+C leaves out the names of the modifiers; another program has Ctrl+Alt+C
 
     def near(self, p):
         return abs(self.mouse[0] - p[0]) <= 4 and abs(self.mouse[1] - p[1]) <= 4
@@ -214,12 +239,18 @@ class Screen:
                 self.rolled_over += 1
             self.stack, self.used = self.stack - 1, self.used + 1
             self.held = "shift" in keys_down and self.stack > 0
-            self.wait.append((Clock.now + self.lag.get(self.used, .1), self.used))
+            self.wait.append((Clock.now + self.lag.get(self.used, .15), self.used))                # .114 to .217 s
         elif not self.held and "shift" not in keys_down:
             self.lifted = True
 
+    def over(self, k):
+        """Nothing is typed after the stop key or the corner. (The last roll may still be copied.)"""
+        if (a.stop_event.is_set() or self.corner) and k not in ("ctrl", "shift", "alt", "c"):
+            self.late.append(k)
+
     def down(self, k):
         self.tick()
+        self.over(k)
         keys_down.add(k)
         ctrl = "ctrl" in keys_down
         if ctrl and k == "f" and not self.closed:
@@ -236,17 +267,25 @@ class Screen:
             elif self.near(ORB_) and self.stack > 0:
                 clip["text"] = currency(self.name, self.stack + len(self.wait) * self.together)
             elif self.near(ITEM_) and not self.lifted:
+                self.nudged = not self.nudged                                    # the box is drawn anew: a line of it can end up one point beside its old place
                 t = self.text()
-                clip["text"] = t if "alt" in keys_down else "\n".join(ln for ln in m.without_ranges(t).splitlines() if not ln.startswith("{"))
+                if self.nameless == "always" or "alt" not in keys_down and self.nameless:
+                    t = "\n".join(ln for ln in m.without_ranges(t).splitlines() if not ln.startswith("{"))
+                if "alt" not in keys_down or not self.swallowed:
+                    clip["text"] = t                                             # Ctrl+C gives the same text as Ctrl+Alt+C (3.30.0f)
 
     def up(self, k):
         if k == "shift":
             self.held = False
+        if k == "alt" and k in keys_down:
+            self.alt_until = Clock.now + .07 + self.drag                         # still in the first picture after a copy (12% of the copies)
         keys_down.discard(k)
 
     def press(self, k):
+        self.over(k)
         if k == "enter":
             self.chat = self.chat or not self.focus                              # without the box it opens the chat
+            self.caret_until = Clock.now + .083 if self.focus else 0             # the cursor doesn't go away at once
             self.focus = False
         elif k in ("delete", "backspace") and self.focus:
             self.search = ""
@@ -279,19 +318,22 @@ class Screen:
             if l <= x < r and t <= y < b:
                 rows[y - t][(x - l) * 4:(x - l) * 4 + 3] = col
 
-        def letters(x0, y0, text, wide=330):
+        def letters(x0, y0, text, wide=330, nudged=False):
             for i, ln in enumerate(text.splitlines()):
-                q = random.Random(ln)
-                for _ in range(60):
-                    x, y = x0 + q.randrange(wide), y0 + 24 * i + q.randrange(14)
-                    put(x, y, b"\xff\xb0\xb0"), put(x + 1, y, b"\xff\xb0\xb0")
+                if (ln, wide) not in DOTS:
+                    q = random.Random(ln)
+                    DOTS[ln, wide] = [(q.randrange(wide), q.randrange(14)) for _ in range(200)]
+                top = y0 + 24 * i + (nudged and i == 2) - t
+                for x, y in DOTS[ln, wide]:
+                    if 0 <= y + top < b - t and l <= x + x0 < r - 1:
+                        rows[y + top][(x + x0 - l) * 4:(x + x0 - l) * 4 + 8] = b"\xff\xb0\xb0\0\xff\xb0\xb0\0"
         if self.beside and not self.closed and (box, self.search) not in self.drawn:
             for dx, dy in itertools.product(range(-4, 5), range(-5, 6)):
-                if dx or dy:
-                    u1, v1, u2, v2 = (p + 33 * q for p, q in zip(self.cell, (dx, dy, dx, dy)))
+                if (dx or dy) and not (self.first and dx < 0):
+                    u1, v1, u2, v2 = (p + 31 * q for p, q in zip(self.cell, (dx, dy, dx, dy)))
                     col = GOLD if self.lit(self.beside(dx, dy)) else bytes((7, 33, 15))
                     for x in range(u1, u2 + 1):
-                        put(x, v1, col), put(x, v2, col), put(u1, v1 + x - u1, col), put(u2, v1 + x - u1, col)
+                        put(x, v1, col), put(x, v2, col), put(u1, v1 + x - u1, b"\x10\x20\x10" if self.first and not dx else col), put(u2, v1 + x - u1, col)
             self.drawn[box, self.search] = [bytes(x) for x in rows]
         if not self.closed:
             x1, y1, x2, y2 = self.cell
@@ -300,11 +342,16 @@ class Screen:
             for x in range(x1, x2 + 1):
                 put(x, y1, col), put(x, y2, col)
             for y in range(y1, y2 + 1):
-                put(x1, y, col), put(x2, y, col)
+                put(x2, y, col)
+                if not self.first or y in (y1, y2):
+                    put(x1, y, col)
             if self.search:
-                letters(AREA[0], AREA[1] + 4, self.search, AREA[2] - AREA[0] - 2)
-        if self.near(ITEM_) and not self.lifted and Clock.now >= self.gone_until and not (self.closed and self.spot):          # the item's box
-            letters(300 if self.held else 40, 20, self.sees())
+                letters(AREA[0], AREA[1] + 4, self.search, AREA[2] - AREA[0] - 9)
+            if self.focus and int(Clock.now / .5) % 2 or Clock.now < self.caret_until:       # the cursor behind the words
+                for y in range(AREA[1] + 3, AREA[1] + 20):
+                    put(AREA[2] - 5, y, b"\xff\xb0\xb0"), put(AREA[2] - 4, y, b"\xff\xb0\xb0")
+        if self.near(ITEM_) and not self.lifted and Clock.now >= self.gone_until and not (self.closed and self.spot):          # the item's box, with Alt the long one
+            letters(300 if self.held else 40, 20, self.text() if "alt" in keys_down or Clock.now < self.alt_until else self.sees(), nudged=self.nudged)
         if self.near(OTHER_):                                                    # its box covers more or less the same part of the screen
             letters(300, 20, self.make(77, False) + "\nSomething else\nand more of it")
         q = random.Random(int(Clock.now * 60))                                   # a torch in the game world
@@ -342,6 +389,8 @@ def go(page, game, fast=True, speed=7, regex=None, **more):
     a.stop_event.clear(), a.pause_event.clear(), events.clear(), keys_down.clear()
     while not a.q.empty():
         a.q.get_nowait()
+    go.left = []                                                                  # what is in the search box when the app hears that the run is over
+    a.q.put = lambda x, *y, **z: (go.left.append(game.search) if x[0] in ("match", "done") or x[1:2] == ("done",) else None, type(a.q).put(a.q, x, *y, **z))
     base = {"hold": True, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0, "fast": fast, "gap": FM.gap(speed), "focus": True}
     if page == "map":
         rx = regex or '"pack size"'
@@ -371,11 +420,17 @@ def go(page, game, fast=True, speed=7, regex=None, **more):
     check(not keys_down and not game.lifted and not game.held, f"{what}: no key down, nothing on the mouse, the item in its place ({keys_down}, {game.lifted}, {said})")
     check(not game.rolled_over, f"{what}: never an orb on an item that hit ({said}, {game.used} used, {LOG})")
     check(not game.chat, f"{page}: the chat never opens")
+    check(not game.late, f"{what}: nothing is typed after the stop key or the corner ({game.late}, {go.said})")
     hit = {"map": end[0] == "match", "alt": "target hit" in said, "chaos": "Matched after" in said or "already matches" in said}[page]
     return hit, (counts or [0])[-1], game.used
 
 
 PAGES_ = {"map": dict(text=map_text), "alt": dict(text=magic_text, name="Orb of Alteration"), "chaos": dict(text=rare_text)}
+
+
+def corner():
+    GAME[0].corner = True
+    raise pg.FailSafeException("corner")
 
 
 def game(page, **k):
@@ -401,6 +456,55 @@ for page in PAGES_:
     got = go(page, game(page, hits=(9,), beside=lambda dx, dy: other_(0, False)))         # and with the very same name
     check(got == (True, 9, 9) and on() and not off_why(), f"{page}: a full tab of items with the same name ({got}, {go.said}, {LOG})")
 
+# ----- seen in the real game on 25 Dec 2026 (3.30.0f)
+NAME_ = [(310 + x, 22 + y) for x in range(12) for y in range(6)]
+for page in PAGES_:
+    other_ = lambda k, hit: "\n".join(ln for ln in m.without_ranges(PAGES_[page]["text"](k, hit)).splitlines() if not ln.startswith(("{", "(")))
+    for beside_ in (None, lambda dx, dy: other_(20 + 7 * dx + dy, False), lambda dx, dy: other_(20 + 7 * dx + dy, (dx + dy) % 2)):
+        got = go(page, game(page, hits=(9,), first=True, beside=beside_))
+        check(got == (True, 9, 9) and on() and not off_why(), f"{page}: the first column of a tab has no line on the left ({got}, {go.said}, {LOG})")
+    for wait_ in (0, .04, .08, .16, .3):                                          # the next orb landed on the hit: the app took a name in Discord's voice overlay for its roll
+        def speaks():
+            g_, t0 = GAME[0], Clock.now + wait_
+            g_.extra = lambda: g_.others.__setitem__(slice(None), NAME_ * (Clock.now >= t0))
+        got = go(page, game(page, hits=(9,), at={9: speaks}, lag={9: .4}))
+        check(got == (True, 9, 9) and on(), f"{page}: a name lights up over the item's box {wait_} s after the click, before the roll that hits ({got}, {go.said}, {LOG})")
+    for drag_ in (.03, .06, .075):                                                # a game that draws slowly: right after a copy it still shows what Alt shows, and that's no new roll
+        for hit_ in (2, 26, 27):
+            g = game(page, hits=(hit_,))
+            g.drag = drag_
+            got = go(page, g)
+            check(got == (True, hit_, hit_) and on() and not off_why(), f"{page}: the item's box is drawn {drag_} s late after a copy, a hit at {hit_} ({got}, {go.said}, {LOG})")
+    secs_ = []
+    for same_ in ((), (7, 13)):
+        t0 = Clock.now
+        go(page, game(page, hits=(20,), same=same_))
+        secs_.append(Clock.now - t0)
+    check((secs_[1] - secs_[0]) / 2 < 3, f"{page}: the same roll once more takes {(secs_[1] - secs_[0]) / 2:.1f} s longer")
+    got = go(page, game(page, hits=(50,), same=(7, 13, 20, 28, 34, 41)))
+    check(got == (True, 50, 50) and not off_why(), f"{page}: six of them in one run are no reason to go the normal way ({got}, {LOG})")
+    for lag_ in (1.2, 1.6, 2):                                                    # never seen, but the hit would be lost: the number on the stack changes long before the item does
+        got = go(page, game(page, hits=(9,), lag={9: lag_}, together=False))
+        check(got == (True, 9, 9), f"{page}: the stack's number changes at the click, and the item {lag_} s later ({got}, {go.said})")
+    for wait_ in (.03, .08, .12, .2, .3, .45):                                    # the stop key in the middle of the typing: nothing of it follows any more (go() looks at that)
+        g = game(page, hits=(9,))
+        g.extra = lambda g_=g, t0=[None]: (t0.__setitem__(0, t0[0] or g_.focus and Clock.now + wait_), t0[0] and Clock.now >= t0[0] and a.stop_event.set())
+        go(page, g)
+        check(g.used == 0 and "topp" in go.said, f"{page}: the stop key {wait_} s after it went to the search box ({g.used}, {go.said})")
+    # the end: the search box is empty, or the whole stash would stay grey. Not after the stop key or the corner: then no key is pressed any more
+    lim_ = {"map": {"max_rolls": 9}, "alt": {"max": dict.fromkeys(m.CRAFT_COUNT_KEYS, 9)}, "chaos": {"max": 9}}[page]
+    rx_ = {"map": '"pack size"'}.get(page, '"maximum life"')
+    for what_, k_, more_ in (("a hit", dict(hits=(9,)), {}), ("the limit", dict(hits=()), lim_), ("an empty stack", dict(hits=(), stack=8), {}), ("a hit in the first column", dict(hits=(9,), first=True), {})):
+        go(page, game(page, **k_), **more_)
+        check(on() and GAME[0].search == "" and not GAME[0].focus and go.left == [""], f"{page}: {what_}: the search is gone, before the app says that the run is over ({GAME[0].search!r}, {go.left}, {go.said})")
+    go(page, game(page, hits=(), at={9: a.stop_event.set}))
+    check(GAME[0].search == rx_ and not GAME[0].focus, f"{page}: the stop key: the search stays ({GAME[0].search!r})")
+    go(page, game(page, hits=(), at={9: corner}))
+    check(GAME[0].search == rx_ and not GAME[0].focus, f"{page}: the corner: so it does ({GAME[0].search!r})")
+    go(page, game(page, hits=(), at={9: lambda: setattr(GAME[0], "search", '"zzz"')}), **lim_)
+    check(GAME[0].search == '"zzz"', f"{page}: words that the player typed stay ({GAME[0].search!r})")
+    go(page, game(page, hits=(6,), closed=True))
+    check(not GAME[0].chat and go.left == [""], f"{page}: no stash: nothing to empty ({go.said})")
 for page in PAGES_:
     slow = go(page, game(page, hits=(30,)), fast=False)
     slow_copies, t0 = GAME[0].copies, Clock.now
@@ -436,9 +540,6 @@ for page in PAGES_:
     check(got[2] == 8 and not got[0] and "0 left" not in go.said, f"{page}: the stack is empty after 8 ({got}, {go.said})")
     check(not go(page, game(page, hits=(), at={9: a.stop_event.set}))[0] and GAME[0].lefts == 9 and "topp" in go.said, f"{page}: the stop key, not one click more ({GAME[0].lefts}, {go.said})")
 
-    def corner():
-        GAME[0].corner = True
-        raise pg.FailSafeException("corner")
     got = go(page, game(page, hits=(), at={9: corner}))
     check(not got[0] and GAME[0].lefts == 9 and "abort" in go.said.lower(), f"{page}: the mouse in the corner ends it ({GAME[0].lefts}, {go.said})")
 
@@ -558,6 +659,25 @@ check(go("chaos", game("chaos", hits=(6,), text=lambda k, hit: rare_text(k, hit)
       and not GAME[0].searches, f"Chaos on an unknown base: the normal way ({go.said}, {LOG})")
 check(go("chaos", game("chaos", hits=(6,)), regex='"virile"') == (True, 6, 6) and "name of a modifier" in off_why() and not GAME[0].searches, f"Chaos with a name: the normal way ({go.said}, {LOG})")
 check(go("alt", game("alt", hits=(6,)), regex='"virile"') == (True, 6, 6) and on(), f"Alterations with a name: it's in the item's own name ({go.said}, {LOG})")
+
+# ----- another program has Ctrl+Alt+C, whether Windows knows it or not: the run copies with Ctrl+C. When that leaves out the names it stops before the first orb and says
+# why: it would roll past a hit that it knows by its name (numbers review 2026-12-25)
+sv_taken = m.keys_taken
+for page, fast_, known_, nameless_ in itertools.product(("alt", "chaos"), (False, True), (True, False), (False, True)):
+    m.keys_taken = lambda shift: known_
+    m.COPY_WAY.update(plain=False, ok=0.0)
+    g = game(page, hits=(6,))
+    g.swallowed, g.nameless = True, nameless_
+    got = go(page, g, fast=fast_, regex='"virile"')
+    check(got == ((False, 0, 0) if nameless_ else (True, 6, 6)), f"{page}, fast {fast_}: Ctrl+Alt+C is taken (Windows knows: {known_}), Ctrl+C without the names: {nameless_} ({got}, {go.said})")
+    check(not nameless_ or ("Another program" if known_ else "names of the modifiers") in go.said + m.COPY_HINT[0], f"{page}: it says why ({go.said}, {m.COPY_HINT})")
+m.keys_taken = sv_taken
+m.COPY_WAY.update(plain=False, ok=0.0)
+for page, fast_ in itertools.product(("alt", "chaos"), (False, True)):            # a game that never names them: a run by the stats' own text works, and the log says once what doesn't
+    g = game(page, hits=(6,))
+    g.nameless = "always"
+    got = go(page, g, fast=fast_)
+    check(got == (True, 6, 6) and sum("affix names cannot be matched" in x for x in LOG) == 1, f"{page}, fast {fast_}: no names in any copy ({got}, {LOG})")
 
 # ----- two of three stats, and an avoided one
 MODS_ = (LIFE_, COLD_, mod("Suffix", "of Skill", 3, "6(5-7)% increased Attack Speed"))
@@ -688,6 +808,33 @@ for brings_, hits_ in (((8,), ()), ((), (11,)), ((40,), ()), ((), (30,)), ((4, 8
     n_ = min(brings_ + hits_)
     check(ends[0] == ends[1] and ends[1][0] == (True, n_, n_) and (on() or n_ == 1), f"{g.about}: the same orbs as the normal way ({ends}, {go.said}, {LOG})")
     check(g.augs == sum(1 for k_ in range(n_ + (n_ in brings_)) if k_ % 4 == 0), f"{g.about}: one for every item with a suffix only ({g.augs})")
+# an item that is lit and not done (one of the two is on it, and no room for the other) gets its next orb the fast way as well
+def pairs(k, hit):
+    fox_ = mod("Suffix", "of the Fox", 6, f"+{23 + k % 5}(23-27) to Dexterity")
+    return ring(LIFE_, COLD_ if hit else fox_) if hit or k % 2 else ring(mod("Prefix", "Flame", 5, f"Adds {2 + k % 7}(2-8) to 13(12-15) Fire Damage to Attacks"), fox_)
+
+
+g = Screen(text=pairs, hits=(24,), name="Orb of Alteration")
+g.about = "lit and not done"
+got = go("alt", g, regex='"maximum life" "cold res"', smart=True, smart_pair=True, smart_open=True, orbs=orbs_)
+check(got == (True, 24, 24) and on() and not off_why() and g.copies < 20, f"every second roll has one of two stats: each is read once, and the run goes on ({got}, {g.copies} copies, {go.said}, {LOG})")
+
+
+class Low(OneStat):
+    """A ring of item level 4: life goes up to +9 on it."""
+    def text(self, k=None):
+        return super().text(k).replace("Item Level: 84", "Item Level: 4").replace(LIFE_, mod("Prefix", "Hale", 10, "+9(3-9) to maximum Life")).replace("Virile", "Hale")
+
+
+for fast_ in (False, True):
+    g = Low(brings=(8,), hits=())                                                 # the list that the app went by has only the best tiers: no Augmentation was used at all (found in the game, 25 Dec 2026)
+    g.about = "an item of a low level"
+    got = go("alt", g, fast=fast_, **smart_)
+    check(got == (True, 8, 8) and g.augs == a.craft.counts["augment"] == 3 and not g.wasted, f"{g.about}, fast {fast_}: it gets its Augmentations, too ({got}, {g.augs}, {go.said}, {LOG})")
+    g = Low(brings=(), hits=())
+    g.about = "a tier that an item of a low level can't have"
+    got = go("alt", g, fast=fast_, **dict(smart_, regex='"9. to maximum life"', max=dict.fromkeys(m.CRAFT_COUNT_KEYS, 9)))
+    check(got == (False, 9, 9) and not g.augs, f"{g.about}, fast {fast_}: no Augmentation for that ({got}, {g.augs}, {go.said})")
 rings_ = ("Ruby Ring of the Fox\n+25 to Dexterity", "Virile Ruby Ring\n+75 to maximum Life", "Flame Ruby Ring of the Fox\n+25 to Dexterity\nAdds 4 to 13 Fire Damage")
 for what_, name_ in (("have room, too", lambda dx, dy: 0), ("have it", lambda dx, dy: 1), ("have two others", lambda dx, dy: 2), ("have this and that", lambda dx, dy: (dx + 2 * dy) % 3)):
     g = OneStat(brings=(8,), hits=(), beside=lambda dx, dy: rings_[name_(dx, dy)])
@@ -840,7 +987,7 @@ for k_, page in enumerate(PAGES_):
                 front_[0] = not on_ or kind_ == "the pause key"
                 (a.pause_event.set if on_ and kind_ != "another window" else a.pause_event.clear)()
             g_.extra = watch_
-        for both_ in (False, True):
+        for both_ in (True, False)[:1 if fast_ else 2]:                           # Fast mode goes by it: the number on the stack changes together with the item (17 of 17 orbs, 25 Dec 2026)
             got = go(page, game(page, hits=(6,), lag={6: lag_}, at={6: cut_in}, together=both_), fast=fast_)
             check(got == (True, 6, 6), f"{page}, fast {fast_}: the hit comes {lag_} s late (stack {both_}), and {kind_} {sec_} s after the click for {long_} s: it stays ({got}, {go.said}, {LOG})")
 for page in PAGES_:
@@ -863,6 +1010,20 @@ for page in PAGES_:
                     g_.extra = watch_
                 got = go(page, game(page, hits=(15,), at={6: button}, **k_), fast=fast_)
                 check(got == (True, 15, 15), f"{page}, fast {fast_}: the Pause button {sec_} s after an orb ({what_}): the count is right ({got}, {go.said})")
+# a long pause while the run waits for a late answer, which comes meanwhile: the stack is read once more after it, or that orb isn't counted (numbers review 2026-12-25)
+for page in PAGES_:
+    for fast_ in (False, True):
+        for lag_, sec_, button_ in ((2.5, 1.2, False), (4.4, 3, True), (4.4, 3, False), (5.5, 1.5, True)):
+            def long_one():
+                g_, t0 = GAME[0], Clock.now + sec_
+
+                def watch_():
+                    on_ = 0 <= Clock.now - t0 < 6
+                    front_[0] = not (on_ and button_)
+                    (a.pause_event.set if on_ else a.pause_event.clear)()
+                g_.extra = watch_
+            got = go(page, game(page, hits=(15,), at={6: long_one}, lag={6: lag_}), fast=fast_)
+            check(got == (True, 15, 15), f"{page}, fast {fast_}: the answer comes after {lag_} s, in a pause of 6 s that began {sec_} s after the click ({'the button' if button_ else 'the key'}): it is counted ({got}, {go.said})")
 # ... pressed while the searches are typed: the game's search box still has the keys then, and nothing could be copied: the run took that for an empty stack.
 # (Each page takes every third moment: it's the same code for all of them.)
 for k_, page in enumerate(PAGES_):

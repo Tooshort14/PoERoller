@@ -56,4 +56,24 @@ check(FL.filter_folder() is None and "wasn't found" in fails(lambda: FL.write("N
 os.makedirs(os.path.join(d, "docs", FL.GAME))
 FL.documents = lambda: [os.path.join(d, "nowhere"), os.path.join(d, "docs")]
 check(FL.filter_folder() == os.path.join(d, "docs", FL.GAME), "the first folder that is there")
+
+# Filters the player follows on the website: the game keeps them in OnlineFilters, named by an ID, with the name in a line at the top (written down for a PoE2 1.0
+# install on 2026-12-22, github.com/ryanf9802/poe2-companion/issues/144). The owner has no other ones (25 Dec 2026).
+d = tempfile.mkdtemp()
+open(os.path.join(d, "Mine.filter"), "wb").write(MINE)
+check(FL.list_filters(d) == ["Mine"], "no filter is followed")
+os.makedirs(os.path.join(d, "OnlineFilters", "a folder"))
+ONLINE = "#name:NeverSink: 2/Semi-Strict\r\n#version:8.17\r\n#lastUpdate:2026-12-01\r\n\r\nShow\r\n    Class \"Belts\"\r\n".encode("utf-8")
+for f, data in (("G4AtJ5", ONLINE), ("Ld6QrhB", b"\xef\xbb\xbf#Name: \xc3\x84lso mine \nHide\n"), ("xgn12fr", b"Show\n    Class \"#name: no\"\n"), ("GmXoTD", ONLINE)):
+    open(os.path.join(d, "OnlineFilters", f), "wb").write(data)
+THEIRS = ["NeverSink: 2/Semi-Strict (followed)", "NeverSink: 2/Semi-Strict (followed, GmXoTD)", "xgn12fr (followed)", "\u00c4lso mine (followed)"]
+check(FL.list_filters(d) == ["Mine"] + THEIRS, f"the ones he follows come after his own files, by name {FL.list_filters(d)}")
+path = FL.write(THEIRS[0], "Opal Ring", 84, (), d)
+new = open(path, "rb").read()
+check(os.path.dirname(path) == d and os.path.basename(path) == "NeverSink- 2-Semi-Strict + RollsOfExile1.filter", f"a file the game lists, with a name Windows takes {path}")
+check(new.startswith(FL.MARK.encode()) and new.endswith(ONLINE), "the filter he follows is in it, byte for byte")
+check(open(os.path.join(d, "OnlineFilters", "G4AtJ5"), "rb").read() == ONLINE and len(os.listdir(os.path.join(d, "OnlineFilters"))) == 5, "and it is as it was")
+check(FL.list_filters(d) == ["Mine"] + THEIRS, "the copy isn't offered")
+check(open(FL.write(THEIRS[3], "Opal Ring", 84, (), d), "rb").read().endswith(b"\nHide\n") and "\u00c4lso mine + RollsOfExile1.filter" in os.listdir(d), "letters of other languages")
+check(os.path.basename(FL.write(THEIRS[2], "Opal Ring", 84, (), d)) == "xgn12fr + RollsOfExile1.filter", "one without a name")
 print(ok, "checks passed")

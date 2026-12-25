@@ -61,7 +61,13 @@ def orb(name, n=20):
 
 check(press(magic(LIFE)) == ([], 0), "with no helper open, a copy is none of its business")
 a.vars["c_regex"].set('"to maximum life" "to fire res"')
+# another program can have Ctrl+Alt+C for all of Windows (Claude's app has it on the owner's PC), and the game never gets it: then it asks for Ctrl+C
+m.keys_taken = lambda shift: True
 a.open_helper("alt")
+check(any("press Ctrl+C on your item" in str(t) for t in SHOWN) and not any("press Ctrl+Alt+C on your item" in str(t) for t in SHOWN), f"the keys that work are named {SHOWN}")
+m.keys_taken = lambda shift: False
+a.open_helper("alt")
+check(any("press Ctrl+Alt+C on your item" in str(t) for t in SHOWN), "as always when nobody has them")
 h = a.helper
 check(a._ears and h.kind == "alt", "the helper is open")
 got, reads = press(magic(LIFE))
@@ -99,6 +105,9 @@ check(copied(magic(LIFE, FIRE)) == "Stop, that's it." and h.finished, f"done ({S
 check(cards and cards[0][2][0]["tries"] == 2 and cards[0][3] and "copies" in cards[0][4], f"the luck card counts the rerolls, not the Augmentation ({cards})")
 check(copied(orb("Orb of Alteration")) == "Stop. Your item is done.", f"{SAID}")
 check(copied(magic(LIFE, FIRE)) == "Stop, that's it." and len(cards) == 1, "once")
+h.start("alt")
+low_ = magic(FIRE.replace("+46(46-48)", "+8(6-11)").replace('"of the Magma" (Tier: 1)', '"of the Whelpling" (Tier: 8)')).replace("Item Level: 84", "Item Level: 4")
+check(copied(low_) == "1 of 2: Fire Resistance, tier 8. Next: Orb of Augmentation.", f"an item of a low level can still get life: +3 to 9 ({SAID})")
 h.start("alt")
 check(copied("Item Class: Rings\r\nRarity: Normal\r\nOpal Ring\r\n--------\r\nItem Level: 84\r\n") == "No. Next: Orb of Transmutation.", f"a white item ({SAID})")
 check(copied(magic(LIFE) + "--------\r\nCorrupted\r\n").endswith("Next: another item, this one is corrupted."), f"{SAID}")
@@ -182,7 +191,11 @@ sw.got_prices(*answer("sweep_prices"))
 check(sw.prices is None and any("no prices" in str(t) for t in SHOWN), "poe.ninja doesn't answer: it says so, and asks again the next time")
 sw.toggle()
 a._league = lambda: "Standard"
+SHOWN.clear()
+m.keys_taken = lambda shift: True
 sw.toggle()
+check("Listening. Copy the items with Ctrl+C." in SHOWN, f"another program has Ctrl+Alt+C: the sweep names the other keys {SHOWN}")
+m.keys_taken = lambda shift: False
 sw.got_prices(*answer("sweep_prices"))
 check(sw.on and a._ears and sw.prices["Divine Orb"] == 200.0 and sw.prices["Chaos Orb"] == 1.0, f"started, with prices ({sw.prices})")
 a.vars["sw_min_chaos"].set("5"), a.vars["sw_min_top"].set(2), a.vars["sw_tier2"].set(False), a.vars["sw_regex"].set("")

@@ -53,8 +53,36 @@ for rx in ('"to maximum life"', '"[789]. to maximum life"', '"to maximum life" "
     terms = m.parse_terms(rx, m.craft_match_text)[0]
     real = sum(all(t.search(x) for t in terms) for x in plain) / TRIES
     compare(m.hit_chance("alt", rx, 0, MAGIC.format(""), adv=True), real, TRIES, f"Alteration {rx}")
+# which side of this very item can still bring a stat: by its base and its level. The app went by a list that has only the best tiers, and said that a Chain Belt
+# of item level 4 can't have life at all: it never got an Augmentation (found in the game, 25 Dec 2026)
+def sides_on(rx, text, cls=None):
+    ts = m.parse_terms(rx, m.craft_match_text)[0]
+    got = m.item_sides(ts, text, cls)
+    return ["".join(sorted(got[id(t)])) for t in ts]
+
+
+BELT = "Item Class: Belts\nRarity: Magic\nChain Belt of the Brute\n--------\nItem Level: 4\n--------\n{ Suffix Modifier \"of the Brute\" (Tier: 10) }\n+12(8-12) to Strength\n"
+GIZMO = BELT.replace("Belts", "Gizmos").replace("Chain Belt", "Nonsense")
+SWORD = "Item Class: One Hand Swords\nRarity: Magic\n%s\n--------\nItem Level: %d\n--------\n%s Item\n"
+ASTROLABE = "Item Class: Amulets\nRarity: Magic\nAstrolabe Amulet\n--------\nItem Level: 86\n--------\nShaper Item\nElder Item\nCrusader Item\nRedeemer Item\nHunter Item\nWarlord Item\n"
+BOOTS = "Item Class: Boots\nRarity: Magic\nIron Greaves\n--------\nItem Level: %d\n--------\n"
+for what, got, want in (
+        ("a belt of level 4", sides_on('"to maximum life" "to strength" "[89]. to maximum life" "of the brute" "hale" "strength|life"', BELT), ["P", "S", "", "S", "P", "PS"]),
+        ("the same at level 86", sides_on('"[89]. to maximum life" "movement speed"', BELT.replace("Item Level: 4", "Item Level: 86")), ["P", ""]),
+        ("a Hunter's belt", sides_on('"movement speed"', BELT.replace("Item Level: 4", "Item Level: 86") + "--------\nHunter Item\n"), ["S"]),
+        ("a Hunter's sword of level 70: the list leaves the lowest tier out", sides_on('"attacks with this weapon penetrate"', SWORD % ("Graceful Sword", 70, "Hunter")), ["P"]),
+        ("an Elder's two-handed axe: the pools don't have all of those either", sides_on('"to weapon range"', SWORD.replace("One Hand Swords", "Two Hand Axes") % ("Noble Axe", 86, "Elder")), ["S"]),
+        ("an amulet that always has all six", sides_on('"increased damage per frenzy charge"', ASTROLABE) + sides_on('"increased damage per frenzy charge"', ASTROLABE.split("Shaper")[0]), ["P", "P"]),
+        ("a Crusader's belt", sides_on('"movement speed"', BELT.replace("Item Level: 4", "Item Level: 86") + "--------\nCrusader Item\n"), [""]),
+        ("boots of level 20", sides_on('"movement speed" "3.% increased movement speed"', BOOTS % 20), ["P", ""]),
+        ("boots of level 86", sides_on('"3.% increased movement speed"', BOOTS % 86), ["P"]),
+        ("a base that the app doesn't know: the list of its type", sides_on('"to maximum life" "movement speed"', BELT.replace("Chain Belt", "Nonsense Belt")), ["P", "S"]),    # Hunter's
+        ("a type that it doesn't know: the one that is picked", sides_on('"to maximum life" "movement speed"', GIZMO, "Boots"), ["P", "PS"]),
+        ("... or every type", sides_on('"to strength" "movement speed"', GIZMO), ["S", "PS"])):
+    if got != want:
+        raise SystemExit(f"FAIL {what}: {got}, not {want}")
 # smart Augmentations: only where the open side can still finish the item
-sides_of = m.craft_side_map("Rings", 84)
+sides_of = m.craft_side_map("Rings")
 for rx, pair, alone in (('"to maximum life" "to fire res"', True, True), ('"to maximum life" "to fire res"', False, True), ('"to maximum life"', True, True),
                         ('"to maximum life"', True, False), ('"to maximum life" "!to fire res"', True, True)):
     terms = m.parse_terms(rx, m.craft_match_text)[0]

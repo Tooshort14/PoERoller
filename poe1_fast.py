@@ -29,8 +29,9 @@ _HIGH, _LOW = bytes(1 if i >= 150 else 0 for i in range(256)), bytes(1 if i <= 1
 
 # ---------------------------------------------------------------- the speed the player picked
 NO_LIMIT = 7                  # the slider's last place. Before it: that many orbs a second at most
-ORB, READ = .13, .6           # seconds: an orb as fast as the game answers (measured in PoE2), reading the item (about)
-STOP = 1.3                    # seconds: reading an item with room, an Orb of Augmentation, reading it again (about; with the usual waits, in the tests' game)
+# seconds, measured in PoE1 3.30.0f, 25 Dec 2026 (the server's answer takes .1 to .15 of an orb):
+ORB, READ = .165, .6          # an orb as fast as the game answers, reading the item once
+STOP = 1.4                    # reading an item with room, an Orb of Augmentation, reading it again (with the usual waits)
 
 
 def gap(speed):
@@ -47,7 +48,7 @@ def how_long(orbs, speed, stops=0):
     t = orbs * max(gap(speed), ORB) + stops * STOP + (0 if stops else orbs // EVERY * READ)
     half = round(t / 1800) / 2
     return f"{orbs:,} orb{'' if orbs == 1 else 's'} in " + (
-        "a few seconds" if t < 8 else f"about {round(t / 10) * 10} seconds" if t < 90 else f"about {t / 60:.0f} minutes" if t < 3600 else
+        "a few seconds" if t < 8 else f"about {round(t / 10) * 10} seconds" if t < 120 else f"about {t / 60:.0f} minutes" if t < 3600 else
         f"about {half:g} hour{'' if half == 1 else 's'}" if half < 10 else f"about {t / 3600:.0f} hours")
 
 
@@ -136,34 +137,71 @@ def _marks(lit, grey):
 
 def frame_around(lit, grey, w, h, cx, cy, least=20):
     """[left, top, right, bottom] of the smallest closed line around a spot that is there in one picture and not in the other, or None. In a full tab the
-    lines of the other items are right beside it: taken for one with them, a hit wouldn't show (found 2026-12-25, in the tests' game)."""
+    lines of the other items are right beside it: taken for one with them, a hit wouldn't show (found 2026-12-25, in the tests' game; in 3.30.0f there
+    is no free point between them). One side can be missing: in the first column of a tab the game draws none on the left (3.30.0f)."""
     d = _marks(lit, grey)
+    got = _closed(d, w, h, cx, cy, least)
+    for _turn in range(4 if not got else 0):
+        got = got or _open_left(d, w, h, cx, cy, least)
+        # a quarter turn to the right: four of them, and every side was the left one once
+        d, w, h, cx, cy = b"".join(d[(h - 1) * w + x::-w] for x in range(w)), h, w, h - 1 - cy, cx
+        got = got and (w - 1 - got[3], got[0], w - 1 - got[1], got[2])
+    return got
+
+
+def _near(line, places, at, least):
+    """The rows (columns) with enough points beside the spot, the nearest first."""
+    a, b = max(0, at - 2 * least), at + 2 * least
+    return {i: line(i) for i in places if sum(line(i)[a:b]) >= least}
+
+
+def _side(c, a, b, whole=.7):
+    """Is this stretch one side of it? Something small can lie over the line, a corner too, but it goes all the way."""
+    return sum(c[a:b + 1]) >= whole * (b + 1 - a) and any(c[a + 1:a + 2 * GAP]) and any(c[max(0, b - 2 * GAP + 1):b])
+
+
+def _closed(d, w, h, cx, cy, least):
     row, col = (lambda y: d[y * w:(y + 1) * w]), (lambda x: d[x::w])
-
-    def near(line, places, at):
-        """The rows (columns) with enough points beside the spot, the nearest first."""
-        a, b = max(0, at - 2 * least), at + 2 * least
-        return {i: line(i) for i in places if sum(line(i)[a:b]) >= least}
-
-    def side(c, a, b):
-        """Is this stretch one side of it? Something small can lie over the line, a corner too, but it goes all the way."""
-        return sum(c[a:b + 1]) >= .7 * (b + 1 - a) and any(c[a + 1:a + 2 * GAP]) and any(c[max(0, b - 2 * GAP + 1):b])
-    up, down = near(row, range(cy - 1, -1, -1), cx), near(row, range(cy + 1, h), cx)
-    left, right = near(col, range(cx - 1, -1, -1), cy), near(col, range(cx + 1, w), cy)
+    up, down = _near(row, range(cy - 1, -1, -1), cx, least), _near(row, range(cy + 1, h), cx, least)
+    left, right = _near(col, range(cx - 1, -1, -1), cy, least), _near(col, range(cx + 1, w), cy, least)
     size, best = math.inf, None
     for x1, x2 in sorted(itertools.product(left, right), key=lambda p: p[1] - p[0]):
         if x2 - x1 < least:
             continue
         if (x2 - x1) * least >= size:
             break
-        tops, bottoms = ([y for y, r in rows.items() if side(r, x1, x2)][:3] for rows in (up, down))
+        tops, bottoms = ([y for y, r in rows.items() if _side(r, x1, x2)][:3] for rows in (up, down))
         for y1, y2 in itertools.product(tops, bottoms):
-            if y2 - y1 < least or (x2 - x1) * (y2 - y1) >= size or not side(left[x1], y1, y2) or not side(right[x2], y1, y2):
+            if y2 - y1 < least or (x2 - x1) * (y2 - y1) >= size or not _side(left[x1], y1, y2) or not _side(right[x2], y1, y2):
                 continue
             all_ = up[y1][x1:x2 + 1] + down[y2][x1:x2 + 1] + left[x1][y1:y2 + 1] + right[x2][y1:y2 + 1]
             if sum(all_) >= .85 * len(all_):
                 size, best = (x2 - x1) * (y2 - y1), (x1, y1, x2, y2)
     return best
+
+
+def _open_left(d, w, h, cx, cy, least):
+    """The same without a side on the left: the other three are there, and the two beside the gap end at the same place."""
+    row, col = (lambda y: d[y * w:(y + 1) * w]), (lambda x: d[x::w])
+    up, down = _near(row, range(cy - 1, -1, -1), cx, least), _near(row, range(cy + 1, h), cx, least)
+    for x2, side in _near(col, range(cx + 1, w), cy, least).items():
+        for y1, y2 in sorted(itertools.product(up, down), key=lambda p: p[1] - p[0]):
+            if y2 - y1 < least or not _side(side, y1, y2, .9):
+                continue
+            for x1 in sorted({_end(r, x2) for r in (up[y1], down[y2])}):         # letters can lie over the end of one of them
+                if x1 < cx and x2 - x1 >= least and _side(up[y1], x1, x2) and _side(down[y2], x1, x2):
+                    return x1, y1, x2, y2
+    return None
+
+
+def _end(line, x2):
+    """How far a line goes to the left from x2, with something small over it here and there."""
+    end, n = x2, 0
+    for x in range(x2, -1, -1):
+        n += line[x]
+        if line[x] and n >= .7 * (x2 + 1 - x):
+            end = x
+    return end
 
 
 def edge(box, w, step=3):
@@ -173,9 +211,8 @@ def edge(box, w, step=3):
 
 
 class Line:
-    """The points of the line and how red each is with the light. In PoE2 the light is at 200 to 224 of 255; without it a point is at 15, after an orb
-    up to 100 (a glow lies over the item for 0.4 s), and while an orb is in hand it goes up and down between 83 and 153. So the limit is close to
-    the light, not in the middle."""
+    """The points of the line and how red each is with the light: 231 of 255 (3.30.0f, 3,800 looks). While an orb is in hand it goes up and down between 84
+    and 160 without the light. So the limit is close to the light, not in the middle."""
 
     def __init__(self, spots, lit, grey):
         self.spots = [(s + 2, .86 * lit[s + 2], .78 * lit[s + 2]) for s in spots if lit[s + 2] - grey[s + 2] >= 50]
@@ -325,6 +362,9 @@ class Watch:
         self.both = (min(c[0], v[0]), min(c[1], v[1]), max(c[2], v[2]), max(c[3], v[3]))
         self.bare = ink(off, box, self.window) & self.mask
         self.full = max(1, _bits(self.bare ^ (ink(looks[0], box, self.window) & self.mask)))
+        # how many points may differ between two looks at the same roll, and how many do at least when another one is there. In 3.30.0f a new roll changed 13%
+        # of the text or more (171 rolls), a name that lit up in Discord's overlay less than 1%
+        self.still, self.other = max(8, self.full // 200), max(16, self.full // 30)
         return True
 
     def look(self):
@@ -332,22 +372,34 @@ class Watch:
         raw = self.picture(self.both)
         return ink(raw, self.both, self.window) & self.mask, self.line.read(cut(raw, self.both, self.cell_box))
 
+    def steady(self, tries=12):
+        """look(), as soon as three in a row show the same. Right after a copy the item's box is drawn once more: it shows what Alt shows for a moment, and a
+        line can end up one point beside its old place."""
+        last, same = self.look(), 0
+        for _ in range(tries):
+            now = self.look()
+            same = same + 1 if now[1] == last[1] and _bits(now[0] ^ last[0]) <= self.still else 0
+            last = now
+            if same == 2:
+                break
+        return last
+
     def there(self, text):
         """Is the item's box on the screen?"""
         return _bits(self.bare ^ text) > .3 * self.full
 
     def next_roll(self, before, clock, limit, cut):
         """Waits for the roll after a click. (text, light), or None when nothing new came in `limit` seconds: the game missed the click, the server
-        is slow, or the same roll came again. None at once when cut() is true: the run is held up. A new roll counts when the box vanished for a
-        moment or its text is another one, and then two looks in a row are the same and the light is clear."""
-        end, last, gone = clock() + limit, None, False
+        is slow, or the same roll came again. None at once when cut() is true: the run is held up. A new roll counts when a good part of the text is another
+        one, and then two looks in a row are the same and the light is clear. A few points alone are no roll (a name in Discord's overlay, for example):
+        the real one was still on its way then, and the next orb would have landed on it (seen in 3.30.0f, 25 Dec 2026)."""
+        end, last = clock() + limit, None
         while True:
             if cut():
                 return None
             text, light = self.look()
             here = self.there(text)
-            gone = gone or not here
-            if here and light and last is not None and _bits(last ^ text) <= 8 and (gone or _bits(before ^ text) > 16):
+            if here and light and last is not None and _bits(last ^ text) <= self.still and _bits(before ^ text) > self.other:
                 return text, light
             if clock() > end:
                 return None
