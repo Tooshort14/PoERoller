@@ -84,6 +84,10 @@ class NoInput:
 
 if SAFE:
     pyautogui = NoInput()
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()      # sharp letters where Windows shows text larger. The full version's library asks for the same
+    except Exception:
+        pass
 else:
     import pyautogui
 import pyperclip
@@ -193,6 +197,8 @@ WHATS_NEW = [
         "Search terms from the Craft planner and \"Plan this item\" work in a run. Some could match no item before, so the run never "
         "stopped.",
         "Craft planner: an influence orb works once on an item, so each try counts another one now. Shaper's and Elder's Exalted Orbs are in it too.",
+        "Nothing is cut off any more where Windows shows text larger (125% or 150%), and \"Prefix\" and \"Suffix\" are back in the odds windows of "
+        "Horticrafting and Essence / Chaos.",
         "Updating no longer asks a question in the middle, waits when a run is going, and works from any folder.",
     ]),
     ("A new name", [
@@ -256,13 +262,17 @@ if SAFE:
             "too: copy them again.",
             "The Craft planner's odds count exactly the tiers and rolls that your regex matches. With a number in it they were often 3 "
             "to 4 times too good. All odds are estimates.",
+            "Craft planner: an influence orb works once on an item, so each try counts another one now. Shaper's and Elder's Exalted Orbs are in it too.",
+            "Where Windows shows text larger (125% or 150%) the letters are sharp now, and \"Prefix\" and \"Suffix\" are back in the windows with the "
+            "odds of Horticrafting and essences.",
             "Updating no longer asks a question in the middle, and works from any folder.",
         ]),
         ("What this version is", [
             "The same planners, odds, prices and regex tools as Rolls of Exile 1, without any automation. It never clicks, types or "
             "moves the mouse, and it takes no pictures of the screen.",
-            "It looks at the clipboard only when you press its price check key or one of its buttons, once per press. It uses what it "
-            "finds there for that one answer. A price check sends the item's modifiers to the trade site to search for it.",
+            "It looks at the clipboard only when you press its price check key or one of its buttons, or your copy key while the live helper or a "
+            "Stash sweep is on, once per press. It uses what it finds there for that one answer. A price check sends the item's modifiers to the "
+            "trade site to search for it.",
             "It is the lowest-risk way to use the program, not a promise: Grinding Gear Games approves no tool.",
         ]),
         ("How to use it", [
@@ -639,6 +649,45 @@ for _full, _safe in SAFE_PAGES.items():
 def page_name(full):
     """What the page is called in this version, or None when it doesn't have it."""
     return SAFE_PAGES.get(full, full) if SAFE else full
+
+
+# How the menu's rows stand: (above and below a page's name, between two rows, (above, below) a section's name). A low window, or one with larger
+# text (Windows' own setting), gets the next one, so that every page stays in sight.
+SIDE_ROWS = ((4, 1, (10, 2)), (2, 1, (7, 1)), (1, 0, (5, 0)), (0, 0, (2, 0)))
+
+
+def menu_spacing(rows, heads, rest, high):
+    """Which of SIDE_ROWS makes the whole menu fit: the widest that does, else the tightest. rows: [(height of a page's name, of its icon)], heads:
+    [height of a section's name], rest: everything else in the menu, high: the window's height."""
+    for k, (pad, gap, around) in enumerate(SIDE_ROWS):
+        if rest + sum(max(t + 2 * pad, i) + 2 * gap for t, i in rows) + sum(h + sum(around) for h in heads) <= high:
+            return k
+    return len(SIDE_ROWS) - 1
+
+
+def ui_scale(win):
+    """How much larger Windows shows text (Settings > Display > Scale): 1.0 at 100%, 1.5 at 150%. Letters grow by themselves, sizes in pixels don't."""
+    try:
+        return min(max(float(win.tk.call("tk", "scaling")) / (96 / 72), 1.0), 3.0)
+    except Exception:
+        return 1.0
+
+
+_grow = [1.0]                                       # see grow_with
+
+
+def grow_with(win, width=1300):
+    """How much wider the texts on the pages may get: as much as the letters grew, but no more than the window did. On a small screen it stays the
+    size it was, and wider texts would push what stands beside them out of sight. width: the window's at 100%."""
+    try:
+        _grow[0] = max(1.0, min(ui_scale(win), (win.winfo_screenwidth() - 40) / width))
+    except Exception:
+        _grow[0] = 1.0
+
+
+def grown(n):
+    """A width in pixels at 100%, as wide as it may be now."""
+    return round(n * _grow[0])
 
 
 def sec_color(sec):
@@ -1914,7 +1963,9 @@ def follow_topmost(win, app):
 
 
 def fit_window(win, width, height, min_w=720, min_h=520):
-    """Size a window to the wanted size, but never larger than the screen, and centre it."""
+    """Size a window to the wanted size (larger where Windows shows text larger), but never larger than the screen, and centre it."""
+    s = ui_scale(win)
+    width, height = round(width * s), round(height * s)
     try:
         sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
     except Exception:
@@ -1925,6 +1976,12 @@ def fit_window(win, width, height, min_w=720, min_h=520):
     x, y = max((sw - w) // 2, 0), max((sh - h) // 3, 0)
     win.geometry(f"{w}x{h}+{x}+{y}")
     win.minsize(min(min_w, w), min(min_h, h))
+
+
+def room_beside(win, wide):
+    """Is there room for a window of this width beside win? A quarter of it may lie over win."""
+    left = win.winfo_rootx()
+    return max(left, win.winfo_screenwidth() - left - win.winfo_width()) >= .75 * wide
 
 
 CRAFT_ACTION_TIPS = {
@@ -2260,7 +2317,7 @@ class Tooltip:
                 pass
             outer = tk.Frame(tw, bg=ACCENT)
             outer.pack()
-            tk.Label(outer, text=self.text, justify="left", wraplength=330, bg=FIELD, fg=TEXT,
+            tk.Label(outer, text=self.text, justify="left", wraplength=grown(330), bg=FIELD, fg=TEXT,
                      font=("Segoe UI", 9), padx=10, pady=7).pack(padx=1, pady=1)
             tw.update_idletasks()
             w, h = tw.winfo_reqwidth(), tw.winfo_reqheight()
@@ -2290,9 +2347,10 @@ class InfoIcon(tk.Canvas):
     """A small round (i) badge. Hover it, or click it, to read what the neighbouring option does."""
 
     def __init__(self, parent, text, bg=CARD):
-        super().__init__(parent, width=17, height=17, bg=bg, highlightthickness=0, cursor="question_arrow")
-        self._oval = self.create_oval(1, 1, 15, 15, outline=MUTED, width=1)
-        self._txt = self.create_text(8, 8, text="i", fill=MUTED, font=("Segoe UI", 8, "bold"))
+        s = ui_scale(parent)
+        super().__init__(parent, width=round(17 * s), height=round(17 * s), bg=bg, highlightthickness=0, cursor="question_arrow")
+        self._oval = self.create_oval(1, 1, round(15 * s), round(15 * s), outline=MUTED, width=1)
+        self._txt = self.create_text(round(8 * s), round(8 * s), text="i", fill=MUTED, font=("Segoe UI", 8, "bold"))
         self.tooltip = Tooltip(self, text, delay=150)
         self.bind("<Enter>", lambda e: self._tint(ACCENT), add="+")
         self.bind("<Leave>", lambda e: self._tint(MUTED), add="+")
@@ -2331,8 +2389,10 @@ class Slider(tk.Canvas):
     """A slider with a dot for each place, for a tk.IntVar: click, drag, or the arrow keys. The mouse wheel scrolls the page, as over every field."""
 
     def __init__(self, parent, var, lo, hi, bg=CARD, width=250):
-        super().__init__(parent, width=width, height=24, bg=bg, highlightthickness=1, highlightbackground=bg, highlightcolor=ACCENT, cursor="hand2", takefocus=1)
-        self.var, self.lo, self.hi = var, lo, hi
+        s = ui_scale(parent)
+        super().__init__(parent, width=grown(width), height=round(24 * s), bg=bg, highlightthickness=1, highlightbackground=bg, highlightcolor=ACCENT,
+                         cursor="hand2", takefocus=1)
+        self.s, self.var, self.lo, self.hi = s, var, lo, hi
         for ev in ("<Button-1>", "<B1-Motion>"):
             self.bind(ev, lambda e: (self.focus_set(), self.pick(self.at(e.x))))
         for key, step in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1), ("<Home>", lo - hi), ("<End>", hi - lo)):
@@ -2350,8 +2410,8 @@ class Slider(tk.Canvas):
             self.var.set(v)
 
     def _x(self, v):
-        w = max(self.winfo_width(), 40)
-        return 11 + (v - self.lo) * (w - 22) / (self.hi - self.lo)
+        edge, w = 11 * self.s, max(self.winfo_width(), 40)
+        return edge + (v - self.lo) * (w - 2 * edge) / (self.hi - self.lo)
 
     def at(self, x):
         """The place next to this point."""
@@ -2359,13 +2419,13 @@ class Slider(tk.Canvas):
 
     def draw(self):
         try:
-            now, y = self.value(), max(self.winfo_height(), 10) / 2
+            now, y, big, dot = self.value(), max(self.winfo_height(), 10) / 2, 8 * self.s, 2 * self.s
             self.delete("all")
             for end, color in ((self.hi, BORDER), (now, ACCENT)):
-                self.create_line(self._x(self.lo), y, self._x(end), y, fill=color, width=5, capstyle="round")
+                self.create_line(self._x(self.lo), y, self._x(end), y, fill=color, width=5 * self.s, capstyle="round")
             for v in range(self.lo, self.hi + 1):
-                self.create_oval(self._x(v) - 2, y - 2, self._x(v) + 2, y + 2, fill=BG if v < now else MUTED, width=0)
-            self.create_oval(self._x(now) - 8, y - 8, self._x(now) + 8, y + 8, fill=ACCENT, outline=BG, width=2)
+                self.create_oval(self._x(v) - dot, y - dot, self._x(v) + dot, y + dot, fill=BG if v < now else MUTED, width=0)
+            self.create_oval(self._x(now) - big, y - big, self._x(now) + big, y + big, fill=ACCENT, outline=BG, width=2)
         except tk.TclError:                          # the window is closing
             pass
 
@@ -3213,14 +3273,14 @@ class HistoryWindow(tk.Toplevel):
         for col, text, w, anc in (("time", "When", 150, "w"), ("mode", "Tab", 70, "center"),
                                   ("result", "Result", 130, "center"), ("orbs", "Orbs used", 380, "w")):
             self.tree.heading(col, text=text, anchor=anc)
-            self.tree.column(col, width=w, anchor=anc, stretch=(col == "orbs"))
+            self.tree.column(col, width=round(w * ui_scale(self)), anchor=anc, stretch=(col == "orbs"))
         sb = ttk.Scrollbar(f, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.grid(row=1, column=0, sticky="nsew")
         sb.grid(row=1, column=1, sticky="ns")
         self.tree.bind("<<TreeviewSelect>>", self._show)
         self.stats = tk.Label(f, text="", bg=CARD, fg=GREEN, font=("Segoe UI", 9), anchor="w",
-                              justify="left", wraplength=900)
+                              justify="left", wraplength=grown(900))
         self.stats.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.detail = tk.Text(f, height=12, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
                               font=("Consolas", 9), padx=8, pady=6, state="disabled",
@@ -3668,7 +3728,7 @@ class CraftTab(ttk.Frame):
                text="Show all positions", variable=self.vars["c_show_all"]).grid(
             row=len(rows) + 2, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self.pos_hint = ttk.Label(
-            f1, style="Muted.TLabel", wraplength=270, justify="left",
+            f1, style="Muted.TLabel", wraplength=grown(270), justify="left",
             text="Click Pick, then hover the target in-game. Only the orbs you use need to be set. "
                  "Max = the most of that orb used on each item. First/Last slot are the same "
                  "ones as on the Map chaos tab.")
@@ -3703,7 +3763,7 @@ class CraftTab(ttk.Frame):
         c2, f2 = app._card(left, "SETTINGS")
         c2.pack(fill="x", pady=(0, 12))
         app._spin_row(f2, 1, "Stall limit", "stall_limit", 2, 20, 1)
-        ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(270), justify="left",
                   text="The stall limit is shared with the Map chaos tab. Delays and countdown are in "
                        "the Settings tab."
                   ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
@@ -3717,7 +3777,7 @@ class CraftTab(ttk.Frame):
         r = 9
         tipped(f2, ttk.Checkbutton, EXTRA_TIPS["c_prep"], text="Prepare the item",
                variable=self.vars["c_prep"]).grid(row=r, column=0, columnspan=6, sticky="w", pady=(10, 0))
-        ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(270), justify="left",
                   text="A Normal item gets a Transmutation orb. A Rare item is Scoured first, then Transmuted. "
                        "Off = only Magic items are crafted.").grid(row=r + 1, column=0, columnspan=6, sticky="w")
         self._adv_btn = ttk.Button(f2, command=self._toggle_adv)
@@ -3738,7 +3798,7 @@ class CraftTab(ttk.Frame):
                           pady=(2, 0) if text.startswith(" ") else (8, 0))
             rr += 1
             if note:
-                ttk.Label(self._adv_frame, style="Muted.TLabel", wraplength=270, justify="left",
+                ttk.Label(self._adv_frame, style="Muted.TLabel", wraplength=grown(270), justify="left",
                           text=note).grid(row=rr, column=0, sticky="w")
                 rr += 1
         if self.vars["c_smart"].get():
@@ -3759,7 +3819,7 @@ class CraftTab(ttk.Frame):
                                    command=app.stop, state="disabled")
         self.stop_btn.pack(side="left", fill="x", expand=True)
         Tooltip(self.stop_btn, 'Stops the run. Hotkey: the Stop key (Settings tab). Moving the mouse to a screen corner also aborts.')
-        self.cost_lbl = ttk.Label(left, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.cost_lbl = ttk.Label(left, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.cost_lbl.pack(fill="x", pady=(6, 0))
         diag = tk.Frame(left, bg=BG)
         diag.pack(fill="x", pady=(8, 0))
@@ -3827,7 +3887,7 @@ class CraftTab(ttk.Frame):
                        value=val, variable=self.vars["c_action"], command=self._sync_final
                        ).grid(row=n, column=0, sticky="w", padx=(14, 0), pady=1)
                 n += 1
-        self.final_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=560, justify="left")
+        self.final_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(560), justify="left")
         self.final_lbl.grid(row=n, column=0, sticky="w", pady=(10, 0))
         f3.bind("<Configure>", lambda e: self.final_lbl.config(wraplength=max(e.width - 40, 200)))
         fr = ttk.Frame(f3, style="Card.TFrame")
@@ -3892,7 +3952,7 @@ class CraftTab(ttk.Frame):
         self.dry_lbl.grid(row=1, column=3, sticky="e")
         self.vars["dry_run"].trace_add("write", lambda *a: self.after_idle(self._update_dry))
         self._update_dry()
-        self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=560)
+        self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=grown(560))
         self.detail_lbl.grid(row=2, column=0, columnspan=4, sticky="w", pady=(0, 8))
         self.stat = {}
         labels = {"trans": "Transmutes", "alt": "Alterations", "augment": "Augments",
@@ -6685,7 +6745,7 @@ class SearchCombo(ttk.Combobox):
         lb.configure(height=rows)
         self.update_idletasks()
         w = max(self.winfo_width(), 260)
-        self._pop.geometry(f"{w}x{rows * 21 + 4}+{self.winfo_rootx()}+{self.winfo_rooty() + self.winfo_height()}")
+        self._pop.geometry(f"{w}x{rows * round(21 * ui_scale(self)) + 4}+{self.winfo_rootx()}+{self.winfo_rooty() + self.winfo_height()}")
 
     def _move(self, d):
         lb = self._lb
@@ -6731,7 +6791,7 @@ class SearchCombo(ttk.Combobox):
                 pass
             outer = tk.Frame(tw, bg=ACCENT)
             outer.pack()
-            tk.Label(outer, text=text, justify="left", wraplength=360, bg=FIELD, fg=TEXT,
+            tk.Label(outer, text=text, justify="left", wraplength=grown(360), bg=FIELD, fg=TEXT,
                      font=("Segoe UI", 9), padx=10, pady=6).pack(padx=1, pady=1)
             tw.update_idletasks()
             bb = self._lb.bbox(i)
@@ -6937,7 +6997,7 @@ class HortiTab(ttk.Frame):
         self._pos_row(f1, 2, "Craft button", "h_btn_x", "h_btn_y",
                       "The craft you repeat (select it in the station first), or its button.")
         self.pos_hint = ttk.Label(
-            f1, style="Muted.TLabel", wraplength=270, justify="left",
+            f1, style="Muted.TLabel", wraplength=grown(270), justify="left",
             text="Click Pick, then hover the target in-game. Set the craft up in the station by hand "
                  "(choose the craft, put the item in) before pressing Start.")
         self.pos_hint.grid(row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
@@ -6954,7 +7014,7 @@ class HortiTab(ttk.Frame):
         except (ValueError, tk.TclError):
             self.craft_cb.current(0)
         self.craft_cb.bind("<<ComboboxSelected>>", lambda e: self.craft_changed(True))
-        self.craft_cost = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.craft_cost = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.craft_cost.grid(row=2, column=0, sticky="w", pady=(4, 0))
         tipped(f0, ttk.Button, "Odds, expected crafts and lifeforce cost for this craft on your item, and the regex builder for the stats you want.",
                text="Odds, Cost & regex...", style="Hero.TButton", command=self.open_odds
@@ -6966,7 +7026,7 @@ class HortiTab(ttk.Frame):
         for i_, (k_, lab_) in enumerate((("W", "Wild"), ("V", "Vivid"), ("P", "Primal"), ("R", "Rancour"), ("S", "Sacred"))):
             ttk.Label(hv, text=lab_).grid(row=0, column=i_, sticky="w", padx=(0 if i_ == 0 else 6, 0))
             ttk.Entry(hv, textvariable=self.vars["h_have_" + k_], width=8).grid(row=1, column=i_, padx=(0 if i_ == 0 else 6, 0))
-        self.have_note = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.have_note = ttk.Label(f0, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.have_note.grid(row=6, column=0, sticky="w", pady=(4, 0))
         for k_ in "WVPRS":
             self.vars["h_have_" + k_].trace_add("write", lambda *a: self.after_idle(self._have_changed))
@@ -7002,7 +7062,7 @@ class HortiTab(ttk.Frame):
         c3.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         self.status_lbl = tk.Label(f3, text="IDLE", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 16))
         self.status_lbl.grid(row=1, column=0, sticky="w")
-        self.detail_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=360, justify="left")
+        self.detail_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(360), justify="left")
         self.detail_lbl.grid(row=2, column=0, sticky="w")
         f3.bind("<Configure>", lambda e: self.detail_lbl.config(wraplength=max(e.width - 30, 200)))
         self.count_lbl = ttk.Label(f3, text="Crafts: 0")
@@ -7030,7 +7090,7 @@ class HortiTab(ttk.Frame):
                                             ("Exalted, 2nd stack", "exa2"), ("Exalted, 3rd stack", "exa3")),
                                            start=4):
             self._pos_row(f, r_, lab_, f"{p}_{kind_}_x", f"{p}_{kind_}_y")
-        ttk.Label(f, style="Muted.TLabel", wraplength=360, justify="left",
+        ttk.Label(f, style="Muted.TLabel", wraplength=grown(360), justify="left",
                   text="Each Annul or Exalt uses one orb. If you keep the orbs in several inventory stacks, "
                        "Pick where the extra stacks are (leave X and Y at 0 to skip). When the item stops "
                        "changing because a stack ran out, the run moves on to the next stack by itself."
@@ -7061,7 +7121,7 @@ class HortiTab(ttk.Frame):
                "Example: you want two suffixes, the item has one of them plus a useless suffix.",
                text="Annul a useless mod first, then Exalt for the missing one",
                variable=self.vars[p + "_fix_annx"]).grid(row=15, column=0, columnspan=6, sticky="w", pady=(6, 0))
-        prev = ttk.Label(f, style="Muted.TLabel", wraplength=300, justify="left")
+        prev = ttk.Label(f, style="Muted.TLabel", wraplength=grown(300), justify="left")
         prev.grid(row=16, column=0, columnspan=6, sticky="w", pady=(6, 0))
 
         def upd(*_):
@@ -7140,7 +7200,7 @@ class HortiTab(ttk.Frame):
             side="left", fill="x", expand=True)
         tipped(tr, ttk.Button, "Erases the target regex.", text="Clear", width=6,
                command=lambda: self.vars[var].set("")).pack(side="left", padx=(6, 0))
-        ttk.Label(f4, style="Muted.TLabel", wraplength=310, justify="left",
+        ttk.Label(f4, style="Muted.TLabel", wraplength=grown(310), justify="left",
                   text='Quoted terms must all match, | means or, a leading ! avoids a stat. Example: '
                        '"increased Physical Damage" "Critical Strike Chance"').grid(
             row=3, column=0, sticky="w")
@@ -7304,7 +7364,7 @@ class HortiTab(ttk.Frame):
         ttk.Label(lf, text=label).pack(anchor="w")
         if note:
             ttk.Label(lf, text=f"({note})", style="Muted.TLabel", font=("Segoe UI", 8),
-                      wraplength=170, justify="left").pack(anchor="w")
+                      wraplength=grown(170), justify="left").pack(anchor="w")
         ttk.Label(parent, text="X", style="Muted.TLabel").grid(row=row, column=1, padx=(10, 2))
         ttk.Entry(parent, textvariable=self.vars[xk], width=6).grid(row=row, column=2)
         ttk.Label(parent, text="Y", style="Muted.TLabel").grid(row=row, column=3, padx=(8, 2))
@@ -7749,7 +7809,7 @@ class EssenceTab(HortiTab):
         self._pos_row(f1, 1, "Essence or Chaos Orb", "e_ess_x", "e_ess_y")
         self._pos_row(f1, 2, "Scouring orb", "e_scour_x", "e_scour_y")
         self._pos_row(f1, 3, "Item", "e_item_x", "e_item_y", "The Normal item to craft.")
-        self.pos_hint = ttk.Label(f1, style="Muted.TLabel", wraplength=270, justify="left",
+        self.pos_hint = ttk.Label(f1, style="Muted.TLabel", wraplength=grown(270), justify="left",
                                   text="Click Pick, then hover the target in-game. Start with a Normal "
                                        "(white) or Rare item. Whispering to Wailing essences Scour a Rare first; a "
                                        "Magic item is always Scoured first.")
@@ -7804,7 +7864,7 @@ class EssenceTab(HortiTab):
         c3.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         self.status_lbl = tk.Label(f3, text="IDLE", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 16))
         self.status_lbl.grid(row=1, column=0, sticky="w")
-        self.detail_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=360, justify="left")
+        self.detail_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(360), justify="left")
         self.detail_lbl.grid(row=2, column=0, sticky="w")
         f3.bind("<Configure>", lambda e: self.detail_lbl.config(wraplength=max(e.width - 30, 200)))
         self.count_lbl = ttk.Label(f3, text="Essences: 0   Scours: 0")
@@ -8223,7 +8283,7 @@ def helper_card(app, parent, kind):
     """Safe: what the live helper is, with its button."""
     card, f = app._card(parent, "LIVE HELPER")
     f.columnconfigure(0, weight=1)
-    ttk.Label(f, style="Muted.TLabel", wraplength=760, justify="left",
+    ttk.Label(f, style="Muted.TLabel", wraplength=grown(760), justify="left",
               text="You craft, it watches. After each orb press Ctrl+Alt+C on the item: a small window over the game, and a voice, say what you got and "
                    "what comes next. Copy an orb before you use it, and it says if that's the right one. It reads what you copied, once for each "
                    "press, and nothing else.").grid(row=1, column=0, sticky="w")
@@ -8256,14 +8316,14 @@ class SafeCraftTab(ttk.Frame):
         tipped(f1, ttk.Button, "Copies the regex. In the game: Ctrl+F in the stash, then Ctrl+V. The search box takes 250 characters.", text="Copy",
                width=6, command=self._copy).grid(row=2, column=1, padx=(6, 0))
         tipped(f1, ttk.Button, "Erases the regex.", text="Clear", width=6, command=lambda: app.vars[var].set("")).grid(row=2, column=2, padx=(6, 0))
-        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.note.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
         c2, f2 = app._card(root, "IS IT DONE?")
         c2.grid(row=2, column=0, sticky="ew")
-        ttk.Label(f2, style="Muted.TLabel", wraplength=760, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="Craft in the game, hover the item, press Ctrl+Alt+C, then press this button.").grid(row=1, column=0, sticky="w")
         ttk.Button(f2, text="Check the copied item", style="Accent.TButton", command=self.check_item).grid(row=2, column=0, sticky="w", pady=(8, 0))
-        self.said = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=760)
+        self.said = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=grown(760))
         self.said.grid(row=3, column=0, sticky="w", pady=(8, 0))
         helper_card(app, root, {"c_regex": "alt", "e_regex": "essence"}.get(var, "horti")).grid(row=3, column=0, sticky="ew", pady=(12, 0))
 
@@ -8355,7 +8415,7 @@ class HortiOddsWindow(tk.Toplevel):
         for i in range(1, 7):
             ttk.Checkbutton(self.infl_row, text=HORTI_INFL[i], variable=v[f"h_o_inf{i}"],
                             command=self._refresh).pack(side="left", padx=(8, 0))
-        ttk.Label(f1, textvariable=self.note_var, style="Muted.TLabel", wraplength=900,
+        ttk.Label(f1, textvariable=self.note_var, style="Muted.TLabel", wraplength=grown(900),
                   justify="left").grid(row=4, column=0, columnspan=9, sticky="w", pady=(6, 0))
         self.frac_var = tk.StringVar(value="None")
         self._frac_map = {}
@@ -8379,6 +8439,8 @@ class HortiOddsWindow(tk.Toplevel):
         f2.rowconfigure(2, weight=1)
         bar = ttk.Frame(f2, style="Card.TFrame")
         bar.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        show = ttk.Frame(bar, style="Card.TFrame")          # a row of its own: beside the buttons there was only room for Both
+        show.pack(side="bottom", anchor="w", pady=(6, 0))
         # the buttons are packed first so a narrow window clips the search box, never the buttons
         tipped(bar, ttk.Button, "Reads the item you copied in game (Ctrl+Alt+C) and marks its modifiers as Have.",
                text="Paste item", command=self._paste).pack(side="right")
@@ -8386,10 +8448,11 @@ class HortiOddsWindow(tk.Toplevel):
                command=self._clear).pack(side="right", padx=(0, 6))
         ttk.Label(bar, text="Search").pack(side="left")
         e = ttk.Entry(bar, textvariable=self.search, width=14)
-        e.pack(side="left", padx=(6, 8))
+        e.pack(side="left", padx=(6, 8), fill="x", expand=True)
         self.search.trace_add("write", lambda *a: self._fill())
+        ttk.Label(show, text="Show", style="Muted.TLabel").pack(side="left", padx=(0, 8))
         for t_ in ("Both", "Prefix", "Suffix"):
-            ttk.Radiobutton(bar, text=t_, value=t_, variable=self.side_var,
+            ttk.Radiobutton(show, text=t_, value=t_, variable=self.side_var,
                             command=self._fill).pack(side="left", padx=(0, 6))
         cols = ("want", "avoid", "have", "side", "odds", "stat")
         tw = ttk.Frame(f2, style="Card.TFrame")
@@ -8403,7 +8466,7 @@ class HortiOddsWindow(tk.Toplevel):
                                   ("stat", "Modifier (best tier)", 150, "w")):
             self.tree.heading(col, text=text,
                               command=(lambda c_=col: self._sort_by(c_)) if col in ("odds", "stat") else "")
-            self.tree.column(col, width=w, anchor=anc, stretch=(col == "stat"), minwidth=(100 if col == "stat" else 30))
+            self.tree.column(col, width=round(w * ui_scale(self)), anchor=anc, stretch=(col == "stat"), minwidth=(100 if col == "stat" else 30))
         self._sort = None
         sb = ttk.Scrollbar(tw, orient="vertical", command=self.tree.yview)
         hsb = ttk.Scrollbar(tw, orient="horizontal", command=self.tree.xview)
@@ -8412,7 +8475,7 @@ class HortiOddsWindow(tk.Toplevel):
         sb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
         self.tree.bind("<Button-1>", self._click)
-        ttk.Label(f2, style="Muted.TLabel", wraplength=380, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(380), justify="left",
                   text="Want: cycles any tier, T1, T1-2, T1-3. Avoid: must not be on the result. Have: the item "
                        "already has it (needed by the more / less likely and add-and-remove crafts). Odds: the "
                        "chance one craft leaves that modifier on the item (any tier).").grid(
@@ -8441,9 +8504,9 @@ class HortiOddsWindow(tk.Toplevel):
         f3.columnconfigure(0, weight=1)
         f3.rowconfigure(2, weight=1)
         self.big = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 17), anchor="w",
-                            justify="left", wraplength=380)
+                            justify="left", wraplength=grown(380))
         self.big.grid(row=1, column=0, sticky="w")
-        self.out = tk.Text(f3, height=14, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10),
+        self.out = tk.Text(f3, height=14, width=40, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10),    # it fills its card
                            padx=8, pady=6, highlightthickness=0, state="disabled")
         self.out.grid(row=2, column=0, sticky="nsew", pady=(6, 0))
         self.out.tag_configure("h", foreground=ACCENT)
@@ -8510,24 +8573,25 @@ class HortiOddsWindow(tk.Toplevel):
                                 command=self._fetch_prices)
         self.fetch_btn.pack(side="left")
         ttk.Label(frow, text="League").pack(side="left", padx=(10, 4))
-        self._league_box(frow, v)
-        self.fetch_msg = ttk.Label(f4, text="", style="Muted.TLabel", wraplength=380, justify="left")
-        self.fetch_msg.grid(row=7, column=0, columnspan=4, sticky="w", pady=(4, 0))
-        ttk.Label(f4, style="Muted.TLabel", wraplength=380, justify="left",
+        self._league_box(frow, f4, v).grid(row=7, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.fetch_msg = ttk.Label(f4, text="", style="Muted.TLabel", wraplength=grown(380), justify="left")
+        self.fetch_msg.grid(row=8, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        ttk.Label(f4, style="Muted.TLabel", wraplength=grown(380), justify="left",
                   text="Type what you pay, or press Fetch prices. Leave blank to see only the lifeforce amounts. "
-                       "Per divine needs the Divine price too.").grid(row=8, column=0, columnspan=4, sticky="w",
+                       "Per divine needs the Divine price too.").grid(row=9, column=0, columnspan=4, sticky="w",
                                                                       pady=(4, 0))
         v["h_price_unit"].trace_add("write", lambda *a: self.after_idle(self._relabel_life))
         self._watch_prices(["h_price_" + k for k in "WVPRS"] + ["h_price_unit", "c_price_div"])
 
     # ---------- league list, auto refresh ----------
-    def _league_box(self, frow, v):
+    def _league_box(self, frow, card, v):
+        """The league field in the row of the button; gives back the tick for the line under it (beside the field it was cut off)."""
         self.league_cb = ttk.Combobox(frow, textvariable=v["c_price_league"], width=22, values=[],
                                       postcommand=self._load_leagues)
         self.league_cb.pack(side="left")
-        tipped(frow, ttk.Checkbutton, "Fetches prices from poe.ninja each time this window opens (the answer is "
-               "kept for 15 minutes, so reopening does not ask again). Blank league = the current one.",
-               text="Refresh on open", variable=v["auto_prices"]).pack(side="left", padx=(10, 0))
+        return tipped(card, ttk.Checkbutton, "Fetches prices from poe.ninja each time this window opens (the answer is "
+                      "kept for 15 minutes, so reopening does not ask again). Blank league = the current one.",
+                      text="Refresh on open", variable=v["auto_prices"])
 
     def _load_leagues(self):
         if getattr(self, "_leagues_busy", False):
@@ -9548,9 +9612,9 @@ class EssenceOddsWindow(HortiOddsWindow):
                                 text="Fetch prices", command=self._fetch_prices)
         self.fetch_btn.pack(side="left")
         ttk.Label(frow, text="League").pack(side="left", padx=(10, 4))
-        self._league_box(frow, v)
-        self.fetch_msg = ttk.Label(f4, text="", style="Muted.TLabel", wraplength=380, justify="left")
-        self.fetch_msg.grid(row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self._league_box(frow, f4, v).grid(row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.fetch_msg = ttk.Label(f4, text="", style="Muted.TLabel", wraplength=grown(380), justify="left")
+        self.fetch_msg.grid(row=7, column=0, columnspan=4, sticky="w", pady=(4, 0))
         self._watch_prices(("e_price_ess", "c_price_scour", "c_price_mode", "e_price_unit", "c_price_div"))
 
     def _fetch_prices(self):
@@ -9735,7 +9799,7 @@ class SettingsTab(ttk.Frame):
             self.btn[act].grid(row=i, column=3, sticky="w", padx=(10, 0))
         ttk.Button(f1, text="Reset to defaults", command=self.reset).grid(row=4, column=0, columnspan=3,
                                                                           sticky="w", pady=(10, 0))
-        self.msg = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.msg = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=grown(520), justify="left")
         self.msg.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
         cF, fF = app._card(root, "FINDING ORBS ON SCREEN")
         cF.pack(fill="x", pady=(0, 12))
@@ -9744,18 +9808,18 @@ class SettingsTab(ttk.Frame):
                      "far apart two matches must be, so one orb is never counted twice.").grid(row=1, column=1, padx=(6, 12))
         ttk.Combobox(fF, textvariable=self.vars["stash_type"], values=list(STASH_TYPES), state="readonly",
                      width=14).grid(row=1, column=2, sticky="w")
-        ttk.Label(fF, style="Muted.TLabel", wraplength=520, justify="left",
+        ttk.Label(fF, style="Muted.TLabel", wraplength=grown(520), justify="left",
                   text="How it works: Pick an orb once (the app remembers what it looks like), then use Find next to "
                        "that row to locate it in your inventory or the open stash tab. Annulment and Exalted stacks 2 "
                        "and 3 reuse the first stack's look. Pick always still works."
                   ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
-        ttk.Label(f1, style="Muted.TLabel", wraplength=520, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(520), justify="left",
                   text="Click Change, then press the key you want. Esc cancels. Avoid keys the game uses. "
                        "The keys work while the game is in front.").grid(
             row=6, column=0, columnspan=4, sticky="w", pady=(4, 0))
         c0, f0 = app._card(root, "FIRST-RUN CHECKLIST")
         c0.pack(fill="x", pady=(0, 12))
-        ttk.Label(f0, style="Muted.TLabel", wraplength=520, justify="left",
+        ttk.Label(f0, style="Muted.TLabel", wraplength=grown(520), justify="left",
                   text="Do these once before spending currency. The first three tick themselves when the test "
                        "finishes; tick them by hand if you like.").grid(row=1, column=0, sticky="w", pady=(0, 6))
         for i, (var, text, tp) in enumerate((
@@ -9791,7 +9855,7 @@ class SettingsTab(ttk.Frame):
         ask_close.grid(row=1, column=0, columnspan=3, sticky="w")
         self.data_btn = ttk.Button(fD, text="Refresh base data", command=self._refresh_data)
         self.data_btn.grid(row=2, column=0, sticky="w", pady=(10, 0))
-        self.data_msg = ttk.Label(fD, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.data_msg = ttk.Label(fD, text="", style="Muted.TLabel", wraplength=grown(520), justify="left")
         self.data_msg.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self._data_status()
         c2, f2 = app._card(root, "THE WINDOW" if SAFE else "EVERY TAB")
@@ -9866,14 +9930,14 @@ class SettingsTab(ttk.Frame):
         tk.Label(fU, text="Off by default. These run long chains of clicks on their own (crafting a whole tab, "
                           "loading the map device, sorting and selling). That is clearly against Grinding Gear "
                           "Games' rules and the most likely thing to get an account banned. Only turn this on "
-                          "if you accept that risk.", bg=CARD, fg=ORANGE, wraplength=640, justify="left",
+                          "if you accept that risk.", bg=CARD, fg=ORANGE, wraplength=grown(640), justify="left",
                  font=("Segoe UI", 9)).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 8))
         ttk.Checkbutton(fU, text="I understand the risk: show the unsafe features",
                         variable=self.vars["unsafe_on"], command=lambda: app.unsafe_changed()).grid(
             row=2, column=0, sticky="w")
         c4, f4 = app._card(root, "PHONE ALERTS")
         c4.pack(fill="x", pady=(0, 12))
-        ttk.Label(f4, style="Muted.TLabel", wraplength=640, justify="left",
+        ttk.Label(f4, style="Muted.TLabel", wraplength=grown(640), justify="left",
                   text="Get a message on your phone for every map match and when a Map chaos run ends. Paste a "
                        "Discord webhook (Server settings > Integrations > Webhooks > Copy URL), or an ntfy.sh "
                        "address such as https://ntfy.sh/your-own-topic with the ntfy app. Leave empty to turn off."
@@ -9892,7 +9956,7 @@ class SettingsTab(ttk.Frame):
                                                                   pady=(8, 0))
         cP, fP = app._card(root, "PROFILES")
         cP.pack(fill="x", pady=(0, 12))
-        ttk.Label(fP, style="Muted.TLabel", wraplength=640, justify="left",
+        ttk.Label(fP, style="Muted.TLabel", wraplength=grown(640), justify="left",
                   text=f"Keep a set of settings per character or league ({'' if SAFE else 'positions, '}regexes, targets) and switch "
                        "between them.").grid(row=1, column=0, columnspan=5, sticky="w", pady=(0, 8))
         self.prof_var = tk.StringVar()
@@ -9923,7 +9987,7 @@ class SettingsTab(ttk.Frame):
             ttk.Label(fV, text="Volume").grid(row=2, column=0, sticky="w", pady=(6, 0))
             ttk.Spinbox(fV, textvariable=self.vars["voice_volume"], from_=0, to=100, increment=10, width=6).grid(row=2, column=1, sticky="w", padx=(8, 12), pady=(6, 0))
             ttk.Button(fV, text="Try it", command=self._try_voice).grid(row=2, column=2, sticky="w", pady=(6, 0))
-            self.voice_note = ttk.Label(fV, text="", style="Muted.TLabel", wraplength=560, justify="left")
+            self.voice_note = ttk.Label(fV, text="", style="Muted.TLabel", wraplength=grown(560), justify="left")
             self.voice_note.grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
         if SAFE:                              # keys, orbs, checks and alerts for runs
             for w in (c1, cF, c0, cU, c4, budget_lbl, budget_tip, brow, ask_close):
@@ -10051,7 +10115,7 @@ class SetupGuide(tk.Toplevel):
             t = tk.Label(f, text=name, bg=BG, fg=MUTED, font=("Segoe UI", 10))
             t.pack(side="left", padx=(6, 0))
             self.dots.append((d, t))
-        self.holder = tk.Frame(self, bg=BG, width=560, height=300)
+        self.holder = tk.Frame(self, bg=BG, width=grown(560), height=300)
         self.holder.pack(fill="both", expand=True, padx=20, pady=8)
         self.holder.pack_propagate(False)
         nav = tk.Frame(self, bg=BG)
@@ -10086,7 +10150,7 @@ class SetupGuide(tk.Toplevel):
         self._show()
 
     def _lbl(self, text, fg=TEXT, font=("Segoe UI", 10), **kw):
-        lab = tk.Label(self.body, text=text, bg=BG, fg=fg, font=font, justify="left", wraplength=520, anchor="w", **kw)
+        lab = tk.Label(self.body, text=text, bg=BG, fg=fg, font=font, justify="left", wraplength=grown(520), anchor="w", **kw)
         lab.pack(anchor="w", pady=(0, 8))
         return lab
 
@@ -10152,6 +10216,8 @@ class SetupGuide(tk.Toplevel):
                      font=("Segoe UI", 9)).pack(side="left")
         if self.live:
             self.live()
+        self.update_idletasks()
+        self.holder.config(height=max(300, self.body.winfo_reqheight()))        # larger text needs more room
 
     def _live_positions(self):
         for mark, keys, defaults in self.pos_rows:
@@ -10251,7 +10317,7 @@ class CompactView(tk.Toplevel):
         tk.Label(card, text="ODDS", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w", padx=12, pady=(8, 0))
         self.big = tk.Label(card, text="...", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 22))
         self.big.pack(anchor="w", padx=12)
-        self.sub = tk.Label(card, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), wraplength=330, justify="left")
+        self.sub = tk.Label(card, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), wraplength=grown(330), justify="left")
         self.sub.pack(anchor="w", padx=12, pady=(0, 8))
         card2 = tk.Frame(pad, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         card2.pack(fill="x")
@@ -10290,7 +10356,7 @@ class CompactView(tk.Toplevel):
         self.b_stop.pack(side="left", fill="x", expand=True)
         ttk.Button(pad, text="Show the full window", command=self._full).pack(fill="x", pady=(8, 0))
         sw = self.winfo_screenwidth()
-        self.geometry(f"+{max(sw - 420, 0)}+60")
+        self.geometry(f"+{max(sw - round(420 * ui_scale(self)), 0)}+60")
         self.protocol("WM_DELETE_WINDOW", self._close)
         self._job = None
         self._tick()
@@ -10376,7 +10442,9 @@ class App(tk.Tk):
         if self._icon_img:
             self.iconphoto(True, self._icon_img)
         self.configure(bg=BG)
-        fit_window(self, 1300, 940, 1240, 760) if self._wants_sidebar() else fit_window(self, 1020, 940, 900, 560)
+        wide = 1300 if self._wants_sidebar() else 1020
+        grow_with(self, wide)
+        fit_window(self, wide, 940, *((1240, 760) if wide == 1300 else (900, 560)))
 
         self.q = queue.Queue()
         self.stop_event = threading.Event()
@@ -10529,7 +10597,7 @@ class App(tk.Tk):
         self.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
         self.option_add("*TCombobox*Listbox.selectForeground", "#14161a")
         s.configure("Treeview", background=FIELD, fieldbackground=FIELD, foreground=TEXT,
-                    bordercolor=BORDER, rowheight=24, borderwidth=0)
+                    bordercolor=BORDER, rowheight=round(24 * ui_scale(self)), borderwidth=0)
         s.map("Treeview", background=[("selected", "#3d5a80")], foreground=[("selected", TEXT)])
         s.configure("Treeview.Heading", background=CARD, foreground=ACCENT, relief="flat",
                     font=("Segoe UI Semibold", 10), padding=(6, 6))
@@ -10765,7 +10833,7 @@ class App(tk.Tk):
         self._pos_row(f1, 3, "First slot|use only for whole inventory", "inv_x1", "inv_y1")
         self._pos_row(f1, 4, "Last slot|use only for whole inventory", "inv_x2", "inv_y2")
         self.pos_hint = ttk.Label(
-            f1, style="Muted.TLabel", wraplength=250, justify="left",
+            f1, style="Muted.TLabel", wraplength=grown(250), justify="left",
             text="Click Pick, then hover the target in-game. First/last slot are the centers "
                  "of the top-left and bottom-right inventory cells.")
         self.pos_hint.grid(row=5, column=0, columnspan=6, sticky="w", pady=(8, 0))
@@ -10792,7 +10860,7 @@ class App(tk.Tk):
             row=6, column=0, columnspan=5, sticky="w", pady=(8, 0))
         if not SAFE:
             FastBox(f2, self, "fast_map", self.vars["max_rolls"], "For Single map.").grid(row=7, column=0, columnspan=5, sticky="w", pady=(6, 0))
-        ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(270), justify="left",
                   text="Delays, start countdown, always-on-top and the debug log are in the Settings tab."
                   ).grid(row=8, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
@@ -10868,7 +10936,7 @@ class App(tk.Tk):
         self.regex_text.grid(row=2, column=0, columnspan=6, sticky="ew")
         self.regex_text.insert("1.0", self.vars["regex"].get())
         self.regex_text.bind("<KeyRelease>", lambda e: self._check_regex())
-        self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=560, justify="left")
+        self.regex_status = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(560), justify="left")
         self.regex_status.grid(row=4, column=0, columnspan=6, sticky="w", pady=(4, 0))
         tipped(f3, ttk.Button, 'Opens the Map Regex Builder: tick the modifiers you want or want to avoid and it writes the regex for you.', text="Regex builder...", style="Accent.TButton", command=self.open_builder).grid(
             row=3, column=3, sticky="e", pady=(8, 0), padx=(0, 6))
@@ -10920,7 +10988,7 @@ class App(tk.Tk):
                            values=ODDS_TIERS[1:])
         otb.pack(side="left", padx=(8, 4))
         Tooltip(otb, "The map tier the odds line below is worked out for.")
-        self.map_odds = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=560, justify="left")
+        self.map_odds = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(560), justify="left")
         self.map_odds.grid(row=8, column=0, columnspan=6, sticky="w", pady=(4, 0))
         self._odds_gen = 0
         self._odds_job = None
@@ -10937,7 +11005,7 @@ class App(tk.Tk):
         self.status_lbl = tk.Label(f4, text="IDLE", bg=CARD, fg=MUTED,
                                    font=("Segoe UI Semibold", 20), anchor="w")
         self.status_lbl.grid(row=1, column=0, columnspan=3, sticky="w")
-        self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=480, justify="left")
+        self.detail_lbl = ttk.Label(f4, text="Ready.", style="Muted.TLabel", wraplength=grown(480), justify="left")
         self.detail_lbl.grid(row=2, column=0, columnspan=3, sticky="w", pady=(0, 8))
         self.stat_rolls = self._stat(f4, 3, 0, "Chaos used")
         self.stat_rate = self._stat(f4, 3, 1, "Rolls / min")
@@ -11041,7 +11109,7 @@ class App(tk.Tk):
             root.columnconfigure(0, weight=0)
             tipped(f3, ttk.Button, "Copies the regex. In the game: Ctrl+F in the stash, then Ctrl+V.", text="Copy",
                    command=self._copy_regex).grid(row=3, column=5, sticky="e", pady=(8, 0))
-            self.copied_said = tk.Label(f3, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=760)
+            self.copied_said = tk.Label(f3, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=grown(760))
             self.copied_said.grid(row=9, column=0, columnspan=6, sticky="w", pady=(8, 0))
             helper_card(self, right, "map").grid(row=5, column=0, sticky="ew", pady=(0, 12))
 
@@ -11297,19 +11365,21 @@ class App(tk.Tk):
         line.pack(side="left", fill="y", before=self.tabs)
         brand = tk.Frame(side, bg=NAV_BG)
         brand.pack(fill="x", padx=20, pady=(16, 4))
-        tk.Label(brand, text=APP_NAME.replace(" Safe", ""), bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 14)).pack(anchor="w")
-        tk.Label(brand, text=("Safe version  \u00b7  " if SAFE else "") + f"v{APP_VERSION}", bg=NAV_BG, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w")
-        groups = {"top": (tk.Frame(side, bg=NAV_BG), ACCENT)}
+        names = [tk.Label(brand, text=APP_NAME.replace(" Safe", ""), bg=NAV_BG, fg=TEXT, font=("Segoe UI Semibold", 14)),
+                 tk.Label(brand, text=("Safe version  \u00b7  " if SAFE else "") + f"v{APP_VERSION}", bg=NAV_BG, fg=MUTED, font=("Segoe UI", 8))]
+        for w in names:
+            w.pack(anchor="w")
+        bottom = tk.Frame(side, bg=NAV_BG)                    # packed before the pages: Settings keeps its place when there isn't room for all
+        bottom.pack(side="bottom", fill="x", pady=(0, 14))
+        tk.Frame(bottom, bg=BORDER, height=1).pack(fill="x", padx=16, pady=(0, 8))
+        groups, heads = {"top": (tk.Frame(side, bg=NAV_BG), ACCENT)}, []
         groups["top"][0].pack(fill="x", pady=(6, 0))
         for key, title, color in NAV_SECTIONS:
             g = tk.Frame(side, bg=NAV_BG)
             g.pack(fill="x")
-            tk.Label(g, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 8)).pack(
-                anchor="w", padx=20, pady=(10, 2))
+            heads.append(tk.Label(g, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 8)))
+            heads[-1].pack(anchor="w", padx=20, pady=SIDE_ROWS[0][2])
             groups[key] = (g, color)
-        bottom = tk.Frame(side, bg=NAV_BG)
-        bottom.pack(side="bottom", fill="x", pady=(0, 14))
-        tk.Frame(bottom, bg=BORDER, height=1).pack(fill="x", padx=16, pady=(0, 8))
         groups["bottom"] = (bottom, MUTED)
         self._side_pages = []
         for tid in self.tabs.tabs():
@@ -11320,9 +11390,9 @@ class App(tk.Tk):
             bar = tk.Frame(row, bg=NAV_BG, width=3)
             bar.pack(side="left", fill="y")
             icon = tk.Label(row, text=NAV_ICONS.get(text, "\u2022"), bg=NAV_BG, fg=color,
-                            font=("Segoe UI Symbol", 10), width=2, padx=6)
+                            font=("Segoe UI Symbol", 10), width=2, padx=6, pady=0)
             icon.pack(side="left")
-            lbl = tk.Label(row, text=text, bg=NAV_BG, fg=MUTED, font=("Segoe UI", 10), anchor="w", padx=2, pady=4)
+            lbl = tk.Label(row, text=text, bg=NAV_BG, fg=MUTED, font=("Segoe UI", 10), anchor="w", padx=2, pady=SIDE_ROWS[0][0])
             lbl.pack(side="left", fill="x", expand=True)
             badge = tk.Label(row, text="", bg=NAV_BG, fg=GREEN, font=("Segoe UI", 9), padx=8)
             badge.pack(side="right")
@@ -11336,6 +11406,30 @@ class App(tk.Tk):
         self.tabs.bind("<<NotebookTabChanged>>", self._side_sync, add="+")
         self._side_sync()
         self._side_badges()
+        self._side, self._side_names, self._side_heads, self._side_tight = side, names, heads, 0
+        try:                                                  # larger text needs a wider menu: the open page's name is bold, a tenth wider
+            side.configure(width=max([200] + [w.winfo_reqwidth() + 40 for w in names]
+                                     + [int(p["label"].winfo_reqwidth() * 1.1) + p["icon"].winfo_reqwidth() + p["badge"].winfo_reqwidth() + 24 for p in self._side_pages]))
+        except Exception:
+            pass
+        side.bind("<Configure>", self._side_fit, add="+")
+
+    def _side_fit(self, _e=None):
+        """Tighter rows in a low window, so that every page stays in sight."""
+        try:
+            pad = SIDE_ROWS[self._side_tight][0]
+            rows = [(p["label"].winfo_reqheight() - 2 * pad, p["icon"].winfo_reqheight()) for p in self._side_pages]
+            k = menu_spacing(rows, [h.winfo_reqheight() for h in self._side_heads], sum(w.winfo_reqheight() for w in self._side_names) + 55, self._side.winfo_height())
+        except Exception:
+            return
+        if k == self._side_tight:
+            return
+        self._side_tight, (pad, gap, around) = k, SIDE_ROWS[k]
+        for p in self._side_pages:
+            p["label"].configure(pady=pad)
+            p["row"].pack_configure(pady=gap)
+        for h in self._side_heads:
+            h.pack_configure(pady=around)
 
     def _side_paint(self, p, hover=False):
         try:
@@ -14878,17 +14972,17 @@ class SelectedModsWindow(tk.Toplevel):
         self.txt.tag_config("meta", foreground=MUTED, lmargin1=20, lmargin2=20, spacing3=5)
         self.txt.tag_config("empty", foreground=MUTED)
         ttk.Label(root, text="Mark mods in the list to the left; this list updates as you go.",
-                  style="Muted.TLabel", wraplength=300, justify="left").grid(row=3, column=0, sticky="w", pady=(8, 0))
+                  style="Muted.TLabel", wraplength=grown(300), justify="left").grid(row=3, column=0, sticky="w", pady=(8, 0))
         self.refresh()
         self.minsize(280, 300)
         self.update_idletasks()
         try:
             b = builder
             b.update_idletasks()
-            x = b.winfo_rootx() + b.winfo_width() + 8
-            if x + 380 > b.winfo_screenwidth():
-                x = max(0, b.winfo_rootx() - 388)
-            self.geometry(f"370x{min(max(b.winfo_height(), 400), 800)}+{x}+{b.winfo_rooty()}")
+            x, wide = b.winfo_rootx() + b.winfo_width() + 8, grown(370)
+            if x + wide + 10 > b.winfo_screenwidth():
+                x = max(0, b.winfo_rootx() - wide - 18)
+            self.geometry(f"{wide}x{min(max(b.winfo_height(), 400), round(800 * ui_scale(self)))}+{x}+{b.winfo_rooty()}")
         except Exception:
             self.geometry("370x560")
 
@@ -16768,7 +16862,7 @@ class MapRegexBuilder(tk.Toplevel):
         self._regenerate()
         self._save()          # keeps the Map tab's wanted-mod pieces in step with the Want list
         self.protocol("WM_DELETE_WINDOW", self._close)
-        self.after(200, self._open_side)
+        self.after(200, lambda: room_beside(self, grown(370)) and self._open_side())      # else the button Selected list opens it
 
     # ---------- data ----------
     def _rebuild_database(self):
@@ -16834,11 +16928,12 @@ class MapRegexBuilder(tk.Toplevel):
         self.tree.heading("drops", text="Atlas / Rar / Pack %")
         self.tree.heading("more", text="Currency / more")
         self.tree.heading("mod", text="Modifier")
-        self.tree.column("state", width=52, anchor="center", stretch=False)
-        self.tree.column("danger", width=78, anchor="center", stretch=False)
-        self.tree.column("drops", width=128, anchor="center", stretch=False)
-        self.tree.column("more", width=132, anchor="center", stretch=False)
-        self.tree.column("mod", width=300, anchor="w")
+        s = ui_scale(self)
+        self.tree.column("state", width=round(52 * s), anchor="center", stretch=False)
+        self.tree.column("danger", width=round(78 * s), anchor="center", stretch=False)
+        self.tree.column("drops", width=round(128 * s), anchor="center", stretch=False)
+        self.tree.column("more", width=round(132 * s), anchor="center", stretch=False)
+        self.tree.column("mod", width=round(300 * s), anchor="w")
         self.tree.tag_configure("avoid", foreground=RED)
         self.tree.tag_configure("want", foreground=GREEN)
         self.tree.tag_configure("uber", foreground=PURPLE)
@@ -16884,7 +16979,7 @@ class MapRegexBuilder(tk.Toplevel):
             ttk.Label(nf, text=name).grid(row=r, column=0, sticky="w", pady=2)
             ttk.Entry(nf, textvariable=self.num_vars[name], width=6).grid(row=r, column=1, padx=(8, 4))
             ttk.Label(nf, text="%", style="Muted.TLabel").grid(row=r, column=2, sticky="w")
-            ttk.Label(nf, text=info, style="Muted.TLabel", wraplength=240, justify="left"
+            ttk.Label(nf, text=info, style="Muted.TLabel", wraplength=grown(240), justify="left"
                       ).grid(row=r, column=3, sticky="w", padx=(10, 0))
         tipped(nf, ttk.Checkbutton, 'Off: a map needs EVERY minimum you typed. On: one of them is enough, for example 120% currency OR 140% rarity.', text="Any ONE of these minimums is enough (OR)",
                         variable=self.nums_or, command=self._after_change
@@ -17485,8 +17580,8 @@ class MapRegexBuilder(tk.Toplevel):
         win.title("Import poedb text")
         win.configure(bg=BG)
         follow_topmost(win, self.app)
-        win.geometry("720x520")
-        ttk.Label(win, style="Sub.TLabel", wraplength=680, justify="left",
+        fit_window(win, 720, 520, 480, 360)
+        ttk.Label(win, style="Sub.TLabel", wraplength=grown(680), justify="left",
                   text="Open a poedb modifier table (for example the Suffix tab), press Ctrl+A then "
                        "Ctrl+C, and paste it below. Pick whether it is the prefix or suffix table."
                   ).pack(anchor="w", padx=14, pady=(14, 6))
@@ -17528,7 +17623,7 @@ class MapRegexBuilder(tk.Toplevel):
         win.title("Regex cheat sheet")
         win.configure(bg=BG)
         follow_topmost(win, self.app)
-        win.geometry("640x420")
+        fit_window(win, 640, 420, 420, 300)
         box = tk.Text(win, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=12, pady=10,
                       font=("Segoe UI", 10))
         box.pack(fill="both", expand=True, padx=12, pady=12)
@@ -18247,7 +18342,7 @@ class BestBaseWindow(tk.Toplevel):
         c1, f1 = builder_card(root, "WHAT THIS DOES")
         c1.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         f1.columnconfigure(0, weight=1)
-        ttk.Label(f1, style="Muted.TLabel", wraplength=900, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(900), justify="left",
                   text="Uses the craft, item type, item level, Want / Avoid stats and the fractured mod from the odds "
                        "window, works out the odds on every base of that item type, and lists them best first. A "
                        "fractured mod takes up one prefix or suffix slot on every base it can roll on, so the "
@@ -18263,7 +18358,7 @@ class BestBaseWindow(tk.Toplevel):
         f2.columnconfigure(0, weight=1)
         f2.rowconfigure(2, weight=1)
         self.big = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 15), anchor="w",
-                            justify="left", wraplength=900)
+                            justify="left", wraplength=grown(900))
         self.big.grid(row=1, column=0, sticky="w")
         self.out = tk.Text(f2, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
                            pady=6, highlightthickness=0, state="disabled")
@@ -18464,7 +18559,7 @@ class FractureCostWindow(tk.Toplevel):
         root.rowconfigure(1, weight=1)
         c1, f1 = builder_card(root, "PRICES (CHAOS)")
         c1.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        ttk.Label(f1, style="Muted.TLabel", wraplength=920, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(920), justify="left",
                   text="Uses the craft, item level, Want / Avoid stats and base from the odds window. A Fracturing "
                        "Orb needs an item with 4 or more modifiers and locks one at random, so it lands on your "
                        "stat 1 time in the number of mods. A miss spoils that item. In 3.30 most league sources of Fractured "
@@ -18504,7 +18599,7 @@ class FractureCostWindow(tk.Toplevel):
         f2.columnconfigure(0, weight=1)
         f2.rowconfigure(2, weight=1)
         self.big = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 14), anchor="w",
-                            justify="left", wraplength=920)
+                            justify="left", wraplength=grown(920))
         self.big.grid(row=1, column=0, sticky="w")
         self.out = tk.Text(f2, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
                            pady=6, highlightthickness=0, state="disabled")
@@ -20904,7 +20999,7 @@ class RecombTab(ttk.Frame):
         _hd.grid(row=0, column=0, sticky="w")
         sec_label(_hd, "plan").pack(anchor="w")
         ttk.Label(_hd, text="Recombinator", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(root, style="Sub.TLabel", wraplength=800, justify="left",
+        ttk.Label(root, style="Sub.TLabel", wraplength=grown(800), justify="left",
                   text="Combine two items in the Recombinator (Unpredictable mode). Paste both items (hover each in "
                        "game and press Ctrl+Alt+C, then the Paste button), tick the modifiers you want to keep, and "
                        "it shows the chance the result has them and which approach is worth trying. Odds are "
@@ -20918,13 +21013,13 @@ class RecombTab(ttk.Frame):
                                         ("Add a modifier", lambda: self._add_row("A", "P", "", True)),
                                         ("Clear all", self._clear))):
             ttk.Button(bar, text=txt, command=cmd).pack(side="left", padx=(0, 8))
-        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=800, justify="left")
+        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=grown(800), justify="left")
         self.note.grid(row=2, column=0, sticky="w", pady=(6, 4))
         self.grid_f = tk.Frame(f1, bg=CARD)
         self.grid_f.grid(row=3, column=0, sticky="ew")
         for c, h in enumerate(("Want", "Item", "Side", "Modifier", "Weight", "Alts", "Type", "")):
             ttk.Label(self.grid_f, text=h, style="Muted.TLabel").grid(row=0, column=c, sticky="w", padx=3)
-        ttk.Label(f1, style="Muted.TLabel", wraplength=800, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(800), justify="left",
                   text="Weight is the modifier's spawn weight (1000 is typical); the Recombinator picks by its square "
                        "root. Leave 1000 if you do not know it. Crafted / exclusive: modifiers that count only once "
                        "between them in the pool. Since patch 3.30.0e that includes bench crafts.").grid(
@@ -20943,7 +21038,7 @@ class RecombTab(ttk.Frame):
         c5, f5 = app._card(root, "FIND A ROUTE")
         c5.grid(row=5, column=0, sticky="ew", pady=(0, 12))
         f5.columnconfigure(0, weight=1)
-        ttk.Label(f5, style="Muted.TLabel", wraplength=800, justify="left",
+        ttk.Label(f5, style="Muted.TLabel", wraplength=grown(800), justify="left",
                   text="Ticked modifiers are the ones you want on the finished item. This works out how to build it "
                        "from single-modifier pieces by combining them in pairs, and what to do at each step, using "
                        "the same odds as below. A failed combine destroys both items, so every step is repeated "
@@ -20968,7 +21063,7 @@ class RecombTab(ttk.Frame):
         ttk.Entry(pr, textvariable=v["rc_item_price"], width=8).pack(side="left", padx=(6, 14))
         ttk.Label(pr, text="Price of each bench craft (chaos)").pack(side="left")
         ttk.Entry(pr, textvariable=v["rc_craft_price"], width=8).pack(side="left", padx=(6, 0))
-        ttk.Label(f5, style="Muted.TLabel", wraplength=800, justify="left",
+        ttk.Label(f5, style="Muted.TLabel", wraplength=grown(800), justify="left",
                   text="Fill these in to see what the plan costs in chaos and Divines. Each single-modifier item costs its "
                        "Alts (average Alterations to roll that mod, in the table above, you can edit it) times the "
                        "Alteration price, plus the other cost (base, Regal, and so on). The Alteration price is shared with "
@@ -20983,7 +21078,7 @@ class RecombTab(ttk.Frame):
         c3.grid(row=6, column=0, sticky="ew")
         f3.columnconfigure(0, weight=1)
         self.big = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 14), anchor="w",
-                            justify="left", wraplength=780)
+                            justify="left", wraplength=grown(780))
         self.big.grid(row=1, column=0, sticky="w")
         self.out = tk.Text(f3, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
                            pady=6, highlightthickness=0, height=18, state="disabled")
@@ -21008,10 +21103,10 @@ class RecombTab(ttk.Frame):
         top = ttk.Frame(f, style="Card.TFrame")
         top.grid(row=1, column=0, columnspan=2, sticky="w")
         ttk.Label(top, text="Item type").pack(side="left")
-        self.s_cls_cb = SearchCombo(top, values=sorted(self._cidx), textvariable=self.s_cls, width=22)
+        self.s_cls_cb = SearchCombo(top, values=sorted(self._cidx), textvariable=self.s_cls, width=20)
         self.s_cls_cb.pack(side="left", padx=(6, 12))
         ttk.Label(top, text="Base").pack(side="left")
-        self.s_base_cb = BaseCombo(top, textvariable=self.s_base, width=30)
+        self.s_base_cb = BaseCombo(top, textvariable=self.s_base, width=28)
         self.s_base_cb.pack(side="left", padx=(6, 12))
         ttk.Label(top, text="Item level").pack(side="left")
         ttk.Spinbox(top, textvariable=self.s_ilvl, from_=1, to=100, width=5).pack(side="left", padx=(6, 0))
@@ -21032,7 +21127,7 @@ class RecombTab(ttk.Frame):
         ent.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self.s_text.trace_add("write", lambda *a: self._s_search())
         ent.bind("<Return>", lambda e: self._s_add("A"))
-        self.s_info = ttk.Label(f, text="", style="Muted.TLabel", wraplength=800, justify="left")
+        self.s_info = ttk.Label(f, text="", style="Muted.TLabel", wraplength=grown(800), justify="left")
         self.s_info.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
         lf = ttk.Frame(f, style="Card.TFrame")
         lf.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
@@ -21049,7 +21144,7 @@ class RecombTab(ttk.Frame):
         ab.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Button(ab, text="Add to item A", command=lambda: self._s_add("A")).pack(side="left")
         ttk.Button(ab, text="Add to item B", command=lambda: self._s_add("B")).pack(side="left", padx=(8, 0))
-        ttk.Label(f, style="Muted.TLabel", wraplength=520, justify="left",
+        ttk.Label(f, style="Muted.TLabel", wraplength=grown(520), justify="left",
                   text="Pick one or more lines (Ctrl/Shift-click), or double-click to add to item A. The side and "
                        "weight fill in; the weight is the modifier's total at this item level.").grid(
             row=7, column=0, columnspan=2, sticky="w", pady=(4, 0))
@@ -21827,7 +21922,7 @@ class Overlay:
             box.pack(padx=1, pady=1)
             tk.Frame(box, bg=color, height=2).pack(fill="x", pady=(0, 8))
             tk.Label(box, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 11), anchor="w",
-                     justify="left", wraplength=360).pack(anchor="w")
+                     justify="left", wraplength=grown(360)).pack(anchor="w")
             later = []
             for row in rows:
                 if isinstance(row, Later):
@@ -21835,7 +21930,7 @@ class Overlay:
                     later[-1][1].pack(anchor="w")
                     continue
                 tk.Label(box, text=row[0], bg=NAV_BG, fg=row[1], font=("Segoe UI", 10), anchor="w", justify="left",
-                         wraplength=360).pack(anchor="w", pady=(2, 0))
+                         wraplength=grown(360)).pack(anchor="w", pady=(2, 0))
             if link:
                 tk.Label(box, text="Click to open the search on the trade site", bg=NAV_BG, fg=MUTED,
                          font=("Segoe UI", 8)).pack(anchor="w", pady=(6, 0))
@@ -21851,7 +21946,7 @@ class Overlay:
                     webbrowser.open(link)
                 close()
             for row, f in later:
-                row.show(f, click, bg=NAV_BG, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=360)
+                row.show(f, click, bg=NAV_BG, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=grown(360))
             w.update_idletasks()
             try:
                 mx, my = pyautogui.position()
@@ -21981,7 +22076,7 @@ class LuckCard(tk.Toplevel):
                                        (c.get("luck"), GREEN if c.get("good") else ORANGE, ("Segoe UI Semibold", 12), 4),
                                        (c.get("sub"), MUTED, ("Segoe UI", 9), 4), (LK.APP_LINE, "#5f6570", ("Segoe UI", 8), 10)):
             if text:
-                tk.Label(inner, text=text, bg=CARD, fg=color, font=font, wraplength=520, justify="left").pack(anchor="w", pady=(gap, 0))
+                tk.Label(inner, text=text, bg=CARD, fg=color, font=font, wraplength=grown(520), justify="left").pack(anchor="w", pady=(gap, 0))
         bar = tk.Frame(inner, bg=CARD)
         bar.pack(fill="x", pady=(12, 0))
         ttk.Button(bar, text="Copy for Discord", style="Accent.TButton", command=self.copy).pack(side="left")
@@ -22050,7 +22145,7 @@ class PriceTab(ttk.Frame):
                  "open the search on the trade site.")), start=6):
             ttk.Checkbutton(f1, text=text, variable=v[key]).grid(row=i, column=0, columnspan=3, sticky="w", pady=2)
             InfoIcon(f1, tip).grid(row=i, column=3, padx=(6, 0))
-        ttk.Label(f1, style="Muted.TLabel", wraplength=330, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(330), justify="left",
                   text="Uses only public data: the official trade site's listings (no login), and poe.ninja for "
                        "currency rates and for things that trade in bulk. Nothing is bought or listed.").grid(row=8, column=0, columnspan=4,
                                                                             sticky="w", pady=(8, 0))
@@ -22072,13 +22167,13 @@ class PriceTab(ttk.Frame):
         self.r_name.grid(row=1, column=0, sticky="w")
         self.r_big = tk.Label(f3, text="", bg=CARD, fg=GREEN, font=("Segoe UI Semibold", 22), anchor="w")
         self.r_big.grid(row=2, column=0, sticky="w")
-        self.r_detail = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.r_detail = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(520), justify="left")
         self.r_detail.grid(row=3, column=0, sticky="w")
         self.r_merchant = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 11), anchor="w")
         self.r_merchant.grid(row=4, column=0, sticky="w", pady=(8, 0))
         self.r_dmg = tk.Frame(f3, bg=CARD)
         self.r_dmg.grid(row=5, column=0, sticky="w", pady=(6, 0))
-        self.r_mods = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.r_mods = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(520), justify="left")
         self.r_mods.grid(row=6, column=0, sticky="w", pady=(8, 0))
         self.r_open = ttk.Button(f3, text="Open on the trade site", state="disabled",
                                  command=lambda: webbrowser.open(self._link) if self._link else None)
@@ -22092,7 +22187,7 @@ class PriceTab(ttk.Frame):
         ttk.Button(fB, text="Load", command=self._load_build).grid(row=1, column=1, padx=(6, 0))
         self.build_lbl = ttk.Label(fB, text="Paste a Path of Building code or a pobb.in link. Price checks then "
                                             "compare items with what you wear.", style="Muted.TLabel",
-                                   wraplength=330, justify="left")
+                                   wraplength=grown(330), justify="left")
         self.build_lbl.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
         tipped(fB, ttk.Checkbutton, "What the item does to your damage and survivability, under its price. Path of Building's engine works it out on this PC: it takes about "
                "400 MB of memory while it runs, and stops after five minutes without a question. The Damage check page shows more.", text="Show what it does to my build",
@@ -22190,7 +22285,7 @@ class PriceTab(ttk.Frame):
         self.r_name.config(text=res.get("name") or "Item")
         later = Later("")
         later.rows = []
-        (res.get("damage") or later).show(self.r_dmg, bg=CARD, font=("Segoe UI Semibold", 10), anchor="w", justify="left", wraplength=520)
+        (res.get("damage") or later).show(self.r_dmg, bg=CARD, font=("Segoe UI Semibold", 10), anchor="w", justify="left", wraplength=grown(520))
         if res.get("error"):
             self.r_big.config(text="", fg=RED)
             self.r_detail.config(text=res["error"])
@@ -22260,7 +22355,7 @@ class ProfitTab(ttk.Frame):
         hd.grid(row=0, column=0, sticky="w", pady=(0, 14))
         sec_label(hd, "market").pack(anchor="w")
         ttk.Label(hd, text="Profit finder", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+        ttk.Label(hd, style="Sub.TLabel", wraplength=grown(900), justify="left",
                   text="Every craft you price in the Craft planner ('What does it sell for?') lands here: its average "
                        "cost against what the same item sells for now. Recheck to refresh the prices.").pack(anchor="w")
         c1, f1 = app._card(root, "YOUR CRAFTS")
@@ -22269,7 +22364,7 @@ class ProfitTab(ttk.Frame):
         self.tree = ttk.Treeview(f1, columns=[c for c, _t, _w in self.COLS], show="headings", height=12)
         for c, t, w in self.COLS:
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="w" if c in ("item", "t") else "e")
+            self.tree.column(c, width=round(w * ui_scale(self)), anchor="w" if c in ("item", "t") else "e")
         self.tree.grid(row=1, column=0, sticky="ew")
         self.tree.tag_configure("win", foreground=GREEN)
         self.tree.tag_configure("loss", foreground=RED)
@@ -22279,9 +22374,9 @@ class ProfitTab(ttk.Frame):
         self.recheck_btn.pack(side="left")
         for text, cmd in (("Open search", self._open), ("Use in Craft planner", self._load), ("Remove", self._remove)):
             ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(8, 0))
-        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.note = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=grown(900), justify="left")
         self.note.grid(row=3, column=0, sticky="w", pady=(8, 0))
-        self.detail = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.detail = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=grown(900), justify="left")
         self.detail.grid(row=4, column=0, sticky="w", pady=(4, 0))
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._show_detail())
         self.rows = []
@@ -22419,7 +22514,7 @@ class FlipTab(ttk.Frame):
         hd.grid(row=0, column=0, sticky="w", pady=(0, 14))
         sec_label(hd, "market").pack(anchor="w")
         ttk.Label(hd, text="Flip finder", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+        ttk.Label(hd, style="Sub.TLabel", wraplength=grown(900), justify="left",
                   text="Checks the bulk exchange on the trade site: what the item costs in Chaos Orbs, what sellers "
                        "give for it, and the gap between them. You make the trades yourself.").pack(anchor="w")
         c1, f1 = app._card(root, "SCAN")
@@ -22444,7 +22539,7 @@ class FlipTab(ttk.Frame):
         self.note = ttk.Label(f1, text="Each item takes two trade-site look-ups. The site only allows a few at a "
                                        "time, so a scan waits in between: 12 items take a few minutes. Very dear "
                                        "items are listed for Divines, not Chaos.",
-                              style="Muted.TLabel", wraplength=900, justify="left")
+                              style="Muted.TLabel", wraplength=grown(900), justify="left")
         self.note.grid(row=2, column=0, columnspan=10, sticky="w", pady=(8, 0))
         c2, f2 = app._card(root, "FLIPS")
         c2.grid(row=2, column=0, sticky="ew")
@@ -22452,7 +22547,7 @@ class FlipTab(ttk.Frame):
         self.tree = ttk.Treeview(f2, columns=[c for c, _t, _w in self.COLS], show="headings", height=14)
         for c, t, w in self.COLS:
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="w" if c == "item" else "e")
+            self.tree.column(c, width=round(w * ui_scale(self)), anchor="w" if c == "item" else "e")
         self.tree.grid(row=1, column=0, sticky="ew")
         self.tree.tag_configure("good", foreground=GREEN)
         self.tree.tag_configure("bad", foreground=MUTED)
@@ -22460,7 +22555,7 @@ class FlipTab(ttk.Frame):
         bar.grid(row=2, column=0, sticky="w", pady=(10, 0))
         ttk.Button(bar, text="Open buy listings", command=lambda: self._open(True)).pack(side="left")
         ttk.Button(bar, text="Open sell listings", command=lambda: self._open(False)).pack(side="left", padx=(8, 0))
-        ttk.Label(f2, style="Muted.TLabel", wraplength=900, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(900), justify="left",
                   text="Margins move quickly and the in-game Currency Exchange (Faustus) can differ. Check the "
                        "listings before you trade; the second-best offer on each side is used so one odd listing "
                        "does not fake a flip.").grid(row=3, column=0, sticky="w", pady=(8, 0))
@@ -22583,7 +22678,7 @@ class TrackerTab(ttk.Frame):
         hd.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
         sec_label(hd, "roll").pack(anchor="w")
         ttk.Label(hd, text="Map tracker", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+        ttk.Label(hd, style="Sub.TLabel", wraplength=grown(900), justify="left",
                   text="Reads the game's log file (Client.txt) while you play: every map's time and deaths, maps per "
                        "hour, and what each strategy earns. Read-only; it never touches the game.").pack(anchor="w")
         # now
@@ -22614,7 +22709,7 @@ class TrackerTab(ttk.Frame):
         if not SAFE:
             ttk.Checkbutton(f2, text="Pause a run when someone whispers you", variable=v["pause_on_whisper"]).grid(
                 row=3, column=0, sticky="w")
-        self.log_note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=420, justify="left")
+        self.log_note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=grown(420), justify="left")
         self.log_note.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
         # strategy
         c3, f3 = app._card(root, "STRATEGY")
@@ -22633,7 +22728,7 @@ class TrackerTab(ttk.Frame):
         self.income = tk.StringVar()
         ttk.Entry(f3, textvariable=self.income, width=10).grid(row=2, column=1, sticky="w", padx=(8, 18), pady=(8, 0))
         ttk.Button(f3, text="Update", command=self._save_strat).grid(row=2, column=2, sticky="w", pady=(8, 0))
-        ttk.Label(f3, style="Muted.TLabel", wraplength=900, justify="left",
+        ttk.Label(f3, style="Muted.TLabel", wraplength=grown(900), justify="left",
                   text="Name what you run (for example 'Breach Threads') and what it costs per map: Threads, "
                        "the map, anything you put in the device. For income, type the chaos you made with it "
                        "(the value of your stash now minus before). Maps are counted from the log. A blank cost "
@@ -22644,7 +22739,7 @@ class TrackerTab(ttk.Frame):
         for c, t, w in (("s", "Strategy", 200), ("maps", "Maps", 60), ("cost", "Cost", 80), ("income", "Earned", 80),
                         ("pm", "Profit / map", 100), ("ph", "Profit / hour", 100), ("deaths", "Deaths", 60)):
             self.report.heading(c, text=t)
-            self.report.column(c, width=w, anchor="w" if c == "s" else "e")
+            self.report.column(c, width=round(w * ui_scale(self)), anchor="w" if c == "s" else "e")
         self.report.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(10, 0))
         # history
         c4, f4 = app._card(root, "LAST MAPS")
@@ -22655,7 +22750,7 @@ class TrackerTab(ttk.Frame):
         for c, t, w in (("start", "Started", 140), ("map", "Map", 180), ("lvl", "Level", 60), ("min", "Minutes", 80),
                         ("deaths", "Deaths", 60), ("strategy", "Strategy", 200)):
             self.hist.heading(c, text=t)
-            self.hist.column(c, width=w, anchor="w" if c in ("start", "map", "strategy") else "e")
+            self.hist.column(c, width=round(w * ui_scale(self)), anchor="w" if c in ("start", "map", "strategy") else "e")
         self.hist.grid(row=1, column=0, sticky="ew")
         self._pick()
         self.refresh_history()
@@ -22789,7 +22884,7 @@ class LibraryTab(ttk.Frame):
         hd.grid(row=0, column=0, sticky="w", pady=(0, 14))
         sec_label(hd, "tools").pack(anchor="w")
         ttk.Label(hd, text="Search regex", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+        ttk.Label(hd, style="Sub.TLabel", wraplength=grown(900), justify="left",
                   text="Searches for the stash and vendor search box. Pick one and press Copy. In the game: Ctrl+F, then Ctrl+V." if SAFE else
                        "Searches for the stash and vendor search box. Pick one, then press the paste key in the game: "
                        "it opens the search box and pastes it (the same as Ctrl+F, Ctrl+V).").pack(anchor="w")
@@ -22799,7 +22894,7 @@ class LibraryTab(ttk.Frame):
         self.tree = ttk.Treeview(f1, columns=("group", "name", "rx"), show="headings", height=14)
         for c, t, w in (("group", "Kind", 110), ("name", "Search", 330), ("rx", "Regex", 420)):
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="w")
+            self.tree.column(c, width=round(w * ui_scale(self)), anchor="w")
         self.tree.grid(row=1, column=0, sticky="ew")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._sel())
         self.tree.bind("<Double-1>", lambda e: self._copy())
@@ -23010,7 +23105,7 @@ class StashTab(ttk.Frame):
         hd.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
         sec_label(hd, "tools").pack(anchor="w")
         ttk.Label(hd, text="Stash tools", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+        ttk.Label(hd, style="Sub.TLabel", wraplength=grown(900), justify="left",
                   text="Reads a stash tab or your inventory from the screen by hovering and copying each cell (no "
                        "clicks). Then it prices everything, finds chaos and regal recipe sets, and marks items on "
                        "screen.").pack(anchor="w")
@@ -23032,7 +23127,7 @@ class StashTab(ttk.Frame):
             ttk.Entry(f1, textvariable=v[yk], width=6).grid(row=i, column=2)
             ttk.Button(f1, text="Pick", width=6, command=lambda l=label, a=xk, b=yk: self._pick(l, a, b, 3)).grid(
                 row=i, column=3, padx=(8, 0))
-        ttk.Label(f1, style="Muted.TLabel", wraplength=330, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(330), justify="left",
                   text="For the inventory the Map tab's first and last slot are used.").grid(
             row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
         self.pos_note.grid(row=5, column=0, columnspan=4, sticky="w")
@@ -23056,7 +23151,7 @@ class StashTab(ttk.Frame):
         ttk.Button(bar, text=hk_text("stop"), style="Stop.TButton", command=app.stop_event.set).pack(side="left",
                                                                                                   padx=(8, 0))
         self.scan_note = ttk.Label(f2, text="Open the tab in the game first. You can't use the mouse while it reads.",
-                                   style="Muted.TLabel", wraplength=330, justify="left")
+                                   style="Muted.TLabel", wraplength=grown(330), justify="left")
         self.scan_note.grid(row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # find
         c3, f3 = app._card(left, "FIND ON SCREEN")
@@ -23064,7 +23159,7 @@ class StashTab(ttk.Frame):
         self.find_rx = tk.StringVar()
         ttk.Entry(f3, textvariable=self.find_rx, width=26).grid(row=1, column=0, sticky="w")
         ttk.Button(f3, text="Show", command=self.find).grid(row=1, column=1, padx=(6, 0))
-        ttk.Label(f3, style="Muted.TLabel", wraplength=330, justify="left",
+        ttk.Label(f3, style="Muted.TLabel", wraplength=grown(330), justify="left",
                   text="Words or a regex matched against the full item text of the last read (mods, item level, "
                        "anything). Matching items get a box on screen.").grid(row=2, column=0, columnspan=2,
                                                                                sticky="w", pady=(6, 0))
@@ -23072,7 +23167,7 @@ class StashTab(ttk.Frame):
         c4, f4 = app._card(left, "RECIPES")
         c4.pack(fill="x")
         self.recipe_lbl = ttk.Label(f4, text="Read a tab of rares to find chaos and regal recipe sets.",
-                                    style="Muted.TLabel", wraplength=330, justify="left")
+                                    style="Muted.TLabel", wraplength=grown(330), justify="left")
         self.recipe_lbl.grid(row=1, column=0, columnspan=2, sticky="w")
         ttk.Button(f4, text="Show a chaos set", command=lambda: self.show_set("chaos")).grid(row=2, column=0,
                                                                                           sticky="w", pady=(8, 0))
@@ -23087,7 +23182,7 @@ class StashTab(ttk.Frame):
                                  selectmode="extended")
         for c, t, w in self.COLS:
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="w" if c in ("item", "adv") else "e")
+            self.tree.column(c, width=round(w * ui_scale(self)), anchor="w" if c in ("item", "adv") else "e")
         self.tree.grid(row=1, column=0, sticky="ew")
         for tag, col in (("sell", GREEN), ("vendor", MUTED), ("keep", ACCENT), ("?", TEXT)):
             self.tree.tag_configure(tag, foreground=col)
@@ -23105,7 +23200,7 @@ class StashTab(ttk.Frame):
                           "a vendor's sell window open they go to the vendor; with the map device open they go into "
                           "the device. Stops on " + HK_DISPLAY["stop"] + " or with the mouse in a screen corner, waits "
                           "on " + HK_DISPLAY["pause"] + ".",
-                 bg=CARD, fg=ORANGE, wraplength=520, justify="left", font=("Segoe UI", 9)).grid(
+                 bg=CARD, fg=ORANGE, wraplength=grown(520), justify="left", font=("Segoe UI", 9)).grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(0, 8))
         for i, (text, cmd) in enumerate((("Move selected", lambda: self.move(self._sel_items())),
                                          ("Move all 'vendor' items", lambda: self.move(self._adv_items("vendor"))),
@@ -23113,7 +23208,7 @@ class StashTab(ttk.Frame):
                                          ("Move the next regal set", lambda: self.move_set("regal")))):
             ttk.Button(fu, text=text, command=cmd).grid(row=2 + i // 2, column=i % 2, sticky="ew", padx=(0, 6),
                                                         pady=(0, 6))
-        self.move_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.move_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=grown(520), justify="left")
         self.move_note.grid(row=4, column=0, columnspan=3, sticky="w")
         # factory
         tk.Label(fu, text="FACTORY", bg=CARD, fg=ORANGE, font=("Segoe UI Semibold", 9)).grid(row=5, column=0,
@@ -23121,7 +23216,7 @@ class StashTab(ttk.Frame):
         tk.Label(fu, text="Fills the inventory from the stash tab that is open, runs the page you pick here on it, "
                           "puts the results in the done tab, and repeats until this tab has nothing left. The orbs have "
                           "to be in this tab or in your inventory, where that page looks for them. What is in your "
-                          "inventory at the start stays there. Pick both names while you see both: the row of names can move.", bg=CARD, fg=MUTED, wraplength=520,
+                          "inventory at the start stays there. Pick both names while you see both: the row of names can move.", bg=CARD, fg=MUTED, wraplength=grown(520),
                  justify="left", font=("Segoe UI", 9)).grid(row=6, column=0, columnspan=3, sticky="w")
         fr = tk.Frame(fu, bg=CARD)
         fr.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
@@ -23137,7 +23232,7 @@ class StashTab(ttk.Frame):
                 row=i, column=1, sticky="w")
         ttk.Button(fu, text="Run the factory", style="Accent.TButton", command=self.factory).grid(
             row=10, column=0, sticky="w", pady=(8, 0))
-        self.fa_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.fa_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=grown(520), justify="left")
         self.fa_note.grid(row=11, column=0, columnspan=3, sticky="w", pady=(4, 0))
         # map device
         tk.Label(fu, text="MAP DEVICE", bg=CARD, fg=ORANGE, font=("Segoe UI Semibold", 9)).grid(row=12, column=0,
@@ -23147,7 +23242,7 @@ class StashTab(ttk.Frame):
                           "remembers it for the next maps. Threads go in by hand before that, as the game asks for each one "
                           "in its slot. Pick the last two while the device is open on an area; they are found again on any "
                           "other. A key for it is on the Hotkeys page.",
-                 bg=CARD, fg=MUTED, wraplength=520, justify="left", font=("Segoe UI", 9)).grid(
+                 bg=CARD, fg=MUTED, wraplength=grown(520), justify="left", font=("Segoe UI", 9)).grid(
             row=13, column=0, columnspan=3, sticky="w")
         for i, (label, xk, yk) in enumerate((("Map device", "md_x", "md_y"), ("Slot for the map", "md_sx", "md_sy"),
                                              ("Activate button", "md_ax", "md_ay")), 14):
@@ -23160,7 +23255,7 @@ class StashTab(ttk.Frame):
                                                                                   sticky="w", pady=(4, 0))
         ttk.Button(fu, text="Load the device", style="Accent.TButton", command=self.load_device).grid(
             row=18, column=0, sticky="w", pady=(8, 0))
-        self.md_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.md_note = ttk.Label(fu, text="", style="Muted.TLabel", wraplength=grown(520), justify="left")
         self.md_note.grid(row=19, column=0, columnspan=3, sticky="w", pady=(4, 0))
         app.watch_unsafe(lambda on: self.unsafe_card.pack(fill="x") if on else self.unsafe_card.pack_forget())
         self.items, self.sets = [], {"chaos": [], "regal": []}
@@ -23842,7 +23937,7 @@ class HotkeysTab(ttk.Frame):
             ttk.Button(f1, text="Clear", command=lambda n=name: self._clear(n)).grid(row=i + 1, column=3,
                                                                                      padx=(6, 0))
             self.lbls[name] = lbl
-        ttk.Label(f1, style="Muted.TLabel", wraplength=640, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(640), justify="left",
                   text="Pick a command or type your own (any chat line works, e.g. '@last ty' to thank the last "
                        "person who whispered you). Keys only work while Path of Exile is the active window. Avoid "
                        "keys the game uses.").grid(row=self.N + 3, column=0, columnspan=4, sticky="w", pady=(8, 0))
@@ -23892,7 +23987,7 @@ class LiveHelper(tk.Toplevel):
         self.title("Live helper")
         self.configure(bg=BG)
         self.attributes("-topmost", True)                      # it is there to be seen over the game
-        self.geometry("480x520" + (app.vars["lh_pos"].get() if re.fullmatch(r"[+-]-?\d+[+-]-?\d+", app.vars["lh_pos"].get()) else ""))
+        self.geometry(f"{grown(480)}x{grown(520)}" + (app.vars["lh_pos"].get() if re.fullmatch(r"[+-]-?\d+[+-]-?\d+", app.vars["lh_pos"].get()) else ""))
         self.minsize(400, 380)
         out = tk.Frame(self, bg=BG, padx=16, pady=14)
         out.pack(fill="both", expand=True)
@@ -23904,9 +23999,9 @@ class LiveHelper(tk.Toplevel):
         kb = ttk.Combobox(head, textvariable=self.kind_var, state="readonly", width=16, values=[t for _k, t, *_x in self.KINDS])
         kb.pack(side="right", padx=(0, 12))
         kb.bind("<<ComboboxSelected>>", lambda e: self.start(next(k for k, t, *_x in self.KINDS if t == self.kind_var.get())))
-        self.status = tk.Label(out, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), justify="left", anchor="w", wraplength=440)
+        self.status = tk.Label(out, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), justify="left", anchor="w", wraplength=grown(440))
         self.status.pack(fill="x", pady=(4, 10))
-        self.verdict = tk.Label(out, text="", bg=BG, fg=TEXT, font=("Segoe UI Semibold", 14), justify="left", anchor="w", wraplength=440)
+        self.verdict = tk.Label(out, text="", bg=BG, fg=TEXT, font=("Segoe UI Semibold", 14), justify="left", anchor="w", wraplength=grown(440))
         self.verdict.pack(fill="x", pady=(0, 10))
         edge = tk.Frame(out, bg=BORDER)
         edge.pack(fill="x")
@@ -23917,7 +24012,7 @@ class LiveHelper(tk.Toplevel):
         box = tk.Frame(edge, bg=CARD, padx=14, pady=12)
         box.pack(fill="both", expand=True, padx=1, pady=1)
         tk.Label(box, text="DO THIS NEXT", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 9)).pack(anchor="w")
-        self.next_lbl = tk.Label(box, text="", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 12), justify="left", anchor="w", wraplength=410)
+        self.next_lbl = tk.Label(box, text="", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 12), justify="left", anchor="w", wraplength=grown(410))
         self.next_lbl.pack(anchor="w", pady=(4, 8))
         bar = tk.Frame(box, bg=CARD)
         bar.pack(anchor="w")
@@ -24065,7 +24160,7 @@ class LiveHelper(tk.Toplevel):
         avoid = [t.raw.lstrip("!") for t in goal["terms"] if t.neg]
         if avoid:
             tk.Label(self.target, text=("On it, but you avoid it: " if got and got["bad"] else "Avoided: ") + ", ".join(avoid)[:120], bg=CARD,
-                     fg=RED if got and got["bad"] else MUTED, font=("Segoe UI", 9), wraplength=410, justify="left").pack(anchor="w", pady=(6, 0))
+                     fg=RED if got and got["bad"] else MUTED, font=("Segoe UI", 9), wraplength=grown(410), justify="left").pack(anchor="w", pady=(6, 0))
         if goal["need"] and goal["need"] < len(goal["raws"]):
             tk.Label(self.target, text=f"{goal['need']} of them are enough.", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
         self.next_lbl.config(text=next_text, fg=GREEN if got and got["done"] else TEXT)
@@ -24123,7 +24218,7 @@ class SweepTab(ttk.Frame):
         hd.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
         sec_label(hd, "tools").pack(anchor="w")
         ttk.Label(hd, text="Stash sweep", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+        ttk.Label(hd, style="Sub.TLabel", wraplength=grown(900), justify="left",
                   text="Copy the items of a tab, one by one. One search then lights up the ones worth keeping.").pack(anchor="w")
         left = tk.Frame(root, bg=BG)
         left.grid(row=1, column=0, sticky="nw", padx=(0, 14))
@@ -24131,7 +24226,7 @@ class SweepTab(ttk.Frame):
         c0.pack(fill="x", pady=(0, 12))
         for i, text in enumerate(("1. Press Start.", "2. In the game, point at each item and press Ctrl+Alt+C. The answer shows at your mouse.",
                                   "3. Press Done, and paste the search in the stash's search box.")):
-            tk.Label(f0, text=text, bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=320).grid(
+            tk.Label(f0, text=text, bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=grown(320)).grid(
                 row=1 + i, column=0, columnspan=2, sticky="w", pady=(0, 6))
         self.btn = ttk.Button(f0, text="\u25b6 Start", style="Start.TButton", command=self.toggle)
         self.btn.grid(row=5, column=0, sticky="ew", padx=(0, 6), pady=(4, 0))
@@ -24141,7 +24236,7 @@ class SweepTab(ttk.Frame):
         b = ttk.Button(f0, text="Copy the search", command=self.copy_search)
         b.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         Tooltip(b, "The stash search that lights up the keepers. More of them than fit in one search: press again for the next.")
-        self.note = tk.Label(f0, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=320)
+        self.note = tk.Label(f0, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=grown(320))
         self.note.grid(row=7, column=0, columnspan=2, sticky="w", pady=(8, 0))
         c1, f1 = app._card(left, "KEEPERS")
         c1.pack(fill="x")
@@ -24154,7 +24249,7 @@ class SweepTab(ttk.Frame):
         ttk.Checkbutton(f1, text="Tier 2 counts as well", variable=v["sw_tier2"]).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Label(f1, text="Or it matches").grid(row=4, column=0, sticky="w", pady=(8, 0))
         ttk.Entry(f1, textvariable=v["sw_regex"], width=24, font=("Consolas", 10)).grid(row=4, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(8, 0))
-        ttk.Label(f1, style="Muted.TLabel", wraplength=320, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(320), justify="left",
                   text="One of these is enough; 0 or empty switches one off. Prices are poe.ninja's for currency, essences, fragments, cards and the "
                        "like (an estimate). Rares and uniques have none until you press Price the rest.").grid(
             row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
@@ -24166,7 +24261,7 @@ class SweepTab(ttk.Frame):
         self.tree = ttk.Treeview(f2, columns=("n", "item", "price", "why"), show="headings", height=18)
         for c, t, w, anchor in (("n", "No.", 50, "e"), ("item", "Item", 300, "w"), ("price", "Price", 90, "e"), ("why", "Keep it?", 220, "w")):
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor=anchor)
+            self.tree.column(c, width=round(w * ui_scale(self)), anchor=anchor)
         self.tree.grid(row=1, column=0, sticky="ew")
         self.tree.tag_configure("keep", foreground=GREEN)
         self.tree.tag_configure("no", foreground=MUTED)
@@ -24346,7 +24441,7 @@ class TrustTab(ttk.Frame):
         for r, (good, text) in enumerate(TU.facts(SAFE), 1):
             tk.Label(f1, text="\u2713" if good else "!", bg=CARD, fg=GREEN if good else ORANGE, font=("Segoe UI Semibold", 11), width=2
                      ).grid(row=r, column=0, sticky="nw", pady=3)
-            ttk.Label(f1, text=text, justify="left", wraplength=760).grid(row=r, column=1, sticky="w", pady=3)
+            ttk.Label(f1, text=text, justify="left", wraplength=grown(760)).grid(row=r, column=1, sticky="w", pady=3)
         c2, f2 = app._card(root, "IS YOUR DOWNLOAD THE REAL ONE?")
         c2.pack(fill="x", pady=(0, 12))
         bar = ttk.Frame(f2, style="Card.TFrame")
@@ -24354,10 +24449,10 @@ class TrustTab(ttk.Frame):
         tipped(bar, ttk.Button, "Asks GitHub for this version and compares it with the copy you are running.", text="Check my copy",
                style="Accent.TButton", command=self.check).pack(side="left")
         ttk.Button(bar, text="Open the download page", command=lambda: webbrowser.open(RELEASES_PAGE)).pack(side="left", padx=(10, 0))
-        self.note = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 10), justify="left", anchor="w", wraplength=780)
+        self.note = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 10), justify="left", anchor="w", wraplength=grown(780))
         self.note.grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.note.grid_remove()                                 # no gap until there is an answer
-        ttk.Label(f2, text=TU.DOUBT, style="Muted.TLabel", justify="left", wraplength=780).grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(f2, text=TU.DOUBT, style="Muted.TLabel", justify="left", wraplength=grown(780)).grid(row=3, column=0, sticky="w", pady=(6, 0))
         c3, self.sites = app._card(root, "WEBSITES IT CONTACTS")
         c3.pack(fill="x", pady=(0, 12))
         self.sites.columnconfigure(2, weight=1)
@@ -24380,14 +24475,14 @@ class TrustTab(ttk.Frame):
             a.grid(row=r, column=0, sticky="nw", pady=(6, 0))
             b = tk.Label(f, text=f"asked {n}x" if n else "not asked", bg=CARD, fg=col if n else MUTED, font=("Segoe UI", 9))
             b.grid(row=r, column=1, sticky="nw", padx=16, pady=(7, 0))
-            c = tk.Label(f, text=row["why"], bg=CARD, fg=col, font=("Segoe UI", 10), justify="left", wraplength=560)
+            c = tk.Label(f, text=row["why"], bg=CARD, fg=col, font=("Segoe UI", 10), justify="left", wraplength=grown(560))
             c.grid(row=r, column=2, sticky="w", pady=(6, 0))
-            d = tk.Label(f, text="It's told: " + row["sent"], bg=CARD, fg=MUTED, font=("Segoe UI", 9), justify="left", wraplength=560)
+            d = tk.Label(f, text="It's told: " + row["sent"], bg=CARD, fg=MUTED, font=("Segoe UI", 9), justify="left", wraplength=grown(560))
             d.grid(row=r + 1, column=2, sticky="w")
             self.rows += [a, b, c, d]
             r += 2
         e = tk.Label(f, text="Counted since you started the app. Like any website you visit, each one sees your internet address.",
-                     bg=CARD, fg=MUTED, font=("Segoe UI", 9), justify="left", wraplength=760)
+                     bg=CARD, fg=MUTED, font=("Segoe UI", 9), justify="left", wraplength=grown(760))
         e.grid(row=r, column=0, columnspan=3, sticky="w", pady=(10, 0))
         self.rows.append(e)
         self.app._fit_later(50)
@@ -24460,7 +24555,7 @@ class HomeTab(ttk.Frame):
         root = tk.Frame(scroll.inner, bg=BG)
         root.pack(fill="both", expand=True, padx=24, pady=20)
         root.columnconfigure(0, weight=1)
-        self.hero = tk.Canvas(root, height=168, bg=BG, highlightthickness=0)
+        self.hero = tk.Canvas(root, height=round(168 * ui_scale(self)), bg=BG, highlightthickness=0)
         self.hero.grid(row=0, column=0, sticky="ew", pady=(0, 18))
         self.hero.bind("<Configure>", lambda e: self._draw_hero())
         tiles = tk.Frame(root, bg=BG)
@@ -24485,7 +24580,7 @@ class HomeTab(ttk.Frame):
             self.stats[key] = v
         tk.Label(root, text=SAFE_NOTICE if SAFE else
                             "Automating the game goes against Grinding Gear Games' rules and can get an account "
-                            "banned. Use this at your own risk.", bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1000, justify="left",
+                            "banned. Use this at your own risk.", bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=grown(1000), justify="left",
                  anchor="w").grid(row=3, column=0, sticky="w", pady=(18, 0))
         tk.Label(root, text=GGG_NOTICE, bg=BG, fg=MUTED, font=("Segoe UI", 8), anchor="w").grid(
             row=4, column=0, sticky="w", pady=(2, 0))
@@ -24501,27 +24596,28 @@ class HomeTab(ttk.Frame):
         c = self.hero
         c.delete("all")
         w, h = max(c.winfo_width(), 400), int(c.cget("height"))
+        s = ui_scale(self)                              # the letters grow with Windows' text size, so the places have to as well
         top, bot = (58, 44, 20), (20, 22, 26)          # warm gold glow fading into the page
         for x in range(0, w, 4):
             t = min(1.0, x / (w * 0.85))
             col = "#%02x%02x%02x" % tuple(int(a + (b - a) * t) for a, b in zip(top, bot))
             c.create_rectangle(x, 0, x + 4, h, fill=col, outline=col)
-        r = 16                                          # rounded corners like the cards
+        r = 16 * s                                      # rounded corners like the cards
         for x0, y0, sx, sy in ((0, 0, 1, 1), (w, 0, -1, 1), (0, h, 1, -1), (w, h, -1, -1)):
             pts = [x0, y0]
             for k in range(180, 271, 10):
                 t = math.radians(k)
                 pts += [x0 + sx * (r + r * math.cos(t)), y0 + sy * (r + r * math.sin(t))]
             c.create_polygon(pts, fill=BG, outline=BG)
-        cx, cy = 70, h // 2                             # logo: the icon, a gold die with a red and orange orb
+        cx, cy = 70 * s, h // 2                         # logo: the icon, a gold die with a red and orange orb
         if self._logo is None:
             self._logo = icon_picture(self, 64)
         if self._logo:
             c.create_image(cx, cy, image=self._logo)
-        c.create_text(124, cy - 22, text=APP_NAME, anchor="w", fill=TEXT, font=("Segoe UI Semibold", 26))
-        c.create_text(126, cy + 16, text=TAGLINE + (" No automation." if SAFE else ""), anchor="w",
+        c.create_text(124 * s, cy - 22 * s, text=APP_NAME, anchor="w", fill=TEXT, font=("Segoe UI Semibold", 26))
+        c.create_text(126 * s, cy + 16 * s, text=TAGLINE + (" No automation." if SAFE else ""), anchor="w",
                       fill="#d9c9a3", font=("Segoe UI", 12))
-        c.create_text(126, cy + 40, text=f"v{APP_VERSION}  \u00b7  {FORMERLY}", anchor="w", fill=MUTED, font=("Segoe UI", 9))
+        c.create_text(126 * s, cy + 40 * s, text=f"v{APP_VERSION}  \u00b7  {FORMERLY}", anchor="w", fill=MUTED, font=("Segoe UI", 9))
         chips = []
         big = getattr(self.app, "_odds_big", "")
         if big and big not in ("no odds yet", "..."):
@@ -24529,13 +24625,13 @@ class HomeTab(ttk.Frame):
         n = self._maps()
         if n:
             chips.append(("Maps saved", f"{n:,}"))
-        x = w - 24
+        x = w - 24 * s
         for title, val in chips:
-            tw = max(len(val), len(title)) * 8 + 34
-            c.create_rectangle(x - tw, cy - 30, x, cy + 30, fill="#1d1b17", outline="#4a3d22")
-            c.create_text(x - tw + 16, cy - 10, text=title, anchor="w", fill=MUTED, font=("Segoe UI", 9))
-            c.create_text(x - tw + 16, cy + 10, text=val, anchor="w", fill=ACCENT, font=("Segoe UI Semibold", 13))
-            x -= tw + 12
+            tw = (max(len(val), len(title)) * 8 + 34) * s
+            c.create_rectangle(x - tw, cy - 30 * s, x, cy + 30 * s, fill="#1d1b17", outline="#4a3d22")
+            c.create_text(x - tw + 16 * s, cy - 10 * s, text=title, anchor="w", fill=MUTED, font=("Segoe UI", 9))
+            c.create_text(x - tw + 16 * s, cy + 10 * s, text=val, anchor="w", fill=ACCENT, font=("Segoe UI Semibold", 13))
+            x -= tw + 12 * s
 
     def _tile(self, parent, r, col, name, desc):
         color = sec_color(NAV_PAGES.get(name, "roll"))
@@ -24553,7 +24649,7 @@ class HomeTab(ttk.Frame):
         t = tk.Label(inner, text=name, bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 12), anchor="w")
         t.pack(anchor="w", pady=(10, 2))
         d = tk.Label(inner, text=desc, bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left",
-                     wraplength=220)
+                     wraplength=grown(220))
         card.bind("<Configure>", lambda e: d.config(wraplength=max(140, e.width - 2 * card.P - 40)), add="+")
         d.pack(anchor="w")
 
@@ -24609,7 +24705,7 @@ class DashboardTab(ttk.Frame):
         _hd.grid(row=0, column=0, sticky="w")
         sec_label(_hd, "roll").pack(anchor="w")
         ttk.Label(_hd, text=page_name("Dashboard"), style="Head.TLabel").pack(anchor="w")
-        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
+        ttk.Label(root, style="Sub.TLabel", wraplength=grown(760), justify="left",
                   text="Counted on real maps that were rolled and saved: what loosening a stat minimum does, and cheaper targets." if SAFE
                        else "Live numbers for the Map chaos run, and what your saved maps say about loosening a stat "
                        "minimum.").grid(row=1, column=0, sticky="w", pady=(0, 12))
@@ -24632,15 +24728,15 @@ class DashboardTab(ttk.Frame):
         mid.columnconfigure(1, weight=1, uniform="m")
         co, ci = self._box(mid, "THIS RUN AGAINST WHAT TO EXPECT")
         co.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        self.chart = tk.Canvas(ci, width=420, height=210, bg=CARD, highlightthickness=0)
+        self.chart = tk.Canvas(ci, width=grown(420), height=round(210 * ui_scale(self)), bg=CARD, highlightthickness=0)
         self.chart.pack(anchor="w")
-        self.chart_note = ttk.Label(ci, text="", style="Muted.TLabel", wraplength=400, justify="left")
+        self.chart_note = ttk.Label(ci, text="", style="Muted.TLabel", wraplength=grown(400), justify="left")
         self.chart_note.pack(anchor="w", pady=(4, 0))
         wo, wi = self._box(mid, "IF YOU LOOSENED A MINIMUM")
         wo.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
         self.wi_box = tk.Frame(wi, bg=CARD)
         self.wi_box.pack(fill="x")
-        self.wi_note = ttk.Label(wi, text="", style="Muted.TLabel", wraplength=400, justify="left")
+        self.wi_note = ttk.Label(wi, text="", style="Muted.TLabel", wraplength=grown(400), justify="left")
         self.wi_note.pack(anchor="w", pady=(6, 0))
         ttk.Button(wi, text="Refresh", command=self.refresh_whatif).pack(anchor="w", pady=(6, 0))
         fo, fi = self._box(root, "FIND A CHEAPER TARGET")
@@ -24655,7 +24751,7 @@ class DashboardTab(ttk.Frame):
         ttk.Button(top, text="Find", command=self.find_cheaper).pack(side="left")
         self.ct_box = tk.Frame(fi, bg=CARD)
         self.ct_box.pack(fill="x", pady=(8, 0))
-        self.ct_note = ttk.Label(fi, style="Muted.TLabel", wraplength=760, justify="left",
+        self.ct_note = ttk.Label(fi, style="Muted.TLabel", wraplength=grown(760), justify="left",
                                  text="Keeps your Want / Avoid and counts, and looks for the highest stat minimums that "
                                       "still fit the budget, counted on your saved maps. Change the minimums in the "
                                       "Regex builder to use one.")
@@ -24679,7 +24775,7 @@ class DashboardTab(ttk.Frame):
         self.value_line = tk.Label(vi, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w",
                                    justify="left")
         self.value_line.pack(anchor="w", pady=(10, 0))
-        ttk.Label(vi, style="Muted.TLabel", wraplength=880, justify="left",
+        ttk.Label(vi, style="Muted.TLabel", wraplength=grown(880), justify="left",
                   text="With a value set, Start warns you when a passing map costs more on average than it is worth. "
                        "The stop above limits a bad-luck streak; it does not change the odds.").pack(anchor="w",
                                                                                                    pady=(4, 0))
@@ -24784,7 +24880,8 @@ class DashboardTab(ttk.Frame):
     def _draw_chart(self, used, matches):
         cv = self.chart
         cv.delete("all")
-        w, h, l, b, t, r = 420, 210, 34, 30, 14, 12
+        s = ui_scale(self)
+        w, h, l, b, t, r = int(cv.cget("width")), int(cv.cget("height")), 34 * s, 30 * s, 14 * s, 12 * s
         one = getattr(self.app, "_odds_one", None)
         xmax = max(1000, int(used * 1.1))
         exp_end = used / one if one else 0
@@ -24795,7 +24892,7 @@ class DashboardTab(ttk.Frame):
             cv.create_line(l, py(gy), w - r, py(gy), fill=BORDER)
             cv.create_text(l - 6, py(gy), text=str(gy), fill=MUTED, anchor="e", font=("Segoe UI", 8))
         for gx in range(0, xmax + 1, max(250, (xmax // 4) // 250 * 250)):
-            cv.create_text(px(gx), h - b + 12, text=f"{gx:,}", fill=MUTED, font=("Segoe UI", 8))
+            cv.create_text(px(gx), h - b + 12 * s, text=f"{gx:,}", fill=MUTED, font=("Segoe UI", 8))
         if one:
             cv.create_line(px(0), py(0), px(xmax), py(xmax / one), fill=MUTED, dash=(4, 4), width=2)
         pts = []
@@ -24948,7 +25045,7 @@ class BuildTab(ttk.Frame):
         hd.grid(row=0, column=0, sticky="w")
         sec_label(hd, "plan").pack(anchor="w")
         ttk.Label(hd, text="Build crafter", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
+        ttk.Label(root, style="Sub.TLabel", wraplength=grown(760), justify="left",
                   text="Load a Path of Building build, pick a stage and an item, and see which tier each of its mods "
                        "is. Plan this item fills the Craft planner with them. Tiers come from the game data (RePoE "
                        f"{PCB.DATA_VERSION}); every number is an estimate.").grid(row=1, column=0, sticky="w",
@@ -24962,7 +25059,7 @@ class BuildTab(ttk.Frame):
         tipped(f1, ttk.Button, "Some guides give one code per stage: this adds the code's item sets after the ones "
                "you have, under a name you choose.", text="Add as another stage",
                command=lambda: self._load(add=True)).grid(row=1, column=2, padx=(6, 0))
-        self.build_lbl = ttk.Label(f1, style="Muted.TLabel", wraplength=760, justify="left",
+        self.build_lbl = ttk.Label(f1, style="Muted.TLabel", wraplength=grown(760), justify="left",
                                    text="Paste a Path of Building code, or a pobb.in or pastebin link (read when you "
                                         "press Load). Price check uses the same build.")
         self.build_lbl.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
@@ -24979,18 +25076,18 @@ class BuildTab(ttk.Frame):
         self.item_cb = ttk.Combobox(f2, textvariable=self.item_var, state="readonly", width=70)
         self.item_cb.grid(row=2, column=1, sticky="w", padx=(8, 0), pady=(8, 0))
         self.item_cb.bind("<<ComboboxSelected>>", lambda e: self._item_picked())
-        self.item_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.item_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.item_lbl.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
         c3, f3 = app._card(root, "MODS AND TIERS")
         c3.grid(row=4, column=0, sticky="ew", pady=(0, 12))
         f3.columnconfigure(0, weight=1)
-        ttk.Label(f3, style="Muted.TLabel", wraplength=760, justify="left",
+        ttk.Label(f3, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="T1 is the best tier this base can roll. Aim for = the worst tier you'll accept (better tiers "
                        "count too); it starts at the build's own tier. Untick a mod to leave it out.").grid(
             row=1, column=0, sticky="w")
         self.mods_f = ttk.Frame(f3, style="Card.TFrame")
         self.mods_f.grid(row=2, column=0, sticky="w", pady=(6, 0))
-        self.warn_lbl = tk.Label(f3, text="", bg=CARD, fg=ORANGE, wraplength=760, justify="left", anchor="w")
+        self.warn_lbl = tk.Label(f3, text="", bg=CARD, fg=ORANGE, wraplength=grown(760), justify="left", anchor="w")
         self.warn_lbl.grid(row=3, column=0, sticky="w", pady=(6, 0))
         c4, f4 = app._card(root, "THE ITEM")
         c4.grid(row=5, column=0, sticky="ew", pady=(0, 12))
@@ -25025,7 +25122,7 @@ class BuildTab(ttk.Frame):
         self.plan_btn = ttk.Button(bar, text="Plan this item", style="Accent.TButton", command=self._to_planner,
                                    state="disabled")
         self.plan_btn.pack(side="left")
-        self.status = ttk.Label(bar, text="", style="Muted.TLabel", wraplength=560, justify="left")
+        self.status = ttk.Label(bar, text="", style="Muted.TLabel", wraplength=grown(560), justify="left")
         self.status.pack(side="left", padx=(10, 0))
         c6, f6 = app._card(root, "SAVE UP FOR THIS STAGE")
         c6.grid(row=8, column=0, sticky="ew", pady=(16, 12))
@@ -25038,7 +25135,7 @@ class BuildTab(ttk.Frame):
         t_.pack(side="left")
         self.stage_btn = t_.w
         self.stop_btn = ttk.Button(row, text="Stop", command=self._price_stop)
-        self.price_lbl = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.price_lbl = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.price_lbl.grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.save_f = ttk.Frame(f6, style="Card.TFrame")
         self.save_f.grid(row=3, column=0, sticky="ew", pady=(8, 0))
@@ -25307,7 +25404,7 @@ class BuildTab(ttk.Frame):
             ttk.Label(self.mods_f, text=mt.side.title()).grid(row=r, column=1, sticky="w", padx=(0, 10))
             text = " / ".join(ln + (" (with another mod)" if ln in mt.shared else "") for ln in mt.lines) + \
                 (" (fractured)" if "fractured" in mt.flags else "")
-            ttk.Label(self.mods_f, text=text, wraplength=330, justify="left").grid(row=r, column=2, sticky="w",
+            ttk.Label(self.mods_f, text=text, wraplength=grown(330), justify="left").grid(row=r, column=2, sticky="w",
                                                                                    padx=(0, 10))
             ttk.Label(self.mods_f, text=PCB.tier_label(mt)).grid(
                 row=r, column=3, sticky="w", padx=(0, 10))
@@ -25322,11 +25419,11 @@ class BuildTab(ttk.Frame):
         for text, _f in it.crafted:
             ttk.Label(self.mods_f, text="Bench", style="Muted.TLabel").grid(row=r, column=1, sticky="w")
             ttk.Label(self.mods_f, text=text + " (craft it at the bench last)", style="Muted.TLabel",
-                      wraplength=330, justify="left").grid(row=r, column=2, columnspan=4, sticky="w")
+                      wraplength=grown(330), justify="left").grid(row=r, column=2, columnspan=4, sticky="w")
             r += 1
         for text in self.left:
             ttk.Label(self.mods_f, text="?", foreground=RED).grid(row=r, column=1, sticky="w")
-            ttk.Label(self.mods_f, text=text + " (not in this base's pool)", foreground=RED, wraplength=330,
+            ttk.Label(self.mods_f, text=text + " (not in this base's pool)", foreground=RED, wraplength=grown(330),
                       justify="left").grid(row=r, column=2, columnspan=4, sticky="w")
             r += 1
         warns = PCB.warnings(it, self.matches, self.left, caps=caps)
@@ -25873,7 +25970,7 @@ class BuildTab(ttk.Frame):
         else:
             lines = self.price_lines(it)
         for r, (text, col) in enumerate(lines):
-            tk.Label(self.cost_f, text=text, bg=CARD, fg=col, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=760).grid(row=r, column=0, sticky="w", pady=1)
+            tk.Label(self.cost_f, text=text, bg=CARD, fg=col, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=grown(760)).grid(row=r, column=0, sticky="w", pady=1)
 
     def save_up_rows(self):
         """[(item, label, price or None, has it)] of the shown stage's rares."""
@@ -25997,7 +26094,7 @@ class DamageTab(ttk.Frame):
         hd.grid(row=0, column=0, sticky="w")
         sec_label(hd, "plan").pack(anchor="w")
         ttk.Label(hd, text="Damage check", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left", text="What an item does to the damage and defences of your own build, before you buy or "
+        ttk.Label(root, style="Sub.TLabel", wraplength=grown(760), justify="left", text="What an item does to the damage and defences of your own build, before you buy or "
                   "craft it. Path of Building's engine works it out on this PC; every number is an estimate.").grid(row=1, column=0, sticky="w", pady=(0, 12))
         c, f = app._card(root, "YOUR BUILD")
         c.grid(row=2, column=0, sticky="ew", pady=(0, 12))
@@ -26005,7 +26102,7 @@ class DamageTab(ttk.Frame):
         self.entry = tk.StringVar()
         ttk.Entry(f, textvariable=self.entry).grid(row=1, column=0, sticky="ew")
         ttk.Button(f, text="Load", command=self._load).grid(row=1, column=1, padx=(6, 0))
-        self.note = ttk.Label(f, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.note = ttk.Label(f, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.note.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
         c, f = app._card(root, "WHAT A NEW ITEM DOES TO YOUR BUILD")
         c.grid(row=3, column=0, sticky="ew", pady=(0, 12))
@@ -26013,7 +26110,7 @@ class DamageTab(ttk.Frame):
         bar = ttk.Frame(f, style="Card.TFrame")
         bar.grid(row=1, column=0, sticky="w")
         ttk.Label(bar, text="Main skill").pack(side="left")
-        self.skill_cb = ttk.Combobox(bar, state="disabled", width=44)
+        self.skill_cb = ttk.Combobox(bar, state="disabled", width=round(44 / min(ui_scale(self), 1.3)))         # the button beside it has to stay in sight
         self.skill_cb.pack(side="left", padx=(10, 0))
         self.skill_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_skill())
         InfoIcon(bar, self.TIP, bg=CARD).pack(side="left", padx=(8, 0))
@@ -26170,7 +26267,7 @@ class DamageTab(ttk.Frame):
 
     # ---------- a new item ----------
     def _line(self, box, text, col=MUTED, size=9, pad=(10, 0)):
-        tk.Label(box, text=text, bg=CARD, fg=col, font=("Segoe UI", size), justify="left", anchor="w", wraplength=760).pack(fill="x", pady=pad)
+        tk.Label(box, text=text, bg=CARD, fg=col, font=("Segoe UI", size), justify="left", anchor="w", wraplength=grown(760)).pack(fill="x", pady=pad)
 
     def _clip(self):
         text = clip_text()
@@ -26297,12 +26394,12 @@ class DamageTab(ttk.Frame):
         box.columnconfigure(0, weight=1)
         t = tk.Frame(box, bg=CARD)
         t.grid(row=0, column=0, sticky="w")
-        tk.Label(t, text=title, bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 10)).pack(side="left")
+        tk.Label(t, text=title, bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 10), wraplength=grown(400), justify="left").pack(side="left")
         InfoIcon(t, tip, bg=CARD).pack(side="left", padx=(8, 0))
         for j, h in enumerate(head):
             tk.Label(box, text=h, bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=j + 1, sticky="e", padx=(14, 0))
         for i, (text, col, cells) in enumerate(rows, 1):
-            tk.Label(box, text=text, bg=CARD, fg=col, font=("Segoe UI", 9), justify="left", anchor="w", wraplength=330).grid(row=i, column=0, sticky="ew", pady=(4, 0))
+            tk.Label(box, text=text, bg=CARD, fg=col, font=("Segoe UI", 9), justify="left", anchor="w", wraplength=grown(330)).grid(row=i, column=0, sticky="ew", pady=(4, 0))
             for j, (x, c) in enumerate(cells):
                 tk.Label(box, text=x, bg=CARD, fg=c, font=("Segoe UI Semibold", 9)).grid(row=i, column=j + 1, sticky="ne", padx=(14, 0), pady=(4, 0))
 
@@ -26310,7 +26407,7 @@ class DamageTab(ttk.Frame):
         self._empty(self.lines_f)
         if err or not r["lines"]:
             tk.Label(self.lines_f, text=f"Couldn't calculate it: {err[:160]}" if err else "No lines on it to compare.", bg=CARD, fg=MUTED, font=("Segoe UI", 9),
-                     wraplength=330, justify="left").grid(row=0, column=0, sticky="w")
+                     wraplength=grown(330), justify="left").grid(row=0, column=0, sticky="w")
             return
         rows = []
         for x in r["lines"]:
@@ -26383,7 +26480,7 @@ class PlannerTab(ttk.Frame):
         _hd.grid(row=0, column=0, sticky="w")
         sec_label(_hd, "plan").pack(anchor="w")
         ttk.Label(_hd, text="Craft planner", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left",
+        ttk.Label(root, style="Sub.TLabel", wraplength=grown(760), justify="left",
                   text="Give it the stats you want and it works out the cheapest way to get them: fossils, "
                        "Horticrafting, essences, or fracturing one stat first. Prices come from poe.ninja.").grid(
             row=1, column=0, sticky="w", pady=(0, 12))
@@ -26414,7 +26511,7 @@ class PlannerTab(ttk.Frame):
         self.frac_cb = SearchCombo(f1, values=["None"], textvariable=self.frac_var, width=60)
         self.frac_cb.grid(row=3, column=1, columnspan=3, sticky="w", padx=(8, 0), pady=(8, 0))
         self.frac_cb.bind("<<ComboboxSelected>>", lambda e: self._frac_picked())
-        ttk.Label(f1, style="Muted.TLabel", wraplength=760, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="A fractured mod stays through every craft and takes one slot. Pick it here (veiled jewel "
                        "mods are listed too) so the plan does not tell you to fracture it again.").grid(
             row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
@@ -26424,7 +26521,7 @@ class PlannerTab(ttk.Frame):
         for i_ in range(1, 7):
             ttk.Checkbutton(self.infl_row, text=HORTI_INFL[i_], variable=v[f"h_o_inf{i_}"],
                             command=self._reparse).pack(side="left", padx=(8, 0))
-        ttk.Label(f1, style="Muted.TLabel", wraplength=760, justify="left",
+        ttk.Label(f1, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="Tick the influences your item has. Influenced modifiers can then roll, can be wanted, and the "
                        "steps use the influence reforge when it is the better way.").grid(
             row=6, column=0, columnspan=4, sticky="w", pady=(2, 0))
@@ -26432,13 +26529,13 @@ class PlannerTab(ttk.Frame):
         c2, f2 = app._card(root, "STATS YOU WANT")
         c2.grid(row=3, column=0, sticky="ew", pady=(0, 12))
         f2.columnconfigure(0, weight=1)
-        ttk.Label(f2, style="Muted.TLabel", wraplength=760, justify="left",
+        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="The same quoted-terms regex the other tabs use, for example \"maximum life\" \"cold res\" "
                        "\"!attack speed\". Each quoted term is one wanted stat (a term starting with ! is avoided).").grid(
             row=1, column=0, columnspan=3, sticky="w")
         ttk.Entry(f2, textvariable=v["pl_regex"]).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         share_buttons(f2, "this plan: the item and the stats you want", self.copy_code, self.paste_code).grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        self.parse_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.parse_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.parse_lbl.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.floor_f = ttk.Frame(f2, style="Card.TFrame")       # one tier floor per wanted stat
         self.floor_f.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -26447,7 +26544,7 @@ class PlannerTab(ttk.Frame):
         c3, f3 = app._card(root, "YOUR ITEM (OPTIONAL)")
         c3.grid(row=4, column=0, sticky="ew", pady=(0, 12))
         f3.columnconfigure(2, weight=1)
-        ttk.Label(f3, style="Muted.TLabel", wraplength=760, justify="left",
+        ttk.Label(f3, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="Paste a screenshot of the item (Ctrl+V on this tab), open a picture, or paste text copied "
                        "from the game. The mods on it are read and the plan starts from that item. A fractured "
                        "mod is kept.").grid(row=1, column=0, columnspan=4, sticky="w")
@@ -26463,7 +26560,7 @@ class PlannerTab(ttk.Frame):
         self.item_box = tk.Text(f3, height=9, width=60, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
                                 font=("Consolas", 9), padx=6, pady=4, highlightthickness=0)
         self.item_box.grid(row=3, column=1, columnspan=3, sticky="nsew", pady=(8, 0))
-        self.item_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.item_lbl = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.item_lbl.grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
         # ---- options
         c4, f4 = app._card(root, "METHODS AND PRICES")
@@ -26509,13 +26606,13 @@ class PlannerTab(ttk.Frame):
                                 "price with the cost above. Adds it to the Profit finder.")
         self.worth_lbl = tk.Label(gobar, text="", bg=BG, fg=MUTED, font=("Segoe UI Semibold", 10))
         self.worth_lbl.pack(side="left", padx=(10, 0))
-        self.status = ttk.Label(root, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.status = ttk.Label(root, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.status.grid(row=7, column=0, sticky="w")
         c5, f5 = app._card(root, "RESULT")
         c5.grid(row=8, column=0, sticky="ew", pady=(6, 0))
         f5.columnconfigure(0, weight=1)
         self.big = tk.Label(f5, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 14), anchor="w",
-                            justify="left", wraplength=740)
+                            justify="left", wraplength=grown(740))
         self.big.grid(row=1, column=0, sticky="w")
         self.out = tk.Text(f5, wrap="word", bg=FIELD, fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=8,
                            pady=6, highlightthickness=0, height=22, state="disabled")
@@ -26531,7 +26628,7 @@ class PlannerTab(ttk.Frame):
         c6.grid(row=10, column=0, sticky="ew", pady=(12, 0))
         if SAFE:
             helper_card(app, root, "plan").grid(row=9, column=0, sticky="ew", pady=(12, 0))
-        ttk.Label(f6, style="Muted.TLabel", wraplength=760, justify="left",
+        ttk.Label(f6, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="Makes a copy of your loot filter that shows the base you're crafting on in big text with a gold border, a sound and "
                        "a star on the minimap.").grid(row=1, column=0, sticky="w")
         fr = ttk.Frame(f6, style="Card.TFrame")
@@ -26545,7 +26642,7 @@ class PlannerTab(ttk.Frame):
                              "\"<name> + RollsOfExile1\". A filter you follow on the website isn't a file here: save it as a file first.")
         tipped(fr, ttk.Button, "Writes the copy with the base and item level above. Press it again after you picked another base.",
                text="Write filter", style="Accent.TButton", command=self.write_filter).pack(side="left", padx=(10, 0))
-        self.fl_note = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.fl_note = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.fl_note.grid(row=3, column=0, sticky="w", pady=(6, 0))
         self._load_class(keep_base=True)
         v["pl_regex"].trace_add("write", lambda *a: self._reparse_later())
@@ -27392,6 +27489,7 @@ class PlannerTab(ttk.Frame):
 class CraftOddsWindow(tk.Toplevel):
     """Small window beside the Item regex editor: an example item for the stats you picked and how
     many Alterations / Augmentations it should take to roll one."""
+    asked = False                              # True: opened with the button, not by itself with the editor
 
     def __init__(self, editor):
         super().__init__(editor)
@@ -27411,7 +27509,7 @@ class CraftOddsWindow(tk.Toplevel):
         c1, f1 = builder_card(root, "EXAMPLE ITEM")
         c1.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         f1.columnconfigure(0, weight=1)
-        self.ctx = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.ctx = ttk.Label(f1, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.ctx.grid(row=1, column=0, sticky="w", pady=(0, 6))
         self.item = tk.Text(f1, height=8, width=34, wrap="word", bg=FIELD, fg=TEXT, relief="flat",
                             font=("Consolas", 10), padx=8, pady=6, highlightthickness=1,
@@ -27420,21 +27518,21 @@ class CraftOddsWindow(tk.Toplevel):
         self.item.tag_configure("blue", foreground=BLUE)
         self.item.tag_configure("muted", foreground=MUTED)
         self.minl = tk.Label(f1, text="", bg=CARD, fg=GREEN, font=("Segoe UI Semibold", 10),
-                             anchor="w", justify="left", wraplength=300)
+                             anchor="w", justify="left", wraplength=grown(300))
         self.minl.grid(row=3, column=0, sticky="w", pady=(8, 0))
         c2, f2 = builder_card(root, "HOW MANY ORBS")
         c2.grid(row=1, column=0, sticky="nsew")
         root.rowconfigure(1, weight=1)
         f2.columnconfigure(0, weight=1)
         self.big = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 17),
-                            anchor="w", justify="left", wraplength=300)
+                            anchor="w", justify="left", wraplength=grown(300))
         self.big.grid(row=1, column=0, sticky="w")
-        self.sub = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.sub = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.sub.grid(row=2, column=0, sticky="w", pady=(0, 10))
         self.big2 = tk.Label(f2, text="", bg=CARD, fg=GREEN, font=("Segoe UI Semibold", 12),
-                             anchor="w", justify="left", wraplength=300)
+                             anchor="w", justify="left", wraplength=grown(300))
         self.big2.grid(row=3, column=0, sticky="w")
-        self.sub2 = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.sub2 = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.sub2.grid(row=4, column=0, sticky="w", pady=(0, 10))
         prices = ttk.Frame(f2, style="Card.TFrame")
         prices.grid(row=5, column=0, sticky="ew", pady=(0, 6))
@@ -27471,35 +27569,44 @@ class CraftOddsWindow(tk.Toplevel):
         self.fetch_btn.pack(side="left")
         ttk.Label(frow, text="League").pack(side="left", padx=(10, 4))
         ttk.Entry(frow, textvariable=v["c_price_league"], width=14).pack(side="left")
-        self.fetch_msg = ttk.Label(prices, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.fetch_msg = ttk.Label(prices, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.fetch_msg.grid(row=5, column=0, columnspan=4, sticky="w")
         for k in ("c_price_alt", "c_price_aug", "c_price_mode", "c_price_regal", "c_price_exalt",
                   "c_price_scour", "c_price_trans"):
             v[k].trace_add("write", lambda *a: self._price_changed())
         self.cost = tk.Label(f2, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 10),
-                             anchor="w", justify="left", wraplength=300)
+                             anchor="w", justify="left", wraplength=grown(300))
         self.cost.grid(row=6, column=0, sticky="w", pady=(0, 8))
-        self.note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.note = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.note.grid(row=7, column=0, sticky="w")
         self.fc_card, ff = builder_card(root, "FULL CRAFT (REGAL + EXALT)")
         self.fc_card.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         ff.columnconfigure(0, weight=1)
         self.fbig = tk.Label(ff, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 13),
-                             anchor="w", justify="left", wraplength=300)
+                             anchor="w", justify="left", wraplength=grown(300))
         self.fbig.grid(row=1, column=0, sticky="w")
-        self.fsub = ttk.Label(ff, text="", style="Muted.TLabel", wraplength=300, justify="left")
+        self.fsub = ttk.Label(ff, text="", style="Muted.TLabel", wraplength=grown(300), justify="left")
         self.fsub.grid(row=2, column=0, sticky="w", pady=(0, 6))
         self.fcost = tk.Label(ff, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 10),
-                              anchor="w", justify="left", wraplength=300)
+                              anchor="w", justify="left", wraplength=grown(300))
         self.fcost.grid(row=3, column=0, sticky="w")
         self.fc_card.grid_remove()
         texts = (self.ctx, self.minl, self.big, self.sub, self.big2, self.sub2, self.fetch_msg, self.cost, self.note, self.fbig, self.fsub, self.fcost)
         root.bind("<Configure>", lambda e: [x.config(wraplength=max(e.width - 44, 240)) for x in texts], add="+")
         self.protocol("WM_DELETE_WINDOW", self.withdraw)
+        self.see_through(True)                 # until it has its place
         self.after(120, self.place_beside)
         self.update_view()
 
+    def see_through(self, on):
+        try:
+            self.attributes("-alpha", 0.0 if on else 1.0)
+        except tk.TclError:
+            pass
+
     def place_beside(self):
+        """Next to the editor. Where there is no room for it, it waits for the button Odds window."""
+        room = True
         try:
             ed = self.editor
             ed.update_idletasks()
@@ -27513,8 +27620,12 @@ class CraftOddsWindow(tk.Toplevel):
             if x + w > sw - 8:
                 x = max(8, sw - w - 8)
             self.geometry(f"{w}x{h}+{x}+{y}")
+            room = room_beside(ed, w)
         except Exception:
             pass
+        if not (room or self.asked):
+            self.withdraw()
+        self.see_through(False)
 
     @staticmethod
     def one_in(x):
@@ -27810,6 +27921,7 @@ class CraftRegexEditor(tk.Toplevel):
         except Exception:
             pass
         self.odds = CraftOddsWindow(self)
+        self.odds.asked = True
 
     def _close(self):
         self._save()
@@ -27831,7 +27943,7 @@ class CraftRegexEditor(tk.Toplevel):
         lc.grid(row=0, column=0, sticky="ns", padx=(0, 12))
         lf.rowconfigure(1, weight=1)
         self.types = ttk.Treeview(lf, show="tree", selectmode="browse", height=28)
-        self.types.column("#0", width=210)
+        self.types.column("#0", width=round(210 * ui_scale(self)))
         self.types.tag_configure("grp", foreground=ACCENT)
         for gi, (g, items) in enumerate(CRAFT_GROUPS):
             self.types.insert("", "end", iid=f"g{gi}", text=g, open=True, tags=("grp",))
@@ -27955,7 +28067,7 @@ class CraftRegexEditor(tk.Toplevel):
                                   ("wt", "Weight", 54, "center"), ("odds", "Odds ≈", 60, "center"),
                                   ("mod", "Stat", 300, "w")):
             self.tree.heading(col, text=text, anchor=anc)
-            self.tree.column(col, width=w, anchor=anc, stretch=(col == "mod"))
+            self.tree.column(col, width=round(w * ui_scale(self)), anchor=anc, stretch=(col == "mod"))
         self.tree.tag_configure("want", foreground=GREEN)
         self.tree.tag_configure("avoid", foreground=RED)
         self.tree.tag_configure("header", foreground=ACCENT, background=CARD,
@@ -27989,7 +28101,7 @@ class CraftRegexEditor(tk.Toplevel):
                               font=("Consolas", 10), padx=8, pady=6, highlightthickness=1,
                               highlightbackground=BORDER)
         self.rx_box.grid(row=2, column=0, sticky="ew", pady=(8, 6))
-        self.note = ttk.Label(rf, text="", style="Muted.TLabel", wraplength=900, justify="left")
+        self.note = ttk.Label(rf, text="", style="Muted.TLabel", wraplength=grown(900), justify="left")
         self.note.grid(row=3, column=0, sticky="w")
         btns = ttk.Frame(rf, style="Card.TFrame")
         btns.grid(row=4, column=0, sticky="w", pady=(8, 0))

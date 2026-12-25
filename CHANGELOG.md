@@ -25,6 +25,9 @@ Fixed:
 - Craft planner: an influence's Exalted Orb works once on an item, so each try takes another one; the price counted the same item again. Shaper's and Elder's Exalted Orbs (in the game since 3.26) are counted too. With influences ticked that your item doesn't have, the plan says so instead of planning on it.
 - "Plan this item" (Build crafter): about 1 in 10 modifiers, for example flat life on body armour, got a search term that no real item has, so with linked pages a run never stopped. They get one that works now.
 - **Find** looks for an orb at full sharpness and at any size. Up to 1.5.0 it often said "Found 0" for an orb you had just picked. The number on the stack may change, and an orb that looks nearly the same isn't taken for it.
+- **Nothing is cut off where Windows shows text larger** (Settings > Display > Scale 125% or 150%, usual on laptops). The window, its lists and its texts grow along. Buttons at the right edge were out of sight, and the menu lost its last pages in a low window. The Safe version's letters are sharp there now.
+- Odds windows of Horticrafting and Essence / Chaos: "Prefix" and "Suffix" above the list were missing, and a price box and "Refresh on open" were cut off.
+- The list beside the Regex builder and the odds beside the item regex editor open by themselves only where there is room beside them. Their buttons ("Selected list", "Odds window") open them on every screen.
 - The Find button is readable while the mouse is on it.
 - Updating: no "Close?" question in the middle, which froze the program after a "No". With a run going it waits for you to press "Restart now". No black window. It works from a folder with any letter in its name, where the program closed and didn't come back, and when a file can't be replaced the old version opens again. (The update *to* 1.6.0 is still done by your old version: answer its question with Yes.)
 

@@ -132,6 +132,15 @@ for hit, changed in ((False, True), (False, False), (True, True)):
 rows_ = [(r["with"], m.results_item(r["item"]), r["tries"], r["hits"]) for r in own.rows if r["tries"]]
 check(rows_ == [("Orb of Alteration", item_, 4, 1), ("Chaos Orb", "Coral Ring, item level 60", 1, 0),
                 ("Orb of Alteration", "Coral Ring, item level 60", 1, 1), ("Blessed Orb", item_, 3, 1)], f"own results: tries and hits per orb and item ({rows_})")
+# the menu on the left: 19 pages don't fit into every window. With text at 150% (many laptops) Settings was cut off, seen on 2026-12-25 before 1.6.0 went out
+rows_, heads_ = [(27, 25)] * 19, [21] * 5
+high_ = lambda k, rows=rows_, heads=heads_: sum(max(t + 2 * m.SIDE_ROWS[k][0], i) + 2 * m.SIDE_ROWS[k][1] for t, i in rows) + sum(h + sum(m.SIDE_ROWS[k][2]) for h in heads) + 140
+check(m.menu_spacing([(17, 17)] * 19, [13] * 5, 110, 940) == 0, "100%, the usual window: as wide as it was")
+check(0 < m.menu_spacing(rows_, heads_, 140, 940) < len(m.SIDE_ROWS) - 1 and high_(m.menu_spacing(rows_, heads_, 140, 940)) <= 940 < high_(0), "150%: tighter, and all of it is there")
+check(all(m.menu_spacing(rows_, heads_, 140, h) >= m.menu_spacing(rows_, heads_, 140, h + 1) for h in range(500, 1200)), "a lower window is never looser")
+check(m.menu_spacing(rows_, heads_, 140, 300) == len(m.SIDE_ROWS) - 1 and m.menu_spacing([(17, 17)] * 19, [13] * 5, 110, 668) < len(m.SIDE_ROWS), "too low for all of it: the tightest")
+check([m.SIDE_ROWS[0]] == [(4, 1, (10, 2))] and all(sum((2 * a_[0], 2 * a_[1], *a_[2])) > sum((2 * b_[0], 2 * b_[1], *b_[2])) for a_, b_ in zip(m.SIDE_ROWS, m.SIDE_ROWS[1:])), "each step is tighter")
+
 # a pause starts a new row, because the item can be another one: the run still uses smart Augmentations (numbers review 2026-12-25: the luck card then
 # said "average 64" for a target that takes 32)
 smart_, sv_own = {"sides": {"x": ("P",)}, "pair": True, "open": True}, own

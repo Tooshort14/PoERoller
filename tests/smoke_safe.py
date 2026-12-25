@@ -38,7 +38,13 @@ clip_ = sys.modules["pyperclip"]
 clip_.paste = lambda: READS.append(1) or CLIP[0]
 clip_.copy = lambda text: WRITES.append(text)
 import threading
+import ctypes
+SHARP, no_win = [], not hasattr(ctypes, "windll")
+if no_win:                                    # only what the start asks for
+    ctypes.windll = type("Dll", (), {"user32": type("User", (), {"SetProcessDPIAware": staticmethod(lambda: SHARP.append(1))})})
 import chaos_map_ui as m
+if no_win:
+    del ctypes.windll
 
 ok = 0
 
@@ -52,6 +58,7 @@ def check(good, what):
 
 check(m.SAFE and m.EDITION == "safe", "this is the Safe version")
 check(USED == [], f"the library that clicks isn't touched by starting ({USED[:5]})")
+check(SHARP == [1] or not no_win, "Windows is told to leave the letters sharp at 125% and more, as the full version's library does")
 home = tempfile.mkdtemp(prefix="poeroller-safe-")
 for name in [n for n in dir(m) if n.endswith(("_FILE", "_CACHE", "_DIR")) and isinstance(getattr(m, n), str)]:
     setattr(m, name, os.path.join(home, os.path.basename(getattr(m, name))))

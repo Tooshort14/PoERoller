@@ -1,0 +1,181 @@
+# Every page and every separate window as a real one, also on small screens and where Windows shows text larger (Settings > Display > Scale 125% or
+# 150%, common on laptops): the whole menu is there, and no button, box, tick or (i) is pushed out of sight. Both versions of the program.
+# Where there is no screen the test says so and stops. On Windows it only runs when asked for (set WINDOW_TEST=1): it opens real windows for some
+# minutes, and somebody may be playing. Run: python tests/smoke_window.py [--all: go on after a failure]
+import os
+import sys
+import tempfile
+from unittest import mock
+
+if sys.platform == "win32" and not os.environ.get("WINDOW_TEST"):
+    print("skipped: set WINDOW_TEST=1 to let it open its windows here")
+    sys.exit(0)
+try:
+    import tkinter as tk
+    probe = tk.Tk()
+    SCREEN = probe.winfo_screenwidth(), probe.winfo_screenheight()
+    probe.destroy()
+except Exception as e:
+    print("skipped, no window here:", str(e)[:100])
+    sys.exit(0)
+SCALES = [x for x in (1.0, 1.25, 1.5, 2.0) if SCREEN[0] >= 1280 * x and SCREEN[1] >= 720 * x]
+if not SCALES:                                              # GitHub's computers have a screen of 1024 x 768
+    print("skipped, this screen is too small:", SCREEN)
+    sys.exit(0)
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+if sys.platform != "win32":                                 # no game here, and no Windows to ask about it
+    import ctypes
+    ctypes.windll = mock.MagicMock()
+    for name in ("FindWindowW", "GetForegroundWindow", "GetAsyncKeyState"):
+        setattr(ctypes.windll.user32, name, lambda *a: 0)
+import urllib.request
+
+
+def no_net(*a, **k):
+    raise OSError("no network in the tests")
+
+
+urllib.request.urlopen = no_net
+import chaos_map_ui as m
+
+HOME = tempfile.mkdtemp()                                   # none of the player's files
+for name in [x for x in dir(m) if x.endswith(("_FILE", "_CACHE", "_DIR")) and isinstance(getattr(m, x), str)]:
+    setattr(m, name, os.path.join(HOME, os.path.basename(getattr(m, name))))
+m._http_get = no_net
+m.DEFAULTS["collapsed_cards"] = ""                          # every card open
+SCALE, made, ok = [1.0], tk.Tk.__init__, 0
+
+
+def scaled(self, *a, **k):
+    made(self, *a, **k)
+    self.tk.call("tk", "scaling", 96 / 72 * SCALE[0])       # what Windows' display setting does
+
+
+tk.Tk.__init__ = scaled
+
+
+def check(good, what):
+    global ok
+    if not good:
+        print("FAIL", what)
+        if "--all" not in sys.argv:
+            os._exit(1)
+    ok += 1
+
+
+def wait(app, ms=60):
+    app.after(ms, app.quit)
+    app.mainloop()
+
+
+def windows(w):
+    """The separate windows opened from the program or from another window."""
+    for c in w.winfo_children():
+        if c.winfo_class() == "Toplevel":
+            yield c
+        yield from windows(c)
+
+
+def all_of(w):
+    for c in w.winfo_children():
+        if c.winfo_class() != "Toplevel":
+            yield c
+            yield from all_of(c)
+
+
+def cut(win, w):
+    """How many pixels of a widget are out of sight on its right side: outside the window, or outside a box that it is in. A box that scrolls
+    sideways is fine."""
+    right, most, p = w.winfo_rootx() + w.winfo_width(), 0, w
+    most = max(0, w.winfo_reqwidth() - w.winfo_width()) if w.winfo_class() in ("TButton", "TCheckbutton", "TRadiobutton") else 0
+    while p is not win:
+        p = p.master
+        if p.winfo_class() == "Canvas" and p.cget("xscrollcommand"):
+            break
+        most = max(most, right - (p.winfo_rootx() + p.winfo_width()))
+    return most
+
+
+CLICK = ("TButton", "TCheckbutton", "TRadiobutton", "TEntry", "TCombobox", "TSpinbox", "TScale")
+
+
+def look_over(win, box, where):
+    """Everything that can be clicked or typed in, and every (i), is whole."""
+    for w in all_of(box):
+        if w.winfo_class() in CLICK or isinstance(w, m.InfoIcon):
+            text = ""
+            for k in ("text", "textvariable"):
+                try:
+                    text = text or str(w.cget(k))
+                except tk.TclError:
+                    pass
+            if w.winfo_ismapped():
+                off = cut(win, w) if w.winfo_width() > 1 else 0
+                check(off <= 2, (f"{SCALE[0]:.0%}", where, f"{off} pixels out of sight", w.winfo_class(), text[:60]))
+            elif w.winfo_manager() == "pack" and w.master.winfo_ismapped():             # a full row leaves the rest of it out altogether
+                check(False, (f"{SCALE[0]:.0%}", where, "not there: no room in its row", w.winfo_class(), text[:60]))
+
+
+for SCALE[0] in SCALES:
+    app = m.App()
+    app._save_config = lambda *a, **k: None
+    app.deiconify()
+    wait(app, 1200)
+    for w in [w for w in app.winfo_children() if isinstance(w, tk.Toplevel)]:       # the guide and What's new
+        w.destroy()
+    sw, sh = app.winfo_screenwidth(), app.winfo_screenheight()
+    check(abs(m.ui_scale(app) - SCALE[0]) < .02, ("the scale it sees", m.ui_scale(app), SCALE[0]))
+    check(abs(app.winfo_width() - min(1300 * SCALE[0], sw - 40)) < 3, ("larger text gets a larger window, never larger than the screen", app.winfo_width(), SCALE[0], sw))
+    normal = app.geometry()
+    for size in (normal, "%dx%d" % app.minsize())[:2 if SCALE[0] == 1 else 1]:      # and as small as the window goes
+        app.geometry(size)
+        wait(app, 300)
+        for tid in app.tabs.tabs():
+            page = app.tabs.tab(tid, "text").strip()
+            app.tabs.select(tid)
+            wait(app, 150)
+            look_over(app, app.nametowidget(tid), f"{page} in a window of {size.split('+')[0]}")
+    app.geometry(normal)
+    # the separate windows: on the screen, whole, and not on top of each other
+    luck = {"headline": "Hit in 312 Alteration Orbs", "title": "Alteration crafting: +1 to Level of all Fire Skill Gems", "good": True,
+            "luck": "Luckier than 78 in 100 players (an estimate)", "sub": "On average it takes 640. This run: 12 minutes."}
+    for name, go in (("Map regex builder", app.open_builder), ("Item regex editor", app.craft.open_editor), ("History", app.open_history),
+                     ("Setup guide", lambda: m.SetupGuide(app)), ("Compact view", app.open_compact), ("Luck card", lambda: m.LuckCard(app, luck)),
+                     ("Horticrafting odds", app.horti.open_odds), ("Essence odds", app.essence.open_odds), ("Live helper", lambda: m.LiveHelper(app)),
+                     ("Best base", lambda: (app.horti.open_odds(), app.horti.odds._open_fracture())),
+                     ("Fracture cost", lambda: (app.horti.open_odds(), app.horti.odds._open_fracture_cost())), ("What's new", app.show_whats_new)):
+        go()
+        wait(app, 1500)
+        opened = [w for w in windows(app) if w.winfo_ismapped()]
+        check(opened, (f"{SCALE[0]:.0%}", name, "opened"))
+        for w in opened:
+            check(w.winfo_rootx() + w.winfo_width() <= sw and w.winfo_rooty() + w.winfo_height() <= sh,
+                  (f"{SCALE[0]:.0%}", name, w.title(), "larger than the screen", w.winfo_geometry(), sw, sh))
+            look_over(w, w, f"{name}: {w.title()}")
+        if len(opened) > 1 and name.endswith(("builder", "editor")):        # the list or the odds beside it: only where there is room
+            (ax, aw), (bx, bw) = ((w.winfo_rootx(), w.winfo_width()) for w in opened[:2])
+            hidden = min(ax + aw, bx + bw) - max(ax, bx)
+            check(hidden <= .25 * min(aw, bw), (f"{SCALE[0]:.0%}", name, "one window over the other", [w.title() for w in opened], hidden))
+        for w in opened:
+            if w.winfo_exists():
+                w.destroy()
+    # the menu, also in a low window: every page's name, and none under the line above the last ones
+    app.minsize(200, 200)
+    for high in (min(round(940 * SCALE[0]), sh - 100), 760, 668):
+        app.geometry(f"{app.winfo_width()}x{high}")
+        wait(app, 200)
+        end = app.winfo_rooty() + app.winfo_height()
+        below = [p for p in app._side_pages if m.NAV_PAGES.get(p["text"]) == "bottom"]
+        line = min(p["label"].winfo_rooty() for p in below)
+        for p in app._side_pages:
+            lbl = p["label"]
+            low = lbl.winfo_rooty() + lbl.winfo_height()
+            if high >= 480 * SCALE[0]:                       # lower than that there is no room for the names, however tight they stand
+                check(lbl.winfo_ismapped() and low <= (end if p in below else line) + 1, (f"{SCALE[0]:.0%}", high, "cut off in the menu", p["text"], low, line, end))
+            check(cut(app, lbl) <= 2, (f"{SCALE[0]:.0%}", "wider than the menu", p["text"], cut(app, lbl)))
+    app.destroy()
+print("Safe:" if m.SAFE else "Full:", ok, "checks passed on", SCREEN, "at", ", ".join(f"{x:.0%}" for x in SCALES))
+if not m.SAFE:                                              # and the pages of the Safe version
+    import subprocess
+    sys.exit(subprocess.run([sys.executable, os.path.abspath(__file__), *sys.argv[1:]], env=dict(os.environ, POEROLLER_EDITION="safe")).returncode)
