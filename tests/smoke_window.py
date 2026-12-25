@@ -47,9 +47,18 @@ m.DEFAULTS["collapsed_cards"] = ""                          # every card open
 SCALE, made, ok = [1.0], tk.Tk.__init__, 0
 
 
+# Windows draws some widgets with a wider edge than other systems: a label is 2 pixels higher and wider there (Tk 8.6, listed on both 2026-12-25).
+# Without this the menu fitted a low window here and not on Windows.
+AS_ON_WINDOWS = {"Label.borderWidth": 2, "Button.borderWidth": 2, "Button.padX": 1, "Button.padY": 1, "Checkbutton.borderWidth": 2, "Radiobutton.borderWidth": 2,
+                 "Entry.highlightThickness": 0, "Text.highlightThickness": 0, "Spinbox.highlightThickness": 0, "Canvas.highlightThickness": 2}
+
+
 def scaled(self, *a, **k):
     made(self, *a, **k)
     self.tk.call("tk", "scaling", 96 / 72 * SCALE[0])       # what Windows' display setting does
+    if sys.platform != "win32":
+        for name, n in AS_ON_WINDOWS.items():
+            self.option_add("*" + name, n, "widgetDefault")
 
 
 tk.Tk.__init__ = scaled

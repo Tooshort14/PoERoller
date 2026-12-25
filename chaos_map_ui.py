@@ -662,8 +662,9 @@ def page_name(full):
 
 
 # How the menu's rows stand: (above and below a page's name, between two rows, (above, below) a section's name). A low window, or one with larger
-# text (Windows' own setting), gets the next one, so that every page stays in sight.
-SIDE_ROWS = ((4, 1, (10, 2)), (2, 1, (7, 1)), (1, 0, (5, 0)), (0, 0, (2, 0)))
+# text (Windows' own setting), gets the next one, so that every page stays in sight. The labels themselves have no edge (bd=0): by itself Windows
+# puts 2 pixels around each, and with 19 rows the last pages of a low window were out of sight.
+SIDE_ROWS = ((6, 1, (13, 5)), (4, 1, (10, 4)), (3, 0, (8, 3)), (2, 0, (5, 3)), (0, 0, (2, 0)))
 
 
 def menu_spacing(rows, heads, rest, high):
@@ -11682,7 +11683,7 @@ class App(tk.Tk):
         for key, title, color in NAV_SECTIONS:
             g = tk.Frame(side, bg=NAV_BG)
             g.pack(fill="x")
-            heads.append(tk.Label(g, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 8)))
+            heads.append(tk.Label(g, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 8), bd=0, padx=3, pady=0))
             heads[-1].pack(anchor="w", padx=20, pady=SIDE_ROWS[0][2])
             groups[key] = (g, color)
         groups["bottom"] = (bottom, MUTED)
@@ -11695,11 +11696,11 @@ class App(tk.Tk):
             bar = tk.Frame(row, bg=NAV_BG, width=3)
             bar.pack(side="left", fill="y")
             icon = tk.Label(row, text=NAV_ICONS.get(text, "\u2022"), bg=NAV_BG, fg=color,
-                            font=("Segoe UI Symbol", 10), width=2, padx=6, pady=0)
+                            font=("Segoe UI Symbol", 10), width=2, bd=0, padx=8, pady=0)
             icon.pack(side="left")
-            lbl = tk.Label(row, text=text, bg=NAV_BG, fg=MUTED, font=("Segoe UI", 10), anchor="w", padx=2, pady=SIDE_ROWS[0][0])
+            lbl = tk.Label(row, text=text, bg=NAV_BG, fg=MUTED, font=("Segoe UI", 10), anchor="w", bd=0, padx=4, pady=SIDE_ROWS[0][0])
             lbl.pack(side="left", fill="x", expand=True)
-            badge = tk.Label(row, text="", bg=NAV_BG, fg=GREEN, font=("Segoe UI", 9), padx=8)
+            badge = tk.Label(row, text="", bg=NAV_BG, fg=GREEN, font=("Segoe UI", 9), bd=0, padx=10, pady=0)
             badge.pack(side="right")
             pg = {"tid": str(tid), "text": text, "row": row, "bar": bar, "icon": icon, "label": lbl, "badge": badge,
                   "color": color}

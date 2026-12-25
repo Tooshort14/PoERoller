@@ -139,7 +139,12 @@ check(m.menu_spacing([(17, 17)] * 19, [13] * 5, 110, 940) == 0, "100%, the usual
 check(0 < m.menu_spacing(rows_, heads_, 140, 940) < len(m.SIDE_ROWS) - 1 and high_(m.menu_spacing(rows_, heads_, 140, 940)) <= 940 < high_(0), "150%: tighter, and all of it is there")
 check(all(m.menu_spacing(rows_, heads_, 140, h) >= m.menu_spacing(rows_, heads_, 140, h + 1) for h in range(500, 1200)), "a lower window is never looser")
 check(m.menu_spacing(rows_, heads_, 140, 300) == len(m.SIDE_ROWS) - 1 and m.menu_spacing([(17, 17)] * 19, [13] * 5, 110, 668) < len(m.SIDE_ROWS), "too low for all of it: the tightest")
-check([m.SIDE_ROWS[0]] == [(4, 1, (10, 2))] and all(sum((2 * a_[0], 2 * a_[1], *a_[2])) > sum((2 * b_[0], 2 * b_[1], *b_[2])) for a_, b_ in zip(m.SIDE_ROWS, m.SIDE_ROWS[1:])), "each step is tighter")
+# the widest is what Windows drew before 1.6.0: 4, 1, (10, 2), and the edge it puts around every label by itself
+check([m.SIDE_ROWS[0]] == [(6, 1, (13, 5))] and all(sum((2 * a_[0], 2 * a_[1], *a_[2])) > sum((2 * b_[0], 2 * b_[1], *b_[2])) for a_, b_ in zip(m.SIDE_ROWS, m.SIDE_ROWS[1:])), "each step is tighter")
+# heights of the letters with Windows' own window library (2026-12-25): a laptop with 1366 x 768 at 125%, and a window made low at 150%
+for name_h, icon_h, head_h, rest_h, room in ((22, 20, 17, 115, 668), (27, 24, 21, 125, 760)):
+    r_, h_ = [(name_h, icon_h)] * 19, [head_h] * 5
+    check(high_(m.menu_spacing(r_, h_, rest_h, room), r_, h_) - 140 + rest_h <= room, f"every page is there in a window {room} high")
 
 # a pause starts a new row, because the item can be another one: the run still uses smart Augmentations (numbers review 2026-12-25: the luck card then
 # said "average 64" for a target that takes 32)
