@@ -55,6 +55,7 @@ m.luck_after(a, "alt", '"x"', [dict(WON_, hits=2)], "Alteration")
 m.luck_after(a, "alt", '"x"', [WON_, dict(WON_, item="other", tries=1, hits=0)], "Alteration")
 m.luck_after(a, "essence", '"x"', [dict(WON_, **{"with": "Chaos Orb"})], "orb", "the fix-up")
 m.luck_after(a, "alt", '"x"', [dict(WON_, won=False)], "Alteration")
+m.luck_after(a, "alt", '"x"', [dict(WON_, part=True)], "Alteration")
 check(cards_ == [], "several hits, another item in between, a fix-up or more tries after the hit: no card")
 a._factory = True
 m.luck_after(a, "alt", '"x"', [WON_], "Alteration")

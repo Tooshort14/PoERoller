@@ -105,6 +105,7 @@ def offline(*a, **k):
 urllib.request.urlopen = offline
 import time
 import chaos_map_ui as m
+m.Slot.AGAIN = 0.021                          # the waits for a late answer are real ones here
 # the program's own clock runs 40 times as fast in this file: nearly all of its time is waiting for the pretend game
 FAST, clock0 = 40, time.time()
 m.time = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("__")})
@@ -1962,8 +1963,8 @@ class Swapper(Game):
             kind = self.alt_key if self.hand == "alt" and "alt" in keys_down else self.hand
             if kind != "none":
                 self.done.append(kind)
-                self.stack, self.augs = self.stack - (kind == "alt"), self.augs - (kind == "aug")
                 nxt = self.lines[self.at + 1].endswith("AUG\n")
+                self.stack, self.augs = self.stack - (kind == "alt"), self.augs - (kind == "aug" and nxt)       # no orb is used when it changes nothing
                 self.at += (2 if nxt else 1) if kind == "alt" else int(nxt)
             self.hand = self.hand if shift and (self.stack if self.hand == "alt" else self.augs) else ""
         elif self.near(self.item_at) and not shift:
@@ -2833,14 +2834,14 @@ said_ = odds_says("Amulets", "IncreasedLife", sub="")
 check("Simplex" in said_["note"] and "Cogwork" not in said_["note"], f"odds window, amulets ({said_['note']})")
 said_ = odds_says("Staves", "GlobalIncreaseChaosSpellSkillGemLevel", "GlobalIncreaseLightningSpellSkillGemLevel", fin=(1,), sub="")
 check(said_["fbig"] == "Cannot land it" and "same group" in said_["fsub"], f"odds window: a Regal can't add a modifier of the same group ({said_})")
-# Fast mode rolls for one stat with Alterations only: the odds window leaves Smart augment out then, but not for two stats, nor for the whole inventory
-for fast_, where_, mode_, types_, smart_ in ((False, "single", "any", ("IncreasedLife",), True), (True, "single", "any", ("IncreasedLife",), False), (True, "single", "all", ("IncreasedLife",), False),
-                                             (True, "inventory", "any", ("IncreasedLife",), True), (True, "single", "all", ("IncreasedLife", "FireResistance"), True)):
-    sv_mode = a.vars["c_mode"].get()
-    a.vars["fast_alt"].set(fast_), a.vars["c_mode"].set(where_)
-    said_ = odds_says("Rings", *types_, mode=mode_, sub="Most rings")
-    check(said_["big2"].startswith("With Smart augment") == smart_ and ("Fast mode" in said_["note"]) != smart_ or not fast_, f"odds window, Fast mode {fast_}, {where_}, {mode_} of {types_} ({said_})")
-    a.vars["fast_alt"].set(False), a.vars["c_mode"].set(sv_mode)
+# Fast mode uses Augmentations as the normal way does, also for one stat (owner, 2026-12-25): the odds window says the same with it
+for where_, mode_, types_ in (("single", "any", ("IncreasedLife",)), ("single", "all", ("IncreasedLife",)), ("inventory", "any", ("IncreasedLife",)), ("single", "all", ("IncreasedLife", "FireResistance"))):
+    sv_mode, both_ = a.vars["c_mode"].get(), []
+    for fast_ in (False, True):
+        a.vars["fast_alt"].set(fast_), a.vars["c_mode"].set(where_)
+        both_.append(odds_says("Rings", *types_, mode=mode_, sub="Most rings"))
+        a.vars["fast_alt"].set(False), a.vars["c_mode"].set(sv_mode)
+    check(both_[0] == both_[1] and both_[1]["big2"].startswith("With Smart augment"), f"odds window with Fast mode, {where_}, {mode_} of {types_} ({both_})")
 a.craft_state = sv_st
 # ----- a run that ends because nothing changes any more: those last clicks used no orb and no lifeforce, so they aren't counted (seen in
 # the game on 2026-12-23: 4 station crafts without lifeforce were 300 Wild and 23.8 chaos in the session, the history and "Lifeforce you have")
@@ -2910,6 +2911,20 @@ for rx_, want_ in (('"maximum life" "fire res"', "exalt"), ('"maximum life"', "a
     slow_ = [two_, two_ + "x", two_ + "x"]
     got_ = m.run_fixup(a, dict(fx_), two_, t_, lambda x: all(t.search(x) for t in t_), lambda: slow_.pop(0) if len(slow_) > 1 else slow_[0], clicks_.append, said_.append, lambda: None)
     check(got_[1:] == (two_ + "x", int(want_ == "annul"), int(want_ == "exalt")), f"... in a slow game the first look still shows the old item: it did land ({got_[0]}, {got_[2:]})")
+    slow_, clicks_ = [two_] * 5 + [two_ + "x"], []                                       # ... and with a second stack: it was taken for an empty one, and a second orb landed on the item
+    got_ = m.run_fixup(a, dict(fx_, fx_ann_pos=[ORB, (70, 70)], fx_exa_pos=[(30, 30), (90, 90)]), two_, t_, lambda x: all(t.search(x) for t in t_) and x != two_ + "x", lambda: slow_.pop(0) if len(slow_) > 1 else slow_[0],
+                       clicks_.append, said_.append, lambda: None, enough=lambda: bool(clicks_))
+    check(len(clicks_) == 1 and got_[1:] == (two_ + "x", int(want_ == "annul"), int(want_ == "exalt")), f"... nor is a second {want_} used while the first is still on its way ({clicks_}, {got_[0]}, {got_[2:]})")
+    reads_, clicks_ = [], []
+
+    def look_():
+        reads_.append(a.pause_event.is_set())
+        if len(reads_) == 2:
+            a.pause_event.set()                                                           # the player presses pause in that wait
+        return two_ if len(reads_) < 4 else two_ + "x"
+
+    got_ = m.run_fixup(a, dict(fx_), two_, t_, lambda x: all(t.search(x) for t in t_), look_, clicks_.append, said_.append, a.pause_event.clear, enough=lambda: bool(clicks_))
+    check(not any(reads_) and got_[1:] == (two_ + "x", int(want_ == "annul"), int(want_ == "exalt")), f"... and the pause key works in that wait, too ({reads_}, {got_[0]}, {got_[2:]})")
 m.DRY["on"] = True
 got_ = m.run_fixup(a, dict(fx_), two_, t_, lambda x: all(t.search(x) for t in t_), lambda: two_, clicks_.append, said_.append, lambda: None)
 m.DRY["on"] = False
@@ -2993,8 +3008,12 @@ class SlowRefuses(Slow):
 
 
 class SlowGame(HortiGame):
-    """The first copy after the second orb (or craft) still shows the item from before it."""
+    """The first copy after the second orb (or craft) still shows the item from before it. At the last line the item takes no more orbs, so none is used."""
     late = False
+
+    def click(self, *args, button="left", **k):
+        if button == "right" or not self.near(self.item_at) or self.at < len(self.lines) - 1:
+            super().click(*args, button=button, **k)
 
     def copy(self):
         at_ = self.at
@@ -3078,12 +3097,62 @@ for go_, key_ in ((lambda g_: roll(g_), None), (lambda g_: ess_run(g_), "orb"), 
     used_ = msgs_[-1][1] if key_ is None else m.history_load()[-1]["counts"].get(key_)
     check(g.at == 3 and used_ == 3, f"a slow game, then nothing changes any more: 3 used ({key_ or 'map'}: {used_}, at {g.at})")
 
+# ----- the server answers late, or the game misses a click in the middle of a run (found 2026-12-25). An answer more than a second late was taken for a missed
+# click, so the next orb landed on the new roll, even on a hit; and a missed click stayed on the count when the run went on. Maps, Alterations and Chaos: smoke_fast.py
+class LateOrDeaf(HortiGame):
+    """What craft number `slow` made shows only at the fifth look, and click number `deaf` on the Craft button does nothing."""
+    slow = deaf = looks = clicks = 0
+
+    def copy(self):
+        at_ = self.at
+        if self.near(self.item_at) and at_ == self.slow and self.looks < 4:
+            self.looks, self.at = self.looks + 1, at_ - 1
+        super().copy()
+        self.at = at_
+
+    def click(self, *args, button="left", **k):
+        self.clicks += self.near(self.btn)
+        if not self.near(self.btn) or self.clicks != self.deaf:
+            super().click(*args, button=button, **k)
+
+
+for slow_, deaf_ in ((3, 0), (1, 0), (0, 2), (0, 3), (3, 2)):
+    g = LateOrDeaf("bad 1", "bad 2", "bad 3", HIT, "ruined", "ruined", item=MAP)
+    g.slow, g.deaf = slow_, deaf_
+    _g, txt = horti_go(g)
+    last_ = m.history_load()[-1]
+    check(g.at == 3 and last_["result"] == "MATCH" and last_["counts"]["crafts"] == 3 and last_["life"]["W"] == 300, f"horti: craft {slow_} answers late, click {deaf_} is missed: 3 crafts, and the hit stays "
+          f"(at {g.at}, {last_['result']}, {last_['counts']}, {txt[-200:]})")
+
+# ... the Pause button right after such a craft. The station has no stack to look at, so the item says what happened: a new roll that came meanwhile stays counted.
+# comes_: it's there when the pause is over. Else it comes after that, and the run has to go on waiting for it
+sv_front3 = m.game_in_focus
+for slow_, deaf_, comes_ in ((2, 0, True), (0, 2, True), (3, 0, True), (2, 0, False), (3, 0, False)):
+    g, sv_sleep2, cut_, front_ = LateOrDeaf("bad 1", "bad 2", "bad 3", HIT, "ruined", "ruined", item=MAP), a._sleep, [], [True]
+    g.slow, g.deaf = slow_, deaf_
+    m.game_in_focus = lambda: front_[0]
+
+    def pause_late(secs):
+        if secs == m.Slot.AGAIN and not cut_:
+            cut_.append(1)
+            front_[0] = False                # the app's window is in front then
+            a.pause_event.set()
+            m.threading.Timer(0.25, lambda: (comes_ and setattr(g, "looks", 4), front_.__setitem__(0, True), a.pause_event.clear())).start()
+        sv_sleep2(secs)
+
+    a._sleep = pause_late
+    _g, txt = horti_go(g, focus=True)
+    a._sleep, m.game_in_focus = sv_sleep2, sv_front3
+    last_ = m.history_load()[-1]
+    check(cut_ and g.at == 3 and last_["result"] == "MATCH" and last_["counts"]["crafts"] == 3 and last_["life"]["W"] == 300, f"horti: the Pause button right after craft {slow_ or deaf_} ({'late' if slow_ else 'missed'}, {comes_}): 3 crafts "
+          f"(at {g.at}, {last_['result']}, {last_['counts']}, {txt[-200:]})")
+
 # ... a pause right between the two looks, with another item put in: the first look had seen that the click did nothing
 g, sv_sleep2, cut_ = Refuses("bad 1", "bad 2", good=0), a._sleep, []
 
 
 def pause_cut(secs):
-    if secs == 0.4 and not cut_:
+    if secs == m.Slot.AGAIN and not cut_:
         cut_.append(1)
         a.pause_event.set()
         g.lifted = True                      # the player takes the item out

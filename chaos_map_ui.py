@@ -191,6 +191,7 @@ WHATS_NEW = [
         "(\"7. to maximum life\"), or ^ or $. Those tries no longer count in \"Your own results\".",
         "A regex from the item regex editor can be pasted into the stash search. Some found nothing there. Old saved ones work "
         "too: copy them again.",
+        "When the server is slow, the run waits for the new roll. Before, the next orb could land on it, even on a hit.",
         "Find is new: it finds the orbs you picked, also when their number changed. It often said \"Found 0\" before.",
         "The Craft planner's odds count exactly the tiers and rolls that your regex matches. With a number in it they were often 3 to "
         "4 times too good. All odds are estimates.",
@@ -588,11 +589,19 @@ def run_fixup(app, cfg, text, pos_terms, matches, read, use_orb, log, paused, li
             continue
         live[action] += 1
         new = read()
-        if new == text:
-            app._sleep(0.4)                   # a slow game? Look once more: a second Annulment could take a wanted mod
+        for _ in range(1 if DRY["on"] else 2 * Slot.LOOKS):
+            if new != text:
+                break
+            app._sleep(Slot.AGAIN)            # the server can answer late: a second Annulment could take a wanted mod
+            if app.pause_event.is_set():
+                paused()
+            if app.stop_event.is_set():
+                break
             new = read()
         if not new:
             return result("unread")
+        if new == text and app.stop_event.is_set():
+            return result("stop")
         if new == text:
             if not DRY["on"]:
                 live[action] -= 1             # nothing happened to the item, so no orb was used
@@ -1020,6 +1029,7 @@ class OrbHand:
         self.app, self.move, self.wait, self.on, self.orb = app, move, wait, bool(on) and not DRY["on"], None
         self.focus = focus
         self.pace, self.clicked = None, 0        # Fast mode: a wait before every click that uses an orb, and when the last one was
+        self.free = lambda: True                 # Fast mode: leaves the game's search box, before anything is copied. False: not yet
         app.hand = self                   # App._sleep calls tick(), and _on_key asks whether Shift is held
 
     def holds(self, orb):
@@ -1157,11 +1167,13 @@ def read_ready(app, read, hold, focus):
     """The text of the item or orb stack that read() copies, '' for an empty slot. It is read again after hold() when
     the run is being paused or the game isn't in front (focus: that is checked): clicking the Pause button does both,
     and a copy at that moment brings nothing, or the text selected in the other window. A copy that brings nothing is
-    tried once more: the player can be back in the game before it gives up. Halted when stopped."""
+    tried once more: the player can be back in the game before it gives up. Nothing is copied while the game's search box
+    still has the keys (OrbHand.free). Halted when stopped."""
     empty = False
     while True:
         text, away = "", bool(focus) and not game_in_focus()
-        if not away:
+        free = away or not getattr(app, "hand", None) or app.hand.free()
+        if free and not away:
             app.reading = bool(focus)                  # read() presses its copy keys only with the game in front (copy_keys)
             try:
                 text = str(read() or "")
@@ -1175,7 +1187,7 @@ def read_ready(app, read, hold, focus):
                 return text
         if app.stop_event.is_set():
             raise Halted()
-        if not away and not app.pause_event.is_set():
+        if free and not away and not app.pause_event.is_set():
             if empty:
                 return ""
             empty = True
@@ -1193,10 +1205,15 @@ class Slot:
     since it last read them. Without that an orb landed on an item nobody had checked (numbers review 2026-12-22).
     dead: per orb, the clicks of this run after which the item was still the same. They used nothing, so a run that ends
     because nothing changes any more takes them off its counts (numbers review 2026-12-23)."""
+    LOOKS, AGAIN = 5, 0.4                 # how often look() reads the item again, seconds in between: about 3 in all, 6 once an orb has worked in this run
 
     def __init__(self, app):
-        self.app, self.waits, self.text, self.at, self.before, self.orb, self.dead = app, 0, None, 0, None, None, {}
+        self.app, self.waits, self.text, self.at, self.before, self.orb, self.dead, self.looks = app, 0, None, 0, None, None, {}, self.LOOKS
         self.let_go = lambda: None        # OrbHand.drop: no key stays down while the player does something else
+        self.hold = lambda: None          # the run's own: says that it is paused, and waits
+        # the run's own: takes a click that used nothing off its count at once. True when it has seen to that. cut: the run was paused before the
+        # answer could come, and something else is there now
+        self.missed = lambda orb, cut: False
 
     def wait_front(self, say, back=lambda: None):
         """Waits until the game is in front. say() tells the player, back() takes that away again."""
@@ -1217,26 +1234,33 @@ class Slot:
             time.sleep(0.05)
         clear_pops(self.app)
 
-    def saw(self, text):
+    def saw(self, text, cut=False):
+        waits = self.waits                    # missed() can read the orb stack, and the run can be paused meanwhile
         if self.orb and text:
-            if text == self.before:
+            if text == self.before and (DRY["on"] or not self.missed(self.orb, cut)):
                 self.dead[self.orb] = self.dead.get(self.orb, 0) + 1
             self.orb = None
-        self.text, self.at = text or None, self.waits
+        self.text, self.at = text or None, waits
         return text
 
     def look(self, read):
-        """Reads the item. The same text right after an orb: the game may be answering late, so it is read once more."""
-        text = read()
-        if self.orb and text and text == self.before and not DRY["on"]:
-            waits = self.waits
-            self.app._sleep(0.4)
+        """Reads the item. The same text right after an orb: the click missed, or the server answers late. Then the new roll is still coming, and
+        the next orb would land on it, even on a hit (found 2026-12-25). So the item is read again until it changes, LOOKS times at most, and
+        twice as often once an orb has worked in this run. (Before that it's more likely that the orb can't be used on this item.)"""
+        text, late = read(), 0
+        while late < self.looks and self.orb and text and text == self.before and not DRY["on"]:
+            late, waits = late + 1, self.waits
+            self.app._sleep(self.AGAIN)
             if self.app.stop_event.is_set():
                 raise Halted()
+            if self.app.pause_event.is_set():
+                self.hold()
             again = read()
-            if self.waits != waits:           # after a pause another item can be there: the first look counts
-                self.saw(text)
+            if self.waits != waits and again != self.before:      # after a pause another item can be there: the first look counts
+                self.saw(text, True)
             text = again
+        if self.orb and text and text != self.before:
+            self.looks = 2 * self.LOOKS
         return self.saw(text)
 
     def used(self, orb=None):
@@ -1246,11 +1270,7 @@ class Slot:
 
     def rolled(self):
         """Fast mode used orbs on the item and saw it change. What is on it now isn't known until the next read."""
-        self.before = self.text = self.orb = None
-
-    def alive(self, orb):
-        """The last click that did nothing is off the run's counts already."""
-        self.dead[orb] = max(0, self.dead.get(orb, 0) - 1)
+        self.before, self.text, self.orb, self.looks = None, None, None, 2 * self.LOOKS
 
     def unused(self, orb):
         """How many clicks to take off the count of `orb`. In a dry run nothing is clicked: it shows what would be used."""
@@ -1301,29 +1321,50 @@ class FastMode:
     needs the orb in hand, and never clicks before the new roll is on the screen: an orb could land on an item that hit. read() compares the light
     with what the run read afterwards. When anything isn't clear the run goes on the normal way, one orb and one look at a time, and say() tells
     the player why."""
-    WAIT = 3.0                            # seconds a new roll may take to show up (it takes .06 to .12). Then the stack and the item are read
+    NAMES = ("From here on Fast mode uses Alterations only: ", "the app can't tell the item's own name from its modifiers",
+             "there is no room for it in the game's search box", "the game's search doesn't show which items have room for an Orb of Augmentation")
+    WAIT = 6.0                            # seconds a new roll may take to show up (it takes .06 to .12). Then the stack and the item are read
     AREA = (.385, .815, .575, .848)       # the text in the stash's search box, in heights of the game's window from its left top corner (3.30.0f)
     EMPTY = (.30, .77)                    # a spot under the stash where no item is
 
-    def __init__(self, app, hand, slot, guard, orb, item, terms, normalize, need=0, one=False, gap=0, say=lambda text, color: None):
+    def __init__(self, app, hand, slot, guard, orb, item, terms, normalize, need=0, one=False, gap=0, say=lambda text, color: None, room=None, changed=lambda: None):
+        """room: () -> the sides ("P", "S") from which an Orb of Augmentation could still bring the one wanted modifier. Items with room there light
+        up as well then. plain: that was wanted, but the game's search can't show it, so Fast mode uses Alterations only.
+        changed(): plain or off is another one now, and with it the odds."""
         self.app, self.hand, self.slot, self.guard, self.orb, self.item, self.normalize, self.gap, self.say = app, hand, slot, guard, orb, item, normalize, gap, say
         self.raws = [t.raw for t in terms]
-        self.typed, self.exact = FM.wanted(self.raws, need, one)
-        self.off, self.why, self.watch, self.waits, self.strikes, self.told, self.again = "", None, None, None, 0, False, 0
+        self.typed = self.search = FM.wanted(self.raws, need, one)[0]             # search: the regex alone
+        self.room, self.names_of, self.plain, self.changed = room, [], False, changed
+        self.off, self.why, self.watch, self.waits, self.strikes, self.told, self.again, self.doubt = "", None, None, None, 0, False, 0, None
         self.terms, self.names = terms, normalize is craft_match_text        # names: the run looks at the names of the modifiers, too
-        hand.pace = self.pace
+        self.box = None                           # the Watch while the game's search box may have the keys
+        hand.pace, hand.free = self.pace, self.free
         if not self.typed:
             self.stop(f"your regex is longer than the {FM.BOX} letters that the game's search box takes")
 
     def stop(self, why):
         """No Fast mode for the rest of this run."""
         self.off = why
+        self.changed()
         self.say(f"Fast mode is off for {'the rest of ' if self.told else ''}this run: {why}. It goes on the normal way.", ACCENT)
+
+    def doubts(self, text, why):
+        """What the search shows doesn't fit the text. The server can have answered late, so that another roll is on the item by now: the run reads it
+        again, and only when it's still the same, that is the reason."""
+        self.watch = None
+        if text == self.doubt:
+            self.stop(why)
+        self.doubt = text
 
     def alive(self):
         if self.app.stop_event.is_set():
             raise Halted()
         self.hand.tick()
+
+    def held(self):
+        """Is the run held up, or is the orb not in the hand any more?"""
+        self.alive()
+        return self.hand.hold_up() or not self.hand.holds(self.orb)
 
     def pace(self, early=0):
         """The speed limit: the last orb is at least `gap` seconds old after this. early: seconds to be back before that. True: it had to wait."""
@@ -1339,7 +1380,26 @@ class FastMode:
 
     def says(self, text):
         """What the light has to be for an item with this text."""
-        return "lit" if all(t.search(text) for t in parse_terms(self.typed, self.normalize)[0]) else "grey"
+        terms, name = parse_terms(self.search, self.normalize)[0], magic_title(text)
+        near = any(re.search(p, name, re.I) for p in self.names_of)             # one modifier, and room for the wanted one
+        return "lit" if all(t.search(text) or near and not t.neg for t in terms) else "grey"
+
+    def look_for_room(self, text):
+        """The name of the item and the patterns for it when it has room for the wanted modifier. ("", []) when there is nothing to look for."""
+        sides = "" if self.plain or not self.room else self.room()
+        if not sides:
+            return "", []
+        name, own = magic_name(text)
+        found = FM.room(own, sides)
+        if not found or FM.wanted(self.raws, also=found)[1]:
+            self.no_room(self.NAMES[2 if found else 1])
+            return "", []
+        return name, found
+
+    def no_room(self, why):
+        self.plain, self.names_of = True, []
+        self.changed()
+        self.say(self.NAMES[0] + why + ".", ACCENT)
 
     # ----- typing the searches and finding the line
     def type(self, words):
@@ -1353,6 +1413,7 @@ class FastMode:
         pyperclip.copy(words or " ")
         release_modifiers()
         ok = None if not self.hand.focus else (lambda: not self.hand.away())
+        self.box = self.watch
         done = press_keys("ctrl", "f", ok=ok)
         self.app._sleep(0.08)
         done = done and press_keys("ctrl", "a", ok=ok) and (press_keys("ctrl", "v", ok=ok) if words else self._key("delete"))
@@ -1377,7 +1438,8 @@ class FastMode:
         return FM.ink(self.watch.picture(box), box, box)
 
     def start(self, text):
-        """Types the searches and finds the line around the item, which the run just read (text) and which isn't done. True when Fast mode can go."""
+        """Types the searches and finds the line around the item, which the run just read (text) and which isn't done. With `watch` set after it Fast
+        mode can go."""
         self.hand.drop()
         self.waits, self.watch = self.slot.waits, None
         dark = search_misses(self.terms, text) if self.names else False
@@ -1395,48 +1457,74 @@ class FastMode:
             box, shots, boxes = watch.around(x, y), [], []
             if FM.blank(watch.picture(box)):          # before anything is typed: without a picture nobody knows where the typing went
                 return self.stop("the app can't see the game's screen")
+            own = FM.by_name([ln for ln in without_help(text)[2:4] if not ln.startswith("--")])
             tries = FM.control(self.raws, lambda p: bool(Term(p, self.normalize).search(text)))
-            for words in tries + [FM.NOTHING]:
+            name, self.names_of = self.look_for_room(text)
+            for words in own[:1] + tries + ([FM.name_control(name, self.names_of)] if name else []) + [FM.NOTHING]:
                 if not self.type(words):
-                    return False                      # held up: the run waits, and this starts again after it
+                    self.watch = None                 # held up: free() leaves the box, and this starts again
+                    return
                 shots.append(watch.picture(box))
                 boxes.append(self.words())
             open_ = boxes[-1] != boxes[0]
-            if not all(watch.learn_line(box, shot, shots[-1], x, y) for shot in shots[:-1]):
-                known = open_ and self._any_light(box, shots[-1], text, x, y)
+            found = watch.learn_line(box, shots[0], shots[-1], x, y) or open_ and any(
+                self.type(words) and watch.learn_line(box, watch.picture(box), shots[-1], x, y) for words in own[1:])
+            lit = found and [watch.was_lit(box, shot) for shot in shots[1:-1]]
+            if not found or not all(lit[:len(tries)]):
                 self._leave(open_)
-                return self.stop("the game's search doesn't read your regex the way this app does" if known else
-                                 "the item didn't light up in the stash search. It has to be in your stash (a normal tab, or the big slot in the middle of the Currency "
-                                 "tab), not in your inventory")
+                return self.doubts(text, "the game's search doesn't read your regex the way this app does" if found else
+                                   "the item didn't light up in the stash search. It has to be in your stash (a normal tab, or the big slot in the middle of the Currency "
+                                   "tab), not in your inventory")
+            if name and not lit[len(tries)]:
+                self.no_room(self.NAMES[3])
+            self.typed = FM.wanted(self.raws, also=self.names_of)[0] if self.names_of else self.search
             if not self.type(self.typed):
-                return False
+                self.watch = None
+                return
             if watch.light() != self.says(text):
                 self._leave(open_)
-                return self.stop("the light of the stash search doesn't fit the item")
+                return self.doubts(text, "the light of the stash search doesn't fit the item")
             self.shown = self.words()
-            if open_:
-                pyautogui.press("enter")              # leaves the box, or it would keep the keys that copy the item
-                self.app._sleep(0.05)
+            self._enter(open_)
         except LookupError as e:
             return self.stop(str(e))
         if not self.told:
             self.told = True
             most = f", at most {round(1 / self.gap)} orb{'' if self.gap == 1 else 's'} a second" if self.gap else ", with no speed limit"
-            self.say(f"Fast mode is on{most}: the app reads the item when the stash search lights it up, and once every {FM.EVERY} orbs. Leave the search box "
-                     "alone until the run is over.", GREEN)
-        return True
-
-    def _any_light(self, box, grey, text, x, y):
-        """Does the item light up with a word of its own name? Then it is in the stash, and the regex is the problem."""
-        head = without_help(text)
-        words = [w for ln in head[2:4] if not ln.startswith("--") for w in re.findall(r"[^\W\d_]{4,}", ln)]
-        return bool(words) and self.type(f'"{max(words, key=len)}"') and self.watch.learn_line(box, self.watch.picture(box), grey, x, y)
+            also = "Items with room for an Orb of Augmentation that could bring your stat light up, too. " if self.names_of else ""
+            self.say(f"Fast mode is on{most}: the app reads the item when the stash search lights it up, and once every {FM.EVERY} orbs. {also}Leave the search "
+                     "box alone until the run is over.", GREEN)
 
     def _leave(self, open_):
         """Empties the search box, or the whole stash would stay grey, and leaves it."""
-        if open_ and self.type(""):
-            pyautogui.press("enter")
-            self.app._sleep(0.05)
+        if not open_ or self.type(""):
+            self._enter(open_)
+
+    def _enter(self, open_):
+        """Leaves the search box, or it would keep the keys that copy the item. Without the box Enter would open the chat. Held up: free() does it later."""
+        if open_ and not self._key("enter"):
+            return
+        self.app._sleep(0.05)
+        self.box = None
+
+    def free(self):
+        """Right before something is copied: after a pause in the middle of the typing the search box still has the keys, and nothing could be copied.
+        Empties and leaves it. It is open when its picture changes with the words. False: the run is held up once more, so it has them still."""
+        tries = 0
+        while self.box is not None and tries < 9 and not self.hand.hold_up():
+            tries += 1
+            self.watch = self.box
+            try:
+                looks = [self.words() if self.type(words) else None for words in (FM.NOTHING, "")]
+                if None not in looks:             # else the run was held up once more
+                    self._enter(looks[0] != looks[1])
+            except LookupError:
+                self.box = None
+            finally:
+                self.watch = None
+        if tries == 9:
+            self.box = None                       # it can't be left, whatever it is: the next copy shows whether that matters
+        return self.box is None
 
     def _find_box(self):
         """Finds the item's box on the screen while the orb is in hand (it can be in another place then). The mouse leaves the item for a moment."""
@@ -1458,15 +1546,16 @@ class FastMode:
     # ----- orb after orb
     def turn(self, text, more, did):
         """The run's next orbs on an item that it read (text) and that isn't done. more(): may another orb be used? did(): one was, and the item has a new
-        roll. Returns how many; the run reads the item then. 0: it uses its next orb the normal way."""
+        roll. True: the run reads the item before anything else happens to it. False: it uses its next orb the normal way."""
         self.why = None
         if self.off:
-            return 0
+            return False
         if self.watch is None or self.waits != self.slot.waits:
-            if not self.start(text):
-                return 0
+            self.start(text)
+            self.why = "typed"                        # that took some seconds: a late answer can have changed the item meanwhile
+            return True
         if not self.hand.holds(self.orb) or not self.guard.has(self.orb) or not more():
-            return 0                                  # the first orb of a stack goes the normal way: it is picked up and held then
+            return False                              # the first orb of a stack goes the normal way: it is picked up and held then
         n = [0]
 
         def one():
@@ -1478,16 +1567,19 @@ class FastMode:
         except LookupError as e:
             self.why = ""
             self.stop(str(e))
-        return n[0]
+        return n[0] > 0 or self.why in ("late", "wait")
 
     def _orbs(self, more, did):
         """Orb after orb while the item stays grey. Returns why it stopped: "lit", "look" (time to read the item once), "stack" (it is empty), "limit",
         "wait" (the run is held up), "late" (nothing new came after the last click), or "" (the screen isn't clear)."""
         watch, hand, n = self.watch, self.hand, 0
-        if watch.window is None and not self._find_box():
-            watch.window = None
-            self.stop("the item's box can't be seen clearly")
-            return ""
+        if watch.window is None:
+            found, held = self._find_box(), self.held()
+            if held or not found:                     # held: without the orb in hand the box is in another place. It looks again after that
+                watch.window = None
+                if not held:
+                    self.stop("the item's box can't be seen clearly")
+                return "wait" if held else ""
         if self.words() != self.shown:                # somebody typed in the box: the searches are typed again before the next orb
             self.again += 1
             self.watch = None
@@ -1512,45 +1604,60 @@ class FastMode:
             if not hand.again():
                 return ""                             # Shift went up: the orb is gone
             self.guard.take(self.orb)
-            got = watch.next_roll(text, time.perf_counter, self.WAIT, self.alive)
+            got, blind = None, None
+            try:
+                try:
+                    got = watch.next_roll(text, time.perf_counter, self.WAIT, self.held)
+                except LookupError as e:
+                    blind = e
+                held = self.held()
+                if held:                              # the item's box moves when the orb leaves the hand, too: that's no new roll
+                    self.slot.hold()
+                    got = None
+                used = bool(got) or self._used()
+                while used and not got and time.perf_counter() - hand.clicked < self.WAIT:
+                    self.alive()                      # nobody saw its roll, and it can still be on its way: the item is read when it has to be there
+                    self.app._sleep(0.1)
+            except Halted:                            # the click was made, so it counts, as in the normal way
+                did()
+                raise
+            if used:
+                did()
+            if blind:
+                raise blind
             if not got:
-                if self._used():
-                    did()
-                return "late"
+                return "wait" if held else "late"
             text, light = got
             n += 1
-            did()
         return "limit"
 
     def _used(self):
-        """Nothing new came after the last click. Did it use an orb? The stack says so."""
-        left = self.guard.left[self.guard._key(self.orb)]                # what is there if it did
-        self.guard.forget()
-        try:
-            self.guard.peek(self.orb)
-        except NoOrb:
-            return left <= 0                          # that was the last one. Or the stash was closed: the run finds that out by itself
-        if self.guard.left[self.guard._key(self.orb)] <= left:
-            return True
-        self.guard.used[self.guard._key(self.orb)] -= 1
-        return False
+        """The screen doesn't say whether the last click used an orb. The stack does, as soon as the server has answered."""
+        def wait():
+            self.alive()
+            self.app._sleep(Slot.AGAIN)
+            return time.perf_counter() - self.hand.clicked < self.WAIT
+        return not self.guard.missed(self.orb, wait=wait)
 
     def read(self, text):
-        """The run read the item after turn(). Does the light tell the truth?"""
+        """The run read the item after turn(). Does the light tell the truth? True: it doesn't, so the item has to be read once more before anything
+        happens to it: a late answer can have changed it right after it was read."""
         why, self.why = self.why, None
         if why is None or self.off or self.watch is None or self.waits != self.slot.waits or not text:
-            return
+            return False
         try:
             light = self.watch.light()
         except LookupError as e:
             self.stop(str(e))
-            return
+            return True
         if light and light != self.says(text):
-            self.stop("the light of the stash search and the item's text don't agree")
-        elif not light or why in ("late", ""):
+            self.doubts(text, "the light of the stash search and the item's text don't agree")
+            return True
+        if not light or why in ("late", ""):
             self.strikes += 1
             if self.strikes >= 4:
                 self.stop("the screen or the server isn't steady enough")
+        return False
 
 
 def position_read_check(app, adv):
@@ -2003,11 +2110,12 @@ HORTI_TIPS = {
 
 EXTRA_TIPS = {
     "hold_orb": "Picks the orb up once and holds Shift, so it stays on the cursor and every further orb is one click on the item: half the clicks, and faster. Shift is let go when the run pauses, stops or ends, and when another window comes to the front. If you press Shift yourself during a run, the orb is simply picked up again. While it runs an orb is on your cursor nearly all the time, so don't click anything yourself: your click would use it. Pause first. If your stash closes as soon as a run begins, a skill in the game may be on your Shift key: give it another key, or untick this. The same tick box as on the other pages.",
-    "hold_alt": "With an Alteration in hand, Alt + click uses an Orb of Augmentation from your stash, so the run doesn't have to fetch one. If you gave that swap to another key in the game's options, untick this (the run notices it after one click and unticks it itself).",
+    "hold_alt": "With an Alteration in hand, Alt + click uses an Orb of Augmentation from your stash, so the run doesn't have to fetch one. If you gave that swap to another key in the game's options, untick this (the run notices it, too, and unticks it itself).",
     "mouse_autopause": "While a run is going, moving the mouse yourself pauses it, and it carries on by itself after the mouse has been still for 2 seconds. Lets you use the mouse for other things between steps. Move the mouse only while it is waiting: a move mid-click can still land the program's click in the wrong place. Stop (F8) and Pause still work as normal.",
     "c_smart": "When the item has one mod and the empty slot is on the side your wanted stat lives on (prefix or suffix), an Augmentation orb is used before the next Alteration. Needs Ctrl+Alt+C copy.",
     "c_smart_pair": "For a target of two or more stats (for example a prefix AND a suffix): an Augmentation orb is used only when the item shows one of your stats and the open slot is where the other lives.",
-    "c_smart_open": "For a target of a single stat: an Augmentation orb is used when the item has one mod and the open slot is the side your stat lives on (prefix or suffix).",
+    "c_smart_open": "For a target of a single stat: an Augmentation orb is used when the item has one mod and the open slot is the side your stat lives on (prefix or suffix)."
+                    + ("" if SAFE else " Fast mode does this too. There it saves about a quarter of the Alterations, but takes longer per hit: untick it for the fastest run."),
     "c_orb_check": "Before the first craft, hovers each orb you will use and reads its stack size. Stops with a message if a position is not on the right orb, and warns when a stack is smaller than your max per item.",
     "c_prep": "A Normal item gets a Transmutation orb. A Rare item is Scoured first, then Transmuted. Off = anything that isn't Magic is skipped.",
     "focus_guard": "Pauses automatically when Path of Exile is not the active window so clicks never land in another program. Untick if your game window has a different title.",
@@ -2431,7 +2539,7 @@ class Slider(tk.Canvas):
 
 
 FAST_TIP = "" if SAFE else (
-            "The game's own stash search finds the hit. The app types your regex into the search box of your stash, holds the orb with Shift, and uses orb after orb. It "
+            "The game's own stash search finds the hit. The app types your item's name and your regex into the search box of your stash, holds the orb with Shift, and uses orb after orb. It "
             f"reads the item when it lights up, and once every {FM.EVERY} orbs. The item has to be in your stash: a normal tab, or the big slot in the middle of the Currency "
             "tab. In your inventory nothing lights up. When the app can't see the light, the run goes on the normal way and tells you why. Clicking this fast is easier "
             "for GGG to notice than the normal way.")
@@ -2441,11 +2549,12 @@ SPEED_TIP = ("The most Fast mode uses in a second, the same on every page. A slo
 
 
 class FastBox(tk.Frame):
-    """Fast mode's tick, its warning, and the speed, which only shows while it's ticked. key: the page's setting; most: how many orbs a run uses."""
+    """Fast mode's tick, its warning, and the speed, which only shows while it's ticked. key: the page's setting; most: how many orbs a run uses.
+    stops(orbs): how often such a run stops for another orb; watch: the settings that change it."""
 
-    def __init__(self, parent, app, key, most, more_tip="", wide=250):
+    def __init__(self, parent, app, key, most, more_tip="", wide=250, stops=None, watch=()):
         super().__init__(parent, bg=CARD)
-        self.on, self.speed, self.most = app.vars[key], app.vars["fast_speed"], most
+        self.on, self.speed, self.most, self.stops = app.vars[key], app.vars["fast_speed"], most, stops
         tipped(self, ttk.Checkbutton, FAST_TIP + (" " + more_tip if more_tip else ""), text="Fast mode", variable=self.on).pack(anchor="w")
         tk.Label(self, text="Higher ban risk. The item has to be in your stash.", bg=CARD, fg=ACCENT, font=("Segoe UI", 9)).pack(anchor="w", padx=(24, 0))
         self.row = row = tk.Frame(self, bg=CARD)
@@ -2458,7 +2567,7 @@ class FastBox(tk.Frame):
         Slider(row, self.speed, 1, FM.NO_LIMIT, width=wide).pack(fill="x", pady=(2, 0))
         self.note = tk.Label(row, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="w")
         self.note.pack(fill="x")
-        for v in (self.on, self.speed, most):
+        for v in (self.on, self.speed, most, *watch):
             v.trace_add("write", lambda *a: self.show())
         self.show()
 
@@ -2469,7 +2578,8 @@ class FastBox(tk.Frame):
             return
         speed = max(1, _ival(self.speed, 3))
         self.word.config(text=FM.speed_words(speed))
-        self.note.config(text=FM.how_long(max(1, _ival(self.most, 1)), speed) + " (estimate)")
+        orbs = max(1, _ival(self.most, 1))
+        self.note.config(text=FM.how_long(orbs, speed, self.stops(orbs) if self.stops else 0) + " (estimate)")
         self.row.pack(fill="x", padx=(24, 0), pady=(8, 0))
 
 
@@ -2862,6 +2972,8 @@ class OrbGuard:
 
     def __init__(self, copy):
         self.copy, self.left, self.used = copy, {}, {}
+        self.last = None, 0                       # the stack of the last orb, and what is there if that one was used
+        self.waited = False                       # the run had to wait since then: the player may have moved or refilled orbs
 
     @staticmethod
     def _key(pos):
@@ -2881,6 +2993,13 @@ class OrbGuard:
         key = self._key(pos)
         self.left[key] = self.left.get(key, 1) - 1
         self.used[key] = self.used.get(key, 0) + 1
+        self.last, self.waited = (key, self.left[key]), False
+
+    def other(self, said, real):
+        """The last click used an orb of the stack at `real`, not the one from `said`."""
+        key = self._key(said)
+        self.left[key], self.used[key] = self.left.get(key, 0) + 1, self.used.get(key, 1) - 1
+        self.take(real)
 
     def peek(self, pos, want="orb", names=()):
         """The orb's name, always read (NoOrb when the cell is empty or holds the wrong orb). Not a use."""
@@ -2898,9 +3017,32 @@ class OrbGuard:
         """Orbs are left on that stack, as far as its count goes: with the last one used nothing is on the cursor any more."""
         return self.left.get(self._key(pos), 0) > 0
 
+    def missed(self, pos, sure=False, wait=lambda: False):
+        """The item is the same after a click. True when that click used no orb: the stack is read again and still has it. (It has more than that when
+        Alt + click takes its orbs from another stack, or when the player put some there in a pause. sure: such an orb never gives the same roll again,
+        so then it was a miss, too.) Else the orb was used, and gave the same roll again or the answer is late. wait(): the answer can still come, so
+        the stack is read once more after it."""
+        key, (last, left) = self._key(pos), self.last
+        if last != key:
+            return False
+        while True:
+            self.left.pop(key, None)
+            try:
+                self.peek(pos)
+            except NoOrb:
+                return left > 0                   # 0: that was the last one. Else the stash was closed: the run finds that out by itself
+            n = self.left.get(key, 0)
+            if n <= left or self.waited and n > left + 1 and not sure:
+                return False
+            if not wait():
+                break
+        self.used[key] = self.used.get(key, 1) - 1
+        return True
+
     def forget(self):
         """After a pause the player may have moved or refilled orbs: read every stack again."""
         self.left.clear()
+        self.waited = True
 
 
 def copy_spot(app, pos, move=None, settle=0.15, wait=0.6):
@@ -3501,17 +3643,36 @@ class OwnRuns:
     player put in, so that try counts as nothing. The same goes for a try the run never saw the result of, and for the last
     ones with an orb if they changed nothing: there were no orbs or no lifeforce left. An orb that rerolls the whole item never
     gives the same one twice, so there every try that changed nothing was a click that missed (a Blessed Orb gives the same roll
-    1 time in 11). won: the last try was a hit. adv: the copies name each modifier (Ctrl+Alt+C). smart: how the run uses Orbs of Augmentation
-    on this item on the way, if it does."""
+    1 time in 11). won: the last try was a hit. adv: the copies name each modifier (Ctrl+Alt+C). smart, how: how the run uses Orbs of Augmentation
+    on this item on the way, if it does (see go)."""
     REROLLS = re.compile(r"^$|Orb of Alteration|Chaos Orb|Essence of |^Reforge ")
 
     def __init__(self, slot):
-        self.slot, self.rows, self.waits, self.open, self.before, self.same, self.smart = slot, [], 0, False, None, 0, None
+        self.slot, self.rows, self.waits, self.open, self.before, self.same, self.way, self.seen = slot, [], 0, False, None, 0, {}, 0
 
     def item(self, text):
         """The item in the slot from here on."""
         self._end()
-        self.rows.append({"with": "", "item": text, "tries": 0, "hits": 0, "won": False, "adv": has_adv_text(text), **({"smart": self.smart} if self.smart else {})})
+        self.rows.append({"with": "", "item": text, "tries": 0, "hits": 0, "won": False, "adv": has_adv_text(text), **self.way})
+
+    def go(self, **way):
+        """How the run works from here on, where that changes the odds: the tries from now on get a row of their own, with the one that isn't judged
+        yet. smart: how it uses Orbs of Augmentation ({"sides", "pair", "open"}, see magic_chance), how: the words for that."""
+        self.way, open_ = way, self.open
+        if self.rows and {k: self.rows[-1].get(k) for k in way} != way:
+            self._end()
+            self.rows.append(dict(self.rows[-1], tries=int(open_), hits=0, won=False, **way))
+            self.open = open_
+
+    def back(self):
+        """The last click used no orb: it was no try."""
+        self._unknown()
+
+    def other(self, text):
+        """The item was read. Is it another one than before, put in while the run waited? No orb changes the base or the item level, so they tell; an
+        item with the same ones can't be told from a new roll, and has the same odds."""
+        waited, self.seen = self.slot.waits != self.seen, self.slot.waits
+        return bool(waited and text and self.rows and results_item(text) != results_item(self.rows[-1]["item"]))
 
     def tried(self, name=""):
         """One orb (or station craft) was used on it."""
@@ -3538,6 +3699,7 @@ class OwnRuns:
         """The item was read again: does it have the target?"""
         if self.open and self.slot.waits != self.waits:
             self.item(text)
+            self.rows[-1]["part"] = True          # the run used an orb before these that is in no row
         elif self.open:
             row, self.open = self.rows[-1], False
             row["adv"] = row["adv"] or has_adv_text(text)
@@ -3574,7 +3736,7 @@ def own_key(cfg):
 
 def results_made(row, how=""):
     """The orb and the item of a row, as the results file has them: "with Chaos Orb on Ruby Ring, item level 84"."""
-    used, item = " and ".join(x for x in (row["with"], how) if x), results_item(row["item"])
+    used, item = " and ".join(x for x in (row["with"], row.get("how", how)) if x), results_item(row["item"])
     return " ".join(x for x in (f"with {used}" if used else "", f"on {item}" if item else "") if x)
 
 
@@ -3623,7 +3785,7 @@ def luck_after(app, tab, key, rows, unit, how="", note="", earlier=(0, 0)):
     """After a run whose last try was its one hit, on one item: works out the luck card beside the window and shows it. Not for a run whose tries
     weren't all the same (a fix-up, another item in between), nor for several hits, nor in the middle of a factory run (the card could lie over
     its next click)."""
-    if (len(rows) != 1 or rows[0]["hits"] != 1 or not rows[0].get("won") or rows[0].get("mixed") or how == "the fix-up" or DRY["on"] or not app.vars["luck_card"].get()
+    if (len(rows) != 1 or rows[0]["hits"] != 1 or not rows[0].get("won") or rows[0].get("part") or how == "the fix-up" or DRY["on"] or not app.vars["luck_card"].get()
             or app._factory):
         return
 
@@ -3772,8 +3934,10 @@ class CraftTab(ttk.Frame):
         tipped(f2, ttk.Checkbutton, EXTRA_TIPS["hold_alt"], text="...and Alt + click for Augmentations",
                variable=self.vars["hold_alt"]).grid(row=7, column=0, columnspan=6, sticky="w", padx=(18, 0), pady=(2, 0))
         if not SAFE:
-            FastBox(f2, app, "fast_alt", self.vars[CRAFT_MAX_VARS["alt"]], "For Single item. When you want one stat it uses Alterations only: smart Augmentations would need "
-                    "a look at every roll. It takes more Alterations then, but much less time.").grid(row=8, column=0, columnspan=6, sticky="w", pady=(6, 0))
+            FastBox(f2, app, "fast_alt", self.vars[CRAFT_MAX_VARS["alt"]], "For Single item. Smart augment (Advanced options) counts here too: when you want one stat, an item that an "
+                    "Orb of Augmentation could finish lights up as well, and gets one. That saves about a quarter of the Alterations, but every stop takes about a second. When the Augmentations run out, or their "
+                    "\"Max per item\" is reached, the run goes on without them. For the fastest run untick \"When my one wanted stat is on the open side\" there.", stops=self._fast_stops,
+                    watch=[self.vars[k] for k in ("c_adv", "c_smart", "c_smart_open", "c_regex", "c_target_class", "c_max_aug", "c_have_aug")]).grid(row=8, column=0, columnspan=6, sticky="w", pady=(6, 0))
         r = 9
         tipped(f2, ttk.Checkbutton, EXTRA_TIPS["c_prep"], text="Prepare the item",
                variable=self.vars["c_prep"]).grid(row=r, column=0, columnspan=6, sticky="w", pady=(10, 0))
@@ -4162,6 +4326,20 @@ class CraftTab(ttk.Frame):
             self.cost_lbl.config(text=txt)
         except Exception:
             pass
+
+    def _fast_stops(self, orbs):
+        """For how many Orbs of Augmentation Fast mode stops, about, in a run of that many Alterations for one stat: one roll in four has a prefix only,
+        one in four a suffix only. When there are no more to use it goes on without."""
+        v = self.vars
+        try:
+            want = [t for t in parse_terms(v["c_regex"].get(), craft_match_text)[0] if not t.neg]
+            if len(want) != 1 or not all(v[k].get() for k in ("c_adv", "c_smart", "c_smart_open")):
+                return 0
+            have = str(v["c_have_aug"].get()).replace(",", "").strip()
+            return min(round(.25 * orbs * len(craft_term_sides(want[0], craft_side_map(v["c_target_class"].get())))), max(0, _ival(v["c_max_aug"], 0)),
+                       *([int(have)] if have.isdecimal() else []))
+        except (re.error, tk.TclError):                   # half a regex, while it is typed
+            return 0
 
     def _toggle_adv(self, keep=False):
         """Show or hide the advanced settings (Smart augment, Check my orbs)."""
@@ -4873,16 +5051,13 @@ class CraftTab(ttk.Frame):
         hand = OrbHand(app, move, wait, cfg.get("hold"), cfg.get("focus"))
         slot.let_go = hand.drop
         # Alt + click for an Augmentation. used: the last orb was one. proved: it has worked in this run
-        swap = {"on": bool(cfg.get("hold_alt")), "used": False, "proved": False}
+        # missed: how often it did nothing before that
+        swap = {"on": bool(cfg.get("hold_alt")), "used": False, "proved": False, "missed": 0}
         fast = None
 
         def pay():
-            """After an orb: is the budget spent?"""
-            if budget["chaos"] and not budget["hit"]:
-                spent, _m = run_cost(app.vars, "craft", counts)
-                if spent >= budget["chaos"]:
-                    budget["hit"] = True          # no more orbs; the item is still read and judged
-                    put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
+            """Is the budget spent? Then no more orbs are used, but the item is still read and judged."""
+            budget["hit"] = bool(budget["chaos"]) and run_cost(app.vars, "craft", counts)[0] >= budget["chaos"]
 
         def use(orb, swap_ok=True):
             wait_game()
@@ -4921,6 +5096,15 @@ class CraftTab(ttk.Frame):
                 own.tried()
             put("counts", dict(counts))
 
+        def missed(orb, cut):
+            if guard.missed(cfg["orbs"][orb], orb != "alt" and not cut):
+                count(orb, -1)
+                pay()
+                if orb == "alt" and not cut:
+                    own.back()
+            return True
+        slot.missed, slot.hold = missed, lambda: paused()
+
         def augment(before, keep=False):
             """Uses an Orb of Augmentation and returns the item after it. An Alt + click that did something else (the player
             can give that swap to another key in the game) is noticed, counted as what it was and not tried again. keep: the
@@ -4933,24 +5117,18 @@ class CraftTab(ttk.Frame):
             if after != before and kept_mods(before, after):
                 swap["proved"] = True
                 return after
+            if after == before:                         # any click can miss. Twice and never a hit: that key does nothing here
+                swap["missed"] += 1
+                if swap["proved"] or swap["missed"] < 2:
+                    return after
             swap["on"] = False
-            count("augment", -1)
             q.put(("craft", "no_alt"))
             if after != before:                         # an Alteration rerolled it
+                guard.other(cfg["orbs"]["augment"], cfg["orbs"]["alt"])
+                count("augment", -1)
                 own.judge(before, False)                # the one before it is known: it didn't have the target
                 count("alt")
-                return after
-            slot.alive("augment")                       # not counted any more
-            hand.drop()
-            use("augment")
-            return read()
-
-        def settled(orb, before, after):
-            """`after`: what was read after an orb for an item that has the target. The same text: the orb did nothing, so it
-            isn't counted."""
-            if after == before and not DRY["on"]:
-                slot.alive(orb)
-                count(orb, -1)
+                pay()
             return after
 
         def did_nothing(label, orb, text):
@@ -5006,21 +5184,19 @@ class CraftTab(ttk.Frame):
                          "items": "\n\n".join(f"[{lb}]\n{tx}" for lb, tx in matched)})
             for ln in session_lines(getattr(app, "vars", None), "craft", dict(counts), None, time.time() - started, None):
                 put("log", ln, MUTED)
-            quick, rows = bool(fast and fast.told and smart["on"]), own.done()
-            for r in rows if quick else ():
-                if r.get("smart"):
-                    r["smart"], r["mixed"] = dict(r["smart"], open=False), bool(fast.off)          # mixed: part of the run went the normal way
-            put("own", str(cfg.get("regex", "")).strip(), rows, "Alteration", "Fast mode" if quick else "smart Augmentations" if smart["on"] else "")
+            if budget["hit"]:
+                put("log", f"Budget reached: {run_cost(app.vars, 'craft', counts)[0]:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
+            rows = own.done()
+            put("own", str(cfg.get("regex", "")).strip(), rows, "Alteration", rows[-1].get("how", "") if rows else "")
             put("done", detail + (" Budget reached." if budget["hit"] and "Budget reached" not in detail else ""), label, color)
 
-        smart = {"on": False, "sides": {}}
+        # out: with Fast mode ticked the run has used the Augmentations that it may, for this "item" or for the "run", and goes on without
+        smart, pos_terms = {"on": False, "sides": {}, "out": ""}, [t for t in terms if not t.neg]
         if cfg.get("smart"):
             if not cfg.get("adv"):
                 put("log", "Smart augment needs Ctrl+Alt+C copy (to see prefix/suffix). It is off "
                            "for this run.", ACCENT)
             else:
-                pos_terms = [t for t in terms if not t.neg]
-
                 def sides_at(ilvl=None):
                     side_map = craft_side_map(cfg.get("target_class"), ilvl)
                     return {id(t): craft_term_sides(t, side_map) for t in pos_terms}
@@ -5035,14 +5211,60 @@ class CraftTab(ttk.Frame):
         def smart_wants_augment(text):
             """True when the item has one mod and the empty slot is on a side that could
             still give the target."""
-            return augment_fits(text, terms, smart["sides"], cur["slots"], cfg.get("smart_pair", True), cfg.get("smart_open", True) and not (fast and not fast.off))
+            return augment_fits(text, terms, smart["sides"], cur["slots"], cfg.get("smart_pair", True), cfg.get("smart_open", True) and not alone())
+
+        def alone():
+            """Only Alterations now, although Smart augment is on for the one wanted stat?"""
+            return bool(smart["out"] or fast and fast.plain and not fast.off)
+
+        def way():
+            """Your own results go by how the run uses Orbs of Augmentation. Without any it is the same as with Smart augment off."""
+            if smart["on"]:
+                own.go(smart={"sides": {t.raw: smart["sides"].get(id(t), ()) for t in terms}, "pair": cfg.get("smart_pair", True),
+                              "open": cfg.get("smart_open", True) and not alone()}, how="" if alone() else "smart Augmentations")
+
+        def augs_gone():
+            """No Augmentation left to use? With Fast mode ticked a run for one stat goes on without them. (The normal way stops there.)"""
+            if not fast or len(pos_terms) != 1:
+                return False
+            most, have, why = cfg["max"]["augment"], cfg.get("have", {}).get("augment", math.inf), ""
+            if cur["ic"]["augment"] >= most:
+                why = f"that was the last of the {plural(most, 'Augmentation')} that Max per item allows"
+            elif counts["augment"] >= have:
+                why = f"that was the last of the {plural(have, 'Augmentation')} under In stash" if have else "In stash says 0 Augmentations"
+            else:
+                try:
+                    guard.check(cfg["orbs"]["augment"], CRAFT_ORB_ITEM["augment"], (CRAFT_ORB_ITEM["augment"],))
+                except NoOrb as e:
+                    if e.found:
+                        raise                                   # another orb lies there: the player has to know
+                    why = "there is no Orb of Augmentation left"
+            if why:
+                smart["out"] = "item" if cur["ic"]["augment"] >= most else "run"
+                put("log", f"From here on {'this item gets' if smart['out'] == 'item' else 'the run uses'} Alterations only: {why}.", ACCENT)
+                fast.watch = None                 # the search is typed again, without the items that have room for one
+                way()
+            return bool(why)
+
+        def limits_anew(keep=()):
+            """What Max per item allows counts from here on again."""
+            cur["ic"] = {k: cur["ic"][k] if k in keep else 0 for k in CRAFT_COUNT_KEYS}
+            if smart["out"] == "item":
+                smart["out"], fast.watch = "", None
+                way()
+
+        def open_sides():
+            """The sides from which an Orb of Augmentation could bring the one wanted stat."""
+            return "" if smart["out"] else "".join(sd for sd, n in zip("PS", cur["slots"]) if n and sd in smart["sides"].get(id(pos_terms[0]), ()))
 
         prep_on = bool(cfg.get("prep")) or cfg["action"] in CRAFT_RESTART_ACTIONS
         hits = [0]
         if cfg.get("fast") and hand.on and len(cfg["slots"]) == 1 and cfg["slots"][0][2] is None:
             # with two wanted stats and smart Augmentations an item with one of them is looked at: the Augmentation can bring the other
+            # with one, an item where the Augmentation could bring it
             fast = FastMode(app, hand, slot, guard, cfg["orbs"]["alt"], cfg["slots"][0][1], terms, craft_match_text, one=smart["on"] and cfg.get("smart_pair", True),
-                            gap=cfg.get("gap", 0), say=lambda text, color: put("log", text, color))
+                            gap=cfg.get("gap", 0), say=lambda text, color: put("log", text, color),
+                            room=open_sides if smart["on"] and cfg.get("smart_open", True) and len(pos_terms) == 1 else None, changed=way)
 
         def craft_one(pos, label, cell, single):
             """Work on the item in one slot. Returns (code, detail); see CRAFT_OUTCOME."""
@@ -5065,7 +5287,7 @@ class CraftTab(ttk.Frame):
             that did nothing or None); (None, None) when there is no such item for the Exalted Orb."""
             waits = slot.waits
             use("regal")
-            rare = settled("regal", magic, read())
+            rare = read()
             if rare == magic:
                 return magic, "regal"
             if not exalt:
@@ -5074,13 +5296,13 @@ class CraftTab(ttk.Frame):
                 return None, None
             cur["hit"] = rare
             use("exalt")
-            after = settled("exalt", rare, read())
+            after = read()
             return after, "exalt" if after == rare else None
 
         def craft_item(pos, label, cell, single):
             cur["pos"], cur["cell"] = pos, cell
             hits[0] = 0
-            cur["ic"] = {k: 0 for k in CRAFT_COUNT_KEYS}
+            limits_anew()
             last, stalls, new, filed = None, 0, True, None       # filed: a hit in the list already, with a Scouring next
             try:
                 while True:
@@ -5092,16 +5314,15 @@ class CraftTab(ttk.Frame):
                     if not text:
                         return "empty", ("Clipboard empty. Is the game focused and the item under "
                                          "the Item position?" if single else "Empty slot.")
+                    if own.other(text) and not new:
+                        raise Swapped(text)
                     put("item", text)
-                    if fast:
-                        fast.read(text)
+                    if fast and fast.read(text):
+                        continue
                     stalls, last = stalls + 1 if text == last else 0, text
                     if stalls:
                         hand.drop()               # the click did nothing: pick the orb up anew
                     if stalls >= cfg["stall"]:
-                        for orb in CRAFT_COUNT_KEYS:
-                            if slot.unused(orb):
-                                count(orb, -slot.unused(orb))     # the item was still the same after these: none was used
                         return "stalled", (f"{label}: item not changing. Out of {CRAFT_ORB_LABEL[cur['orb']]} orbs or "
                                            f"clicks missing. Check your cursor.")
                     if stalls and text == filed:
@@ -5112,9 +5333,7 @@ class CraftTab(ttk.Frame):
                         new, lvl = False, re.search(r"^Item Level: (\d+)", text, re.M)
                         if smart["on"] and lvl:                  # a stat this item can't roll is no reason for an Augmentation
                             smart["sides"] = smart["at"](int(lvl.group(1)))
-                        if smart["on"]:
-                            own.smart = own.rows[-1]["smart"] = {"sides": {t.raw: smart["sides"].get(id(t), ()) for t in terms}, "pair": cfg.get("smart_pair", True),
-                                                                 "open": cfg.get("smart_open", True)}
+                        way()
                         base = slots_base(text)
                         cur["slots"] = magic_slots(base)
                         if cur["slots"] == (0, 0):
@@ -5135,12 +5354,14 @@ class CraftTab(ttk.Frame):
                                              " Tick \"Prepare the item\" to Scour/Transmute automatically."
                                              if rar in ("Normal", "Rare") else ""))
 
-                    if smart["on"] and not match_all(terms, text) and smart_wants_augment(text):
+                    if smart["on"] and not match_all(terms, text) and smart_wants_augment(text) and not augs_gone():
                         put("status", "SMART AUGMENT", ACCENT,
                             f"{label}: one mod and the open slot fits. Using an Augmentation orb.")
                         after = augment(text)
                         if not after:
                             return "empty", "Clipboard empty after the Augmentation orb."
+                        if after == text and not DRY["on"]:
+                            continue                  # the click missed: look again, and then once more
                         text = after
                         put("item", text)
 
@@ -5165,9 +5386,7 @@ class CraftTab(ttk.Frame):
                             put("status", "SCOURING", ACCENT,
                                 f"{label}: hit #{hits[0]}. Scouring, then starting over.")
                             use("scour")
-                            for k_ in cur["ic"]:
-                                if k_ != "scour":
-                                    cur["ic"][k_] = 0
+                            limits_anew(keep=("scour",))
                             filed = last = text
                             continue
                         if act in ("regal_check", "regal_exalt_check"):
@@ -5195,9 +5414,7 @@ class CraftTab(ttk.Frame):
                             put("status", "SCOURING", ACCENT,
                                 f"{label}: attempt {hits[0]} missed. Scouring, then starting over.")
                             use("scour")
-                            for k_ in cur["ic"]:
-                                if k_ != "scour":
-                                    cur["ic"][k_] = 0
+                            limits_anew(keep=("scour",))
                             last = after
                             continue
                         if act in ("regal", "regal_exalt"):
@@ -5234,7 +5451,6 @@ class CraftTab(ttk.Frame):
                                     f"{label}: target hit. Annulling until the final regex matches.")
                                 use("annul")
                                 was, after = after, read()
-                                after = settled("annul", was, after)
                                 if not after:
                                     return "empty", "Clipboard empty after the Annulment orb."
                                 put("item", after)
@@ -5272,7 +5488,6 @@ class CraftTab(ttk.Frame):
                                 else:
                                     use(act)
                                     after = read()
-                                after = settled(act, text, after)
                                 if not after:
                                     return "empty", "Clipboard empty after the follow-up orb."
                                 put("item", after)
@@ -5300,7 +5515,7 @@ class CraftTab(ttk.Frame):
                         last, stalls = text, 0
                     put("status", "ALTERING", GREEN,
                         f"{label}: Alterations used {cur['ic']['alt']} of {cfg['max']['alt']}")
-                    if fast and (fast.turn(text, more, did) or fast.why == "late"):
+                    if fast and fast.turn(text, more, did):
                         last = None               # what is on the item now is read next
                         continue
                     use("alt")
@@ -7663,6 +7878,16 @@ class HortiTab(ttk.Frame):
         def read():
             return slot.look(lambda: read_ready(app, read_once, paused, cfg.get("focus")))
 
+        def missed(_what, cut):
+            """A craft that reforges the item always changes it. cut: after a pause something else is there, so it may have worked. It stays counted."""
+            if cut or not OwnRuns.REROLLS.search(cfg.get("craft", "")):
+                return cut
+            state["n"] -= 1
+            put("crafts", state["n"], {k: a * state["n"] for k, a in cfg.get("cost", {}).items()})
+            own.back()
+            return True
+        slot.missed, slot.hold = missed, paused
+
         try:
             for s in range(cfg["countdown"], 0, -1):
                 if app.stop_event.is_set():
@@ -8042,11 +8267,14 @@ class EssenceTab(HortiTab):
         def read():
             return slot.look(lambda: read_ready(app, read_once, paused, cfg.get("focus")))
 
-        def unused():
-            """Nothing changes any more: the clicks that did nothing used nothing."""
-            for kind in ("ess", "scour"):
-                st[kind] -= slot.unused(kind)
-            put("counts", st["ess"], st["scour"])
+        def missed(kind, cut):
+            if guard.missed(cfg[kind], not cut):
+                st[kind] -= 1
+                put("counts", st["ess"], st["scour"])
+                if kind == "ess" and not cut:
+                    own.back()
+            return True
+        slot.missed, slot.hold = missed, paused
 
         def use(pos, want="orb", names=(), keep=False, kind=None):
             def ready():
@@ -8172,7 +8400,6 @@ class EssenceTab(HortiTab):
                     if after == text:
                         stalls += 1
                         if stalls >= cfg["stall"]:
-                            unused()
                             finish("STALLED", RED, "The item is not changing. Out of Scouring orbs or the "
                                                    "click is missing. Check your cursor.")
                             return
@@ -8187,7 +8414,7 @@ class EssenceTab(HortiTab):
                     return
                 put("status", "ROLLING" if chaos else "ESSENCING", GREEN,
                     f"{(st['orb_name'] or 'Orb') if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
-                quick = bool(fast and (fast.turn(text, more, did) or fast.why == "late"))
+                quick = bool(fast and fast.turn(text, more, did))
                 try:
                     if quick:
                         text = None               # what is on the item now is read next
@@ -8205,8 +8432,12 @@ class EssenceTab(HortiTab):
                     own.tried(st["name"])
                     put("counts", st["ess"], st["scour"])
                 new = read()
-                if fast:
-                    fast.read(new)
+                if fast and fast.read(new):
+                    new = read()
+                if own.other(new):
+                    put("log", SWAPPED_LOG, ACCENT)
+                    text, fresh, stalls = new, True, 0
+                    continue
                 if not new:
                     finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read after the essence.")
                     return
@@ -8255,7 +8486,6 @@ class EssenceTab(HortiTab):
                     stalls += 1
                     hand.drop()                       # the click did nothing: pick the orb up anew
                     if stalls >= cfg["stall"]:
-                        unused()
                         orb = st["orb_name"] or "orb"
                         finish("STALLED", RED, (f"The {orb} did nothing. Out of {orb_plural(orb)}, the item is not "
                                                 "Rare, or a missed click.") if chaos else
@@ -13296,13 +13526,15 @@ class App(tk.Tk):
         def unused(n):
             """Clicks that turned out to use no orb come off the count."""
             nonlocal total
-            if not DRY["on"]:
+            if n and not DRY["on"]:
                 total -= n
                 q.put(("rolls", total, cfg["max_rolls"]))
+            return True
+        slot.missed, slot.hold = lambda _orb, cut: unused(int(guard.missed(cfg["chaos"], not cut))), wait_if_paused
 
         def roll_map(pos, cap, label):
             nonlocal total
-            last, stalls, used = None, 0, 0
+            last, stalls, base, begun = None, 0, total, False      # base: the count when this map came. What came after that went on this map
             recent, rolled = [], None         # rolled: the text about to be read is an orb's result (waits so far)
             while True:
                 wait_if_paused()
@@ -13314,11 +13546,11 @@ class App(tk.Tk):
                 if text and rolled == slot.waits and not DRY["on"]:    # after a wait it can be a map of the player's
                     sample_add(text)
                 rolled = None
-                if used > 0 and not text:
+                if begun and not text:
                     # We were rolling this map and now the slot is empty: the map has been picked up,
                     # which happens when the chaos orb stack runs out and the left click grabs the map.
                     return "lost", None
-                if used == 0 and text and prev["text"] == text and prev["pos"] != pos:
+                if not begun and text and prev["text"] == text and prev["pos"] != pos:
                     # Identical to the previous slot's item: most likely a stale copy.
                     dbg(f"{label}: text identical to previous slot {prev['pos']}, re-reading")
                     self._sleep(0.35)
@@ -13330,8 +13562,8 @@ class App(tk.Tk):
                     prev["text"], prev["pos"] = text, pos
                 if not text:
                     return "empty", None
-                if fast:
-                    fast.read(text)
+                if fast and fast.read(text):
+                    continue
                 q.put(("item", text))
                 if is_gear(text):
                     return "notmap", text              # never spend an orb on gear left in a map slot
@@ -13345,33 +13577,32 @@ class App(tk.Tk):
                     return "limit", text
                 if 0 < self.dry_limit <= total - last_hit:
                     return "dry", text
-                if used >= cap:
+                if total - base >= cap:
                     return "gaveup", text
                 stalls = stalls + 1 if text == last else 0
                 last = text
                 if stalls:
                     hand.drop()                            # the click did nothing: pick the orb up anew
                 if stalls >= cfg["stall"]:
-                    unused(slot.unused("chaos"))           # nothing changed, so no orb was used
                     return "stall", text
                 recent.append(text)
-                if used >= 6 and len(recent) >= 6 and len(set(recent[-6:])) <= 2:
-                    # Two maps trading places on every click: the cursor is holding a map and swapping it.
-                    two, n = set(recent[-6:]), 0
+                if len(recent) >= 7 and len(set(recent[-7:])) == 2 and all(x != y for x, y in zip(recent[-7:], recent[-6:])):
+                    # Two maps trading places on every one of six clicks: the cursor is holding a map and swapping it.
+                    two, n = set(recent[-7:]), 0
                     while n + 1 < len(recent) and recent[-n - 2] in two:
                         n += 1
                     swaps = sum(x != y for x, y in zip(recent[-n - 1:], recent[-n:]))
-                    unused(swaps + slot.unused("chaos"))
+                    unused(swaps)
                     return "stall", text
                 if fast:
                     def more():
-                        return used < cap and total < cfg["max_rolls"] and not 0 < self.dry_limit <= total - last_hit
+                        return total - base < cap and total < cfg["max_rolls"] and not 0 < self.dry_limit <= total - last_hit
 
                     def did():
-                        nonlocal used, total
-                        used, total = used + 1, total + 1
+                        nonlocal begun, total
+                        begun, total = True, total + 1
                         q.put(("rolls", total, cfg["max_rolls"]))
-                    if fast.turn(text, more, did) or fast.why == "late":
+                    if fast.turn(text, more, did):
                         last, stalls, recent = None, 0, []             # what is on the map now is read next. It's no sample: only some rolls are read
                         continue
                 try:
@@ -13380,12 +13611,12 @@ class App(tk.Tk):
                     if not e.text:
                         return "empty", None
                     q.put(("log", f"{label}: {SWAPPED_LOG}", ACCENT))
-                    last, stalls, used, recent = None, 0, 0, []
+                    last, stalls, base, begun, recent = None, 0, total, False, []
                     continue
                 except NoOrb as e:
                     noorb["err"] = e
                     return "noorb", text
-                used += 1
+                begun = True
                 total += 1
                 rolled = slot.waits
                 if not DRY["on"]:
@@ -18167,6 +18398,28 @@ def craft_item_sides(text):
             elif "Suffix Modifier" in t:
                 out.append("S")
     return out
+
+
+def magic_title(text):
+    """The name of a copied magic item as the game writes it, "Virile Ruby Ring of the Yeti". "" for any other item."""
+    head = [ln.strip() for ln in without_help(text)[:5]]
+    at = head.index("Rarity: Magic") + 1 if "Rarity: Magic" in head else len(head)
+    return head[at] if at < len(head) and not head[at].startswith("--") else ""
+
+
+def magic_name(text):
+    """(a magic item's name, its name without the modifiers): "Virile Ruby Ring of the Yeti", "Ruby Ring". ("", "") when the copy doesn't say which part
+    is which (only Ctrl+Alt+C names the modifiers)."""
+    name = own = magic_title(text)
+    found = re.findall(r'^\s*\{[^}\n]*\b(Prefix|Suffix) Modifier "([^"]+)"', str(text or ""), re.M)
+    for side, word in found:
+        if side == "Prefix" and own.lower().startswith(word.lower() + " "):
+            own = own[len(word) + 1:]
+        elif side == "Suffix" and own.lower().endswith(" " + word.lower()):
+            own = own[:-len(word) - 1]
+        else:
+            return "", ""
+    return (name, own.strip()) if found and own.strip() else ("", "")
 
 
 def craft_side_map(cls=None, ilvl=None):
@@ -27745,11 +27998,6 @@ class CraftOddsWindow(tk.Toplevel):
             want = [r for r in rows if states.get(craft_row_key(r)) == "want"]
             fin = [r for r in want if craft_row_key(r) in fk]
             res = craft_calc(rows, alt_states, ntiers, mode, ilvl, sub, fin)
-            # Fast mode uses Alterations only when one stat is wanted: the numbers are for what a run does
-            quick = "s_alts" in res and "alts" in res and not SAFE and bool(ed.app.vars["fast_alt"].get()) and ed.app.vars["c_mode"].get() != "inventory" and (
-                mode != "all" or len(want) - len(fin) < 2)
-            if quick:
-                res = {k: v for k, v in res.items() if not k.startswith("s_")}
         except Exception as e:
             self.big.config(text="")
             self.note.config(text=f"Could not work this out: {e}")
@@ -27812,8 +28060,6 @@ class CraftOddsWindow(tk.Toplevel):
                          + ("can't have modifiers." if ed.cls == "Amulets" else "takes only prefixes or only suffixes."))
         if mode == "all" and len(want) > 1:
             notes.append("AND needs one prefix and one suffix on the same item, which is why it is much rarer.")
-        if quick:
-            notes.append("Fast mode is ticked: with one wanted stat it uses Alterations only, so Smart augment isn't in these numbers.")
         self.note.config(text=" ".join(notes), foreground=MUTED)
 
 

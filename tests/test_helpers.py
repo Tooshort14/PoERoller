@@ -146,7 +146,7 @@ check([m.SIDE_ROWS[0]] == [(4, 1, (10, 2))] and all(sum((2 * a_[0], 2 * a_[1], *
 smart_, sv_own = {"sides": {"x": ("P",)}, "pair": True, "open": True}, own
 own = m.OwnRuns(Slot_)
 own.item(RING)
-own.smart = smart_
+own.go(smart=smart_, how="smart Augmentations")
 own.tried("Orb of Alteration")
 Slot_.waits += 1                                    # paused right after the first orb
 own.judge(RING + "two", False)
@@ -154,6 +154,26 @@ rolled_("Orb of Alteration", True)
 own.item(RING.replace("84", "60"))                  # the next item
 rolled_("Orb of Alteration", False)
 check([(r["tries"], r.get("smart")) for r in own.done()] == [(1, smart_), (1, smart_)], f"own results: every row knows about smart Augmentations ({own.done()})")
+check(own.done()[0].get("part") and not own.done()[1].get("part"), f"own results: the first orb went into a pause, so the row isn't the whole run and gets no luck card ({own.done()})")
+# ... and when the run goes on without them in the middle, the two ways are kept apart, because the odds are others: a try that isn't judged at that moment goes on in the new one
+own, alone_ = m.OwnRuns(Slot_), dict(smart_, open=False)
+own.item(RING)
+own.go(smart=smart_, how="smart Augmentations")
+rolled_("Orb of Alteration", False)
+rolled_("Orb of Alteration", False)
+own.tried("Orb of Alteration")
+own.back()                                          # a missed click: it was no try
+Slot_.before = f"{RING}roll {rolled_.n}"
+own.tried("Orb of Alteration")
+own.go(smart=alone_, how="")
+rolled_.n += 1
+own.judge(f"{RING}roll {rolled_.n}", False)
+own.go(smart=alone_, how="")                        # the same as before: no new row
+rolled_("Orb of Alteration", True)
+rows_ = own.done()
+check([(r["tries"], r["hits"], r["won"], r["smart"], m.results_made(r)) for r in rows_] == [
+    (2, 0, False, smart_, "with Orb of Alteration and smart Augmentations on Coral Ring, item level 84"), (2, 1, True, alone_, "with Orb of Alteration on Coral Ring, item level 84")],
+      f"own results: another way in the middle of a run ({rows_})")
 own = sv_own
 lines_ = m.results_note("essence", '"life"|at least 1', own.rows + [dict(own.rows[0])], "orb", "the fix-up")
 check(len(lines_) == 4 and lines_[0].startswith(f"Your own results for this target with Orb of Alteration and the fix-up on {item_}: 2 in 8 orbs")

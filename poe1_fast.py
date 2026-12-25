@@ -6,8 +6,10 @@ doesn't has neither (seen in PoE1 3.30.0f, 24 Dec 2026; in the inventory nothing
 after orb on the item and only looks at the screen. It copies the item when the line lights up, and once every EVERY orbs. The way comes from the
 PoE2 app, where it was measured in the game the same night.
 
-- wanted(), control(): what is typed. The control has the same patterns, each turned around where the item doesn't have it, so the item has to light
-  up with it: then the game understands every part of the regex, and the line shows itself.
+- by_name(): what is typed first, the item's own name: then the line shows itself.
+- wanted(), control(): the search of the run. The control has the same patterns, each turned around where the item doesn't have it, so the item has to
+  light up with it: then the game understands every part of the regex.
+- room(), name_control(): the same for a magic item with one modifier, where an Orb of Augmentation could bring the wanted one. Its name shows it.
 - Line: the points of that line, lit or grey. Watch: what one run knows, the line and the item's box, and next_roll(), which waits for a new roll.
 - screen(): fast pictures of small parts of the screen (Windows).
 
@@ -15,6 +17,7 @@ Pictures are bytes, 4 a point: blue, green, red, nothing. Whatever isn't sure is
 """
 import itertools
 import math
+import re
 
 BOX = 250                     # letters the game's search box takes
 NOTHING = '"zzqzz"'           # a search that no item matches
@@ -27,6 +30,7 @@ _HIGH, _LOW = bytes(1 if i >= 150 else 0 for i in range(256)), bytes(1 if i <= 1
 # ---------------------------------------------------------------- the speed the player picked
 NO_LIMIT = 7                  # the slider's last place. Before it: that many orbs a second at most
 ORB, READ = .13, .6           # seconds: an orb as fast as the game answers (measured in PoE2), reading the item (about)
+STOP = 1.3                    # seconds: reading an item with room, an Orb of Augmentation, reading it again (about; with the usual waits, in the tests' game)
 
 
 def gap(speed):
@@ -38,9 +42,9 @@ def speed_words(speed):
     return "No limit" if speed >= NO_LIMIT else "1 orb a second" if speed <= 1 else f"{speed} orbs a second"
 
 
-def how_long(orbs, speed):
-    """What that many orbs take: an estimate, for a game that answers quickly."""
-    t = orbs * max(gap(speed), ORB) + orbs // EVERY * READ
+def how_long(orbs, speed, stops=0):
+    """What that many orbs take: an estimate, for a game that answers quickly. stops: how many Orbs of Augmentation go in between."""
+    t = orbs * max(gap(speed), ORB) + stops * STOP + (0 if stops else orbs // EVERY * READ)
     half = round(t / 1800) / 2
     return f"{orbs:,} orb{'' if orbs == 1 else 's'} in " + (
         "a few seconds" if t < 8 else f"about {round(t / 10) * 10} seconds" if t < 90 else f"about {t / 60:.0f} minutes" if t < 3600 else
@@ -57,9 +61,10 @@ def at_least(words, need):
     return ["|".join(g) for g in itertools.combinations(words, len(words) - need + 1)]
 
 
-def wanted(raws, need=0, one=False):
+def wanted(raws, need=0, one=False, also=()):
     """(search, exact) for a run's terms, or ("", False) when they don't fit in the box. raws: the regex's quoted parts, "!..." for what must not be
-    there. need: that many of the wanted ones are enough (0: all). one: the run looks closer at an item with any one of them.
+    there. need: that many of the wanted ones are enough (0: all). one: the run looks closer at an item with any one of them. also: patterns of
+    items to look closer at when one thing is wanted (see room); left out when they don't fit.
     The search is true for every item that is done. exact: only for those; otherwise some light up that aren't, and those are read and go on."""
     raws = [r.replace("(?m)", "") for r in raws]
     yes, no = [r for r in raws if not r.startswith("!")], [r for r in raws if r.startswith("!")]
@@ -70,12 +75,20 @@ def wanted(raws, need=0, one=False):
         tries = [(at_least(yes, need) + no, True)] if math.comb(len(yes), need - 1) <= 20 else []
         tries += [(["|".join(yes)] + no, False), (["|".join(yes)], False)]
     else:
-        tries = [(yes + no, True)]
+        tries = [(["|".join(yes + list(also))] + no, False)] if also and len(yes) == 1 else []
+        tries += [(yes + no, True)]
     for parts, exact in tries:
         text = _quoted(parts)
         if parts and len(text) <= BOX:
             return text, exact
     return "", False
+
+
+def by_name(lines):
+    """Searches that light up the item with these lines of name, the best one first: the whole first line, then the longest word."""
+    lines = [re.sub(r"<<[^<>]*>>", "", ln).strip() for ln in lines]                # some languages have marks like <<set:MS>> in a copied name
+    words = re.findall(r"[^\W\d_]{4,}", " ".join(lines))
+    return [_quoted([w]) for w in dict.fromkeys((re.sub(r"[^\w '-]", ".", lines[0])[:200] if lines else "", max(words, key=len, default=""))) if w]
 
 
 def control(raws, has):
@@ -92,6 +105,28 @@ def control(raws, has):
     return out
 
 
+def _plain(name):
+    """A name as a part of a pattern: a letter that could mean something else, or that the game may write another way, is any letter."""
+    return re.sub(r"[^a-z0-9 '-]", ".", name.strip().lower())
+
+
+def room(name, sides):
+    """Patterns for a magic item with one modifier that has room for another on one of these sides ("P" prefix, "S" suffix). name: what the item is
+    called without modifiers. The game writes "Virile Ruby Ring of the Yeti": without a prefix the line starts with the item's own name, without a
+    suffix it ends with it. Every suffix starts with "of", and no prefix has that word (all tiers in the game data, 3.30). Players use the same
+    search to see where an Orb of Augmentation fits; ^ and $ are the ends of a line for the game (tried in 3.30.0f, 24 Dec 2026)."""
+    name = _plain(name)
+    return [p for side, p in (("P", f"^{name} of"), ("S", f". {name}$")) if name and side in sides]
+
+
+def name_control(name, patterns):
+    """The control for room()'s patterns: a search that the item with this name matches now, if the game reads names the way they need."""
+    name = _plain(name)
+    parts = [p if re.search(p, name) else "!" + p for p in patterns]
+    ends = [("^" + name.split()[0]) if p.startswith("^") else name.split()[-1] + "$" for p in patterns]
+    return _quoted(parts + ends)
+
+
 # ---------------------------------------------------------------- the line
 def _marks(lit, grey):
     """1 for each point that is bright with the light on and dark without."""
@@ -99,39 +134,36 @@ def _marks(lit, grey):
     return both.to_bytes(len(lit) // 4, "little")
 
 
-def _run(line, at):
-    """(first, last) of the marked stretch of this row or column that holds `at`; gaps under GAP points don't end it."""
-    none = b"\0" * GAP
-    a, b = line.rfind(none, 0, at + 1), line.find(none, at)
-    first, last = (a + GAP if a >= 0 else 0), (b - 1 if b >= 0 else len(line) - 1)
-    while first < last and not line[first]:
-        first += 1
-    while last > first and not line[last]:
-        last -= 1
-    return first, last
-
-
 def frame_around(lit, grey, w, h, cx, cy, least=20):
-    """[left, top, right, bottom] of the smallest closed line around a spot that is there in one picture and not in the other, or None."""
+    """[left, top, right, bottom] of the smallest closed line around a spot that is there in one picture and not in the other, or None. In a full tab the
+    lines of the other items are right beside it: taken for one with them, a hit wouldn't show (found 2026-12-25, in the tests' game)."""
     d = _marks(lit, grey)
-    col, row = (lambda x: d[x::w]), (lambda y: d[y * w:(y + 1) * w])
-    for x1 in range(cx - 1, -1, -1):
-        c = col(x1)
-        if not any(c[max(0, cy - GAP):cy + GAP]):
+    row, col = (lambda y: d[y * w:(y + 1) * w]), (lambda x: d[x::w])
+
+    def near(line, places, at):
+        """The rows (columns) with enough points beside the spot, the nearest first."""
+        a, b = max(0, at - 2 * least), at + 2 * least
+        return {i: line(i) for i in places if sum(line(i)[a:b]) >= least}
+
+    def side(c, a, b):
+        """Is this stretch one side of it? Something small can lie over the line, a corner too, but it goes all the way."""
+        return sum(c[a:b + 1]) >= .7 * (b + 1 - a) and any(c[a + 1:a + 2 * GAP]) and any(c[max(0, b - 2 * GAP + 1):b])
+    up, down = near(row, range(cy - 1, -1, -1), cx), near(row, range(cy + 1, h), cx)
+    left, right = near(col, range(cx - 1, -1, -1), cy), near(col, range(cx + 1, w), cy)
+    size, best = math.inf, None
+    for x1, x2 in sorted(itertools.product(left, right), key=lambda p: p[1] - p[0]):
+        if x2 - x1 < least:
             continue
-        y1, y2 = _run(c, cy)
-        if y2 - y1 < least or not y1 <= cy <= y2:
-            continue
-        top = row(y1)
-        if not top[x1]:
-            continue
-        x2 = _run(top, x1)[1]
-        if x2 <= cx or x2 - x1 < least:
-            continue
-        all_ = top[x1:x2 + 1] + row(y2)[x1:x2 + 1] + c[y1:y2 + 1] + col(x2)[y1:y2 + 1]
-        if sum(all_) >= .85 * len(all_):
-            return x1, y1, x2, y2
-    return None
+        if (x2 - x1) * least >= size:
+            break
+        tops, bottoms = ([y for y, r in rows.items() if side(r, x1, x2)][:3] for rows in (up, down))
+        for y1, y2 in itertools.product(tops, bottoms):
+            if y2 - y1 < least or (x2 - x1) * (y2 - y1) >= size or not side(left[x1], y1, y2) or not side(right[x2], y1, y2):
+                continue
+            all_ = up[y1][x1:x2 + 1] + down[y2][x1:x2 + 1] + left[x1][y1:y2 + 1] + right[x2][y1:y2 + 1]
+            if sum(all_) >= .85 * len(all_):
+                size, best = (x2 - x1) * (y2 - y1), (x1, y1, x2, y2)
+    return best
 
 
 def edge(box, w, step=3):
@@ -265,6 +297,10 @@ class Watch:
         self.line = Line(edge((0, 0, c[2] - c[0] - 1, c[3] - c[1] - 1), c[2] - c[0]), a, b)
         return self.line.read(a) == "lit" and self.line.read(b) == "grey"
 
+    def was_lit(self, box, picture):
+        """Did the line shine in an earlier picture of this part of the screen?"""
+        return self.line.read(cut(picture, box, self.cell_box)) == "lit"
+
     def light(self):
         return self.line.read(self.picture(self.cell_box))
 
@@ -300,13 +336,14 @@ class Watch:
         """Is the item's box on the screen?"""
         return _bits(self.bare ^ text) > .3 * self.full
 
-    def next_roll(self, before, clock, limit, alive):
+    def next_roll(self, before, clock, limit, cut):
         """Waits for the roll after a click. (text, light), or None when nothing new came in `limit` seconds: the game missed the click, the server
-        is slow, or the same roll came again. A new roll counts when the box vanished for a moment or its text is another one, and then two looks in
-        a row are the same and the light is clear."""
+        is slow, or the same roll came again. None at once when cut() is true: the run is held up. A new roll counts when the box vanished for a
+        moment or its text is another one, and then two looks in a row are the same and the light is clear."""
         end, last, gone = clock() + limit, None, False
         while True:
-            alive()
+            if cut():
+                return None
             text, light = self.look()
             here = self.there(text)
             gone = gone or not here
