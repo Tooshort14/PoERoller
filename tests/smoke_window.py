@@ -126,6 +126,17 @@ def look_over(win, box, where):
                 check(False, (f"{SCALE[0]:.0%}", where, "not there: no room in its row", w.winfo_class(), text[:60]))
 
 
+def holes(page):
+    """The largest empty stretch between a card and the next one under it."""
+    cards = [w for w in all_of(page) if isinstance(w, m.RoundCard) and w.winfo_ismapped()]
+    most = 0
+    for a in cards:
+        end, x = a.winfo_rooty() + a.winfo_height(), a.winfo_rootx()
+        under = [b.winfo_rooty() - end for b in cards if b.master is a.master and b.winfo_rooty() >= end and b.winfo_rootx() < x + a.winfo_width() and x < b.winfo_rootx() + b.winfo_width()]
+        most = max([most] + ([min(under)] if under else []))
+    return most
+
+
 for SCALE[0] in SCALES:
     app = m.App()
     app._save_config = lambda *a, **k: None
@@ -145,6 +156,8 @@ for SCALE[0] in SCALES:
             app.tabs.select(tid)
             wait(app, 150)
             look_over(app, app.nametowidget(tid), f"{page} in a window of {size.split('+')[0]}")
+            hole = holes(app.nametowidget(tid))                 # a row of text or buttons fits in between, nothing larger
+            check(hole <= 100 * SCALE[0], (f"{SCALE[0]:.0%}", page, "a hole between two cards", hole))
     app.geometry(normal)
     # the separate windows: on the screen, whole, and not on top of each other
     luck = {"headline": "Hit in 312 Alteration Orbs", "title": "Alteration crafting: +1 to Level of all Fire Skill Gems", "good": True,

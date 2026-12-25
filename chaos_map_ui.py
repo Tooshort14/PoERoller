@@ -11418,6 +11418,8 @@ class App(tk.Tk):
             self.copied_said = tk.Label(f3, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=grown(760))
             self.copied_said.grid(row=9, column=0, columnspan=6, sticky="w", pady=(8, 0))
             helper_card(self, right, "map").grid(row=5, column=0, sticky="ew", pady=(0, 12))
+            right.rowconfigure(3, weight=0)                      # the log isn't there: free room goes under the cards, not between them
+            right.rowconfigure(6, weight=1)
 
         # crafting tab (built last: it uses the inventory grid size set up above)
         self._sec = "craft"
