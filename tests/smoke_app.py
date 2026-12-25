@@ -929,6 +929,36 @@ a.trade = sv_site
 # copies the item before: Physical to Lightning showed Ancestral Call's price (live 2026-12-22)
 class Pop_:
     def destroy(self): events_.append("closed")
+# copying an item on every keyboard (found in the PoE2 app, 2026-12-23): with a Russian or Greek one Windows has no key that prints "c", and pyautogui
+# pressed Alt, Ctrl and Shift instead. The game goes by the key itself, which has the capital letter's number everywhere
+latin_ = {c_: ord(c_.upper()) for c_ in "abcdefghijklmnopqrstuvwxyz"}
+russian_ = dict({c_: -1 for c_ in latin_}, enter=13, ctrl=17)
+check(sorted(m.fill_letters(russian_)) == sorted(latin_) and russian_ == dict(latin_, enter=13, ctrl=17), f"letters without a key get their own ({russian_})")
+check(m.fill_letters(dict(latin_)) == [] and m.fill_letters(None) == [], "a Latin keyboard stays as it is")
+# another program can have Ctrl+Alt+C for all of Windows: the game never gets it. PoE1's Ctrl+C leaves out the modifiers' names, and a run would roll past
+# a hit; with Shift as well the game gives the whole text
+keys_seen_, sv_down, sv_taken, sv_shift = [], pg.keyDown, m.keys_taken, m.shift_down
+pg.keyDown = lambda k: keys_seen_.append(k)
+for taken_, held_, adv_, want_ in (((), False, True, ["ctrl", "alt", "c"]), ((False,), False, True, ["ctrl", "shift", "alt", "c"]), ((False,), True, True, ["ctrl", "alt", "c"]),
+                                   ((False, True), False, True, ["ctrl", "alt", "c"]), ((False,), False, False, ["ctrl", "c"])):
+    m.keys_taken, m.shift_down = lambda shift: shift in taken_, lambda: held_
+    keys_seen_.clear()
+    m.press_copy(adv_)
+    check(keys_seen_ == want_, f"copy keys, taken {taken_}, Shift held {held_}, names wanted {adv_}: {keys_seen_}")
+    check(bool(m.COPY_HINT[0]) == (taken_ == (False, True)), f"... and the app says when none is left ({taken_}, {m.COPY_HINT[0]!r})")
+m.keys_taken, m.shift_down = lambda shift: shift, lambda: True
+m.press_copy(True)
+check("Another program" in m.COPY_HINT[0], "with the orb in hand the app can't add Shift, it is down already: it says why nothing is read")
+m.press_copy(False)
+check(m.COPY_HINT[0] == "", "Ctrl+C is not in the way of that")
+pg.keyDown, m.keys_taken, m.shift_down = sv_down, sv_taken, sv_shift
+asked_keys_ = []
+class User32_:
+    def RegisterHotKey(self, _w, _id, mods, vk): asked_keys_.append((mods, vk)); return 0 if mods == 3 else 1
+    def UnregisterHotKey(self, _w, _id): asked_keys_.append("back"); return 1
+check(m.keys_taken(False, User32_(), lambda: 1409) is True and m.keys_taken(True, User32_(), lambda: 0) is False, "Windows says who has the keys")
+check(asked_keys_ == [(3, 0x43), (7, 0x43), "back"], f"... and gets them back at once ({asked_keys_})")
+check(m.keys_taken(False, User32_(), lambda: 5) is False, "any other error doesn't mean that they are taken")
 events_, sv_keys, sv_copy = [], m.press_copy, pc.copy
 m.press_copy = lambda adv, ok=None: (events_.append("copied"), clip.update(text=FLAME_))
 a.overlay.pops = [Pop_()]

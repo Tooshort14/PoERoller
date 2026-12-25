@@ -851,10 +851,51 @@ def mask_alt():
 OWN_COPY = [0.0]          # when the app last copied an item itself: that one isn't loaded as an item you copied
 
 
+def fill_letters(mapping):
+    """Gives the letters a key in pyautogui's list (changed in place); returns those that had none. pyautogui asks Windows at the start
+    which key prints "c". With a Russian, Greek or Hebrew keyboard none does: it pressed Alt, Ctrl and Shift instead, and no item was
+    ever copied. The game goes by the key itself, whose number is the capital letter's on every keyboard."""
+    none = [c for c in "abcdefghijklmnopqrstuvwxyz" if (mapping or {}).get(c) is not None and mapping[c] & 0xFF == 0xFF]
+    for c in none:
+        mapping[c] = ord(c.upper())
+    return none
+
+
+if not SAFE:
+    fill_letters(getattr(getattr(pyautogui, "platformModule", None), "keyboardMapping", None))
+
+
+def keys_taken(shift, user32=None, error=None):
+    """Has another program taken Ctrl+Alt+C (shift: Ctrl+Shift+Alt+C) for all of Windows? Then the game never gets it. Nothing is
+    pressed: Windows is asked for the keys, says no when somebody has them, and gets them back at once."""
+    try:
+        if user32 is None:
+            user32, error = ctypes.WinDLL("user32", use_last_error=True), ctypes.get_last_error
+        if user32.RegisterHotKey(None, 0x5EA1 + shift, 7 if shift else 3, 0x43):
+            user32.UnregisterHotKey(None, 0x5EA1 + shift)
+            return False
+        return error() == 1409              # "already registered"
+    except Exception:
+        return False
+
+
 def press_copy(adv, ok=None):
-    """Ctrl+C, or Ctrl+Alt+C when adv, held one key after another (see press_keys)."""
-    OWN_COPY[0] = time.time()
-    return press_keys(*(("ctrl", "alt", "c") if adv else ("ctrl", "c")), ok=ok)
+    """Ctrl+C, or Ctrl+Alt+C when adv, held one key after another (see press_keys). When another program has taken Ctrl+Alt+C, Shift
+    goes with it: the game gives the same text then. Plain Ctrl+C has no names of modifiers in PoE1: a run would roll past a hit."""
+    OWN_COPY[0], COPY_HINT[0] = time.time(), ""
+    keys = ("ctrl", "alt", "c") if adv else ("ctrl", "c")
+    if adv:
+        held = shift_down()                     # the orb in hand
+        if keys_taken(held):
+            if held or keys_taken(True):
+                COPY_HINT[0] = ("Another program has taken Ctrl+Alt+C for itself (a shortcut in its settings), so the game never gets it: "
+                                "change it there or close that program.")
+            else:
+                keys = ("ctrl", "shift", "alt", "c")
+    return press_keys(*keys, ok=ok)
+
+
+COPY_HINT = [""]          # why the last copy can't have worked: other programs have its keys. Shown when an item can't be read
 
 
 def copy_keys(app, adv):
@@ -4105,7 +4146,7 @@ class CraftTab(ttk.Frame):
         elif kind == "testread":
             _, text, terms, raw = msg
             if not text.strip():
-                self._log("Nothing copied. Is the game focused and the item under the Item position?", RED)
+                self._log(COPY_HINT[0] or "Nothing copied. Is the game focused and the item under the Item position?", RED)
                 return
             self._set_item(text)
             if bool(self.vars["c_adv"].get()):
@@ -4126,7 +4167,7 @@ class CraftTab(ttk.Frame):
             self.stop_btn.config(state="disabled")
         elif kind == "done":
             self.app.batch_end = (msg[2] == "DONE", msg[1])
-            hint = CRAFT_WHY.get(msg[2], "")
+            hint = msg[2] == "EMPTY" and COPY_HINT[0] or CRAFT_WHY.get(msg[2], "")
             self._set_status(msg[2], msg[3], msg[1] + (("\n" + hint) if hint else ""))
             self._log(msg[1], msg[3])
             log_own_results(self, "alt")
@@ -4639,7 +4680,7 @@ class CraftTab(ttk.Frame):
                     txt = read()
                     right, n = parse_stack(txt, orb)
                     if not txt:
-                        finish("ORB CHECK", RED, f"Nothing could be read at the {CRAFT_ORB_LABEL[orb]} "
+                        finish("ORB CHECK", RED, COPY_HINT[0] or f"Nothing could be read at the {CRAFT_ORB_LABEL[orb]} "
                                                  f"position. Check the position (Test positions) and that "
                                                  f"the game is in front.")
                         return
@@ -6846,7 +6887,7 @@ class HortiTab(ttk.Frame):
         elif kind == "testread":
             _, text, terms, raw = msg
             if not text.strip():
-                self._log("Nothing copied. Is the game focused and the item under the Station item slot?", RED)
+                self._log(COPY_HINT[0] or "Nothing copied. Is the game focused and the item under the Station item slot?", RED)
                 return
             if bool(self.vars["e_adv" if self.q_kind == "essence" else "h_adv"].get()):
                 if has_adv_text(text):
@@ -6985,7 +7026,7 @@ class HortiTab(ttk.Frame):
                     continue
                 text = read()
                 if not text:
-                    finish("ERROR", RED, "Nothing could be read at the Station item slot. Check the "
+                    finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read at the Station item slot. Check the "
                                          "position (Test positions) and that the game is in front.")
                     return
                 if new:
@@ -7020,7 +7061,7 @@ class HortiTab(ttk.Frame):
                                                f"{plural(state['exa'], 'exalt')}.")
                         return
                     if res == "unread":
-                        finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
+                        finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
                                              "before crafting on an unknown item.")
                         return
                     if res == "missed":
@@ -7394,7 +7435,7 @@ class EssenceTab(HortiTab):
                 return
             text = read()
             if not text:
-                finish("ERROR", RED, "Nothing could be read at the Item position.")
+                finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read at the Item position.")
                 return
             stalls = 0
             fresh = True              # an item nobody has judged yet: at the start, and one put in during a pause
@@ -7454,7 +7495,7 @@ class EssenceTab(HortiTab):
                     st["scour"] += 1
                     after = read()
                     if not after:
-                        finish("ERROR", RED, "Nothing could be read after the Scouring orb.")
+                        finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read after the Scouring orb.")
                         return
                     if after == text:
                         stalls += 1
@@ -7488,7 +7529,7 @@ class EssenceTab(HortiTab):
                 put("counts", st["ess"], st["scour"])
                 new = read()
                 if not new:
-                    finish("ERROR", RED, "Nothing could be read after the essence.")
+                    finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read after the essence.")
                     return
                 st["item"] = new
                 if cfg.get("fx_on"):
@@ -7506,7 +7547,7 @@ class EssenceTab(HortiTab):
                         st["item"] = new
                         put("log", f"Fix-up: {na} annul(s), {ne} exalt(s) -> {res}.", BLUE)
                     if res == "unread":
-                        finish("ERROR", RED, "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
+                        finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read after the Annul / Exalt fix-up's orb: stopped "
                                              "before using anything on an unknown item.")
                         return
                     if res == "missed":
@@ -11714,6 +11755,7 @@ class App(tk.Tk):
                 if not item:
                     res = {"name": "No item", "error": "There is no item on the clipboard. Hover an item in the game, press Ctrl+Alt+C, "
                                                        "then this key." if SAFE else
+                                                       COPY_HINT[0] or
                                                        "No item text came back. Hover an item in the game and try "
                                                        "again (it uses Ctrl+Alt+C). " + price_key_hint(
                                                            self.vars["xkey_price"].get())}
@@ -12435,7 +12477,7 @@ class App(tk.Tk):
                         "stopped": ("Stopped by user.", MUTED),
                         "limit": (f"Batch complete ({cfg['max_rolls']} rolls, no match). "
                                   f"Press Start or {HK_DISPLAY['start']} to run another batch.", ACCENT),
-                        "empty": ("Clipboard empty. Is the game focused and the map under "
+                        "empty": (COPY_HINT[0] or "Clipboard empty. Is the game focused and the map under "
                                   "the Map position?", RED),
                         "notrare": ("Map is not rare. Alch it first.", RED),
                         "notmap": ("That is not a map, so no orb was used. Gear is rerolled on the Essence / Chaos "
