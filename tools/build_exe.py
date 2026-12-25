@@ -47,6 +47,24 @@ def modules(path):
     return names
 
 
+def wrong(edition, inside):
+    """What keeps a built file from being released, in words ("" when nothing does). inside: the names from modules(). PyInstaller only warns
+    when it leaves something out, and the updater offers a release to every player."""
+    packed = {n.replace("\\", "/") for n in inside}
+    if not {"poe1_edition", "poe1_icon", "poe1_trade", "pynput", "pynput.keyboard._win32" if EXE else "pynput.keyboard._xorg"} <= inside:
+        return f"can't see what is in it ({len(inside)} names)"
+    if "tkinter" not in inside:
+        return "the library that draws its windows (tkinter) isn't in it, so it wouldn't open"
+    if "lupa.luajit21" not in inside and not any(n.startswith("lupa/luajit21") for n in packed) or not {f"data/pob_{x}.tar.xz" for x in ("engine", "trees", "jewels")} <= packed:
+        return "the damage check's engine isn't in it"
+    clicks = sorted(n for n in inside if n.split(".")[0].lower() in CLICKS + FULL_ONLY)
+    if edition == "safe" and clicks:
+        return f"what clicks or looks at the screen got into the Safe version: {clicks}"
+    if edition == "full" and not {"pyautogui", *FULL_ONLY} <= inside:
+        return "the full version has no pyautogui or no Fast mode in it"
+    return ""
+
+
 def build(edition, dist):
     """Builds one version from a copy of the source, so the source stays the full version. Returns the file's path."""
     with tempfile.TemporaryDirectory(prefix="rollsofexile1-") as src:
@@ -61,17 +79,10 @@ def build(edition, dist):
         subprocess.run(command(edition, src, dist), check=True, cwd=src)
     path = os.path.join(dist, NAMES[edition] + EXE)
     inside = modules(path)
-    if not {"poe1_edition", "poe1_icon", "poe1_trade", "pynput", "pynput.keyboard._win32" if EXE else "pynput.keyboard._xorg"} <= inside:
-        sys.exit(f"{path}: can't see what is in it, so nothing is released ({len(inside)} names)")
-    clicks = sorted(n for n in inside if n.split(".")[0].lower() in CLICKS + FULL_ONLY)
-    if edition == "safe" and clicks:
-        sys.exit(f"What clicks or looks at the screen got into the Safe version: {clicks}")
-    packed = {n.replace("\\", "/") for n in inside}
-    if "lupa.luajit21" not in inside and not any(n.startswith("lupa/luajit21") for n in packed) or not {f"data/pob_{x}.tar.xz" for x in ("engine", "trees", "jewels")} <= packed:
-        sys.exit("The damage check's engine isn't in it.")
-    if edition == "full" and not {"pyautogui", *FULL_ONLY} <= inside:
-        sys.exit("The full version has no pyautogui or no Fast mode in it.")
-    print(f"{os.path.basename(path)}: {len(inside)} modules, pyautogui {'inside' if clicks else 'not inside'}, {os.path.getsize(path) / 1e6:.1f} MB")
+    problem = wrong(edition, inside)
+    if problem:
+        sys.exit(f"{path}: {problem}. Nothing is released.")
+    print(f"{os.path.basename(path)}: {len(inside)} modules, pyautogui {'inside' if 'pyautogui' in inside else 'not inside'}, {os.path.getsize(path) / 1e6:.1f} MB")
     return path
 
 

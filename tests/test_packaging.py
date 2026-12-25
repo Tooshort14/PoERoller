@@ -74,6 +74,18 @@ full_out = {full[i + 1] for i, x in enumerate(full) if x == "--exclude-module"}
 check({"pyautogui", "pyscreeze", "mouseinfo", "pygetwindow", "poe1_fast"} <= left_out and all(x.startswith("lupa.") for x in full_out), f"Safe is built without the library that clicks ({left_out})")
 for call in (safe, full):             # the damage check: its files and its one kind of Lua
     check("lupa.luajit21" in call and "lupa.luajit21" not in full_out and call[call.index("--add-data") + 1] == os.path.join("src", "data") + os.pathsep + "data", f"the engine is packed ({call})")
+# what a built file has to have and what it mustn't: PyInstaller only warns when a part is missing (seen 2026-12-25: no tkinter, so no window at all),
+# and the updater would offer such a file to every player
+parts = {"poe1_edition", "poe1_icon", "poe1_trade", "pynput", "pynput.keyboard._win32", "pynput.keyboard._xorg", "tkinter", "lupa.luajit21",
+         "data/pob_engine.tar.xz", "data/pob_trees.tar.xz", "data/pob_jewels.tar.xz"}
+check(build_exe.wrong("safe", parts) == "" == build_exe.wrong("full", parts | {"pyautogui", "poe1_fast"}), "a good build passes")
+check(build_exe.wrong("safe", {n.replace("/", "\\") for n in parts}) == "", "Windows writes the names of the files its own way")
+for part in sorted(parts - {"pynput.keyboard._win32", "pynput.keyboard._xorg"}):
+    check(build_exe.wrong("safe", parts - {part}), f"a build without {part} isn't released")
+check("tkinter" in build_exe.wrong("safe", parts - {"tkinter"}), "and it says what is missing")
+for extra in ("pyautogui", "pyscreeze", "poe1_fast"):
+    check(extra in build_exe.wrong("safe", parts | {extra}), f"nor is a Safe version with {extra} in it")
+check(build_exe.wrong("full", parts) and build_exe.wrong("full", parts | {"pyautogui"}) and build_exe.wrong("full", parts | {"poe1_fast"}), "nor a full version without its clicks or Fast mode")
 import poe1_engine
 for path in poe1_engine.FILES.values():
     check(os.path.getsize(path) > 1e6, f"{os.path.basename(path)} is there")
