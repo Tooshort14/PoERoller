@@ -82,4 +82,49 @@ check(len(S.group_items({(0, 0): "Item Class: Wands\nX", (1, 0): "Item Class: Ri
 # shields come in three sizes, by their kind
 for base, w, h, n in (("Enameled Buckler", 2, 4, 2), ("Alloyed Spiked Shield", 2, 4, 2), ("Mosaic Kite Shield", 2, 6, 2), ("Cardinal Round Shield", 2, 6, 2), ("Colossal Tower Shield", 2, 4, 1)):
     check(len(S.group_items(dict.fromkeys(cells_(w, h), f"Item Class: Shields\r\nRarity: Normal\r\n{base}\r\n--------\r\nX"))) == n, f"{base}: {n} in {w} x {h} cells")
+# the stash sweep: names, keepers and the search for them
+import re
+ADV = ("Item Class: Rings\r\nRarity: Rare\r\nDoom Loop\r\nCoral Ring\r\n--------\r\nItem Level: 84\r\n--------\r\n{ Prefix Modifier \"Virile\" (Tier: 2) \u2014 Life }\r\n"
+       "+72(70-79) to maximum Life\r\n{ Suffix Modifier \"of the Magma\" (Tier: 1) \u2014 Elemental, Fire, Resistance }\r\n+46(46-48)% to Fire Resistance\r\n")
+MAGIC = "Item Class: Rings\nRarity: Magic\nVirile Coral Ring of the Magma\n--------\nItem Level: 84\n--------\n+72 to maximum Life\n"
+CASH = "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 3/20\n--------\nx\n"
+got = [S.search_name(x) for x in (ADV, MAGIC, CASH, "", "Rarity: Rare")]
+check(got == ["Doom Loop", "Virile Coral Ring of the Magma", "Divine Orb", "", ""], f"names {got}")
+check([S.top_tiers(ADV), S.top_tiers(ADV, 2), S.top_tiers(MAGIC)] == [1, 2, 0], "how many top tiers")
+row = S.sweep_row(CASH, 600.0, 5)
+check(row["keep"] and row["why"] == "worth about 600 chaos" and row["label"] == "Divine Orb x3", f"{row}")
+check(not S.sweep_row(CASH, 600.0, 0)["keep"] and not S.sweep_row(CASH, None, 5)["keep"] and not S.sweep_row(CASH, 4.0, 5)["keep"], "only what is known to be worth it")
+check(S.sweep_row(ADV, None, 5, 2, 2)["why"] == "2 x tier 1 or 2" and not S.sweep_row(ADV, None, 5, 2, 1)["keep"] and S.sweep_row(ADV, None, 5, 1)["why"] == "1 x tier 1", "rares by their tiers")
+check(S.sweep_row(ADV, None, 0, 0, 1, lambda t: "Fire" in t)["why"] == "matches your search" and not S.sweep_row(ADV, None)["keep"], "the player's own search")
+rows = [{"keep": True, "name": "Doom Loop", "price": 5}, {"keep": False, "name": "Gale Grip", "price": 500}, {"keep": True, "name": "Divine Orb", "price": 200}, {"keep": True, "name": "Divine Orb", "price": 200}]
+check(S.keeper_searches(rows) == [('"divine orb|doom loop"', 3)], f"one search {S.keeper_searches(rows)}")
+many = [{"keep": True, "name": f"Name (number) {i:03}", "price": i} for i in range(40)]
+parts = S.keeper_searches(many)
+check(len(parts) > 2 and all(len(t) <= 250 for t, _n in parts) and sum(n for _t, n in parts) == 40, f"more than fit in one: {parts[:1]}")
+check(all(any(re.search(t.strip('"'), r["name"].lower()) for t, _n in parts) for r in many) and S.keeper_searches([]) == [], "every keeper lights up, brackets in names too")
+# share codes: a plan, a map search or a craft as one line of text
+plan = {"cls": "Rings", "base": "Opal Ring", "ilvl": 84, "regex": '"to maximum life" "4.% to fire res"', "need": 0, "floors": {"to maximum life": 2}, "infl": []}
+code = S.make_code("plan", plan)
+check(code.startswith("P1R1-P-") and code.endswith("~") and len(code) < 300 and "\n" not in code, code)
+check(S.read_code(code, "plan") == plan, "there and back")
+check(S.read_code(f"try this:\n> {code[:40]}\n{code[40:]} good luck", "plan") == plan, "text around it and line breaks don't matter")
+check(S.read_code(S.make_code("map", {"regex": "\u00e4\u2014"}), "map") == {"regex": "\u00e4\u2014"}, "any letters")
+
+
+def refused(text, kind="plan"):
+    try:
+        S.read_code(text, kind)
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+check("no share code" in refused("hello") and "no share code" in refused("") and "no share code" in refused(None), refused("hello"))
+check("cut off" in refused(code[:30] + "~") and "cut off" in refused(code[:-9]), refused(code[:-9]))
+check("PoE2" in refused("P2R1-G-eNqrVkrOKVayUlAqTi1RslKoBQAp6QTG~"), refused("P2R1-G-eNqrVg~"))
+check("Map chaos" in refused(S.make_code("map", {"regex": "x"})), "a code for another page says which one")
+check("newer" in refused("P1R1-Z-eNqrVkrOKVayUlAqTi1RslKoBQAp6QTG~"), refused("P1R1-Z-eNqrVg~"))
+import base64, json, zlib
+bomb = "P1R1-P-" + base64.urlsafe_b64encode(zlib.compress(b'{"a":"' + b"a" * 9_000_000 + b'"}')).decode().rstrip("=") + "~"
+check(refused(bomb) != "" and refused("P1R1-P-" + base64.urlsafe_b64encode(zlib.compress(b"[1]")).decode().rstrip("=") + "~") != "", "one that unpacks to megabytes, or isn't a craft")
 print("ALL PASSED")

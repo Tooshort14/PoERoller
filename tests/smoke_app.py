@@ -18,7 +18,7 @@ Var.trace_add = lambda self, mode, call: self.__dict__.setdefault("listeners", [
 ANSWERS = {"winfo_screenwidth": 1920, "winfo_screenheight": 1080, "winfo_width": 1000, "winfo_height": 900,
            "winfo_reqwidth": 400, "winfo_reqheight": 300, "winfo_rootx": 0, "winfo_rooty": 0, "winfo_exists": 1,
            "winfo_ismapped": 1, "winfo_children": (), "grid_slaves": (), "pack_slaves": (), "winfo_fpixels": 96.0,
-           "winfo_id": 1, "get_children": (),
+           "winfo_id": 1, "get_children": (), "winfo_viewable": 0,
            "selection": (), "curselection": (), "cget": "", "bbox": (0, 0, 100, 20), "after": "after#1",
            "after_idle": "after#1", "geometry": "1020x940+0+0", "state": "normal", "index": 0, "size": 0,
            "yview": (0.0, 1.0), "xview": (0.0, 1.0), "tabs": (), "measure": 60, "bindtags": ()}
@@ -671,7 +671,7 @@ rx_h2 = m.plan_terms_from_labels([label_b2(i_h2), "+(100-114) to maximum Life"])
 sets_h2 = m.plan_wants(rx_h2, pool_b2, label_b2)[0]
 check(len(sets_h2) == 2 and pool_b2.entries[i_h2][0] in sets_h2[0], f"a hybrid's label makes a term ({rx_h2}, {sets_h2})")
 # every page in the side menu has its card on the Home page (Build crafter had none, live 2026-12-21)
-pages_ = set(m.NAV_PAGES) - {"Home"}
+pages_ = set(m.NAV_PAGES) - {"Home", "Is it safe?", "Settings"}          # those two are in the menu only, like in the PoE2 app
 check(pages_ == {n for n, _d in m.HomeTab.TILES}, f"Home cards match the pages ({pages_ ^ {n for n, _d in m.HomeTab.TILES}})")
 # the Originator maps are mostly the ones that come with the program: not "your own" (2026-12-23)
 check("your own" not in m.maps_counted(4932, m.ODDS_ORIG) and "come with the program" in m.maps_counted(4932, m.ODDS_ORIG)
@@ -2394,6 +2394,7 @@ a.vars["h_o_inf4"].set(True)
 check("no Redeemer mods" in plan_('"to dexterity"'), "planner: missing influence mods are named")
 said_ = plan_('"to maximum life" "to maximum mana" "to maximum energy shield" "increased maximum energy shield"')
 check(not pl._res["opts"] and "no Redeemer mods" in said_, f"... also when nothing works ({len(pl._res['opts'])}, {said_[:300]})")
+check("impossible, or so rare" in said_ and "can make" not in said_, f"... which doesn't always mean that it can't be made ({said_[:300]})")
 a.vars["h_o_inf4"].set(False)
 a.vars["h_o_inf1"].set(True)
 said_ = plan_('"to dexterity"')
@@ -2403,6 +2404,40 @@ check(not any("Fracture" in o_["cat"] for o_ in pl._res["opts"]) and "Fracturing
 a.vars["h_o_inf1"].set(False)
 said_ = plan_('"to dexterity"')
 check(any("Fracture" in o_["cat"] for o_ in pl._res["opts"]), "planner: on a plain one it is offered")
+# the ticked influences aren't those on the item: no way starts from it, and the plan says so (numbers review 2026-12-25: it planned with modifiers that can't come)
+on_base("Opal Ring", "Rings")
+for line_, tick_, want_, own_ in (("Shaper Item\n", None, "", True), ("Shaper Item\n", (), "Your item has Shaper influence, and this plan is for one without influence", False),
+                                  ("Shaper Item\n", (2,), "this plan is for one with Elder influence", False), ("", (1,), "Your item has no influence yet, so rerolling it never brings Shaper modifiers", False), ("", None, "", True)):
+    pl.item_box.get = lambda *x, _l=line_: "Item Class: Rings\nRarity: Rare\nX\nOpal Ring\n--------\nItem Level: 86\n--------\n{ Prefix Modifier \"Robust\" (Tier: 3) }\n+80(70-84) to maximum Life\n" + ("--------\n" + _l if _l else "")
+    pl._read_box()
+    for k_ in range(1, 7) if tick_ is not None else ():
+        a.vars[f"h_o_inf{k_}"].set(k_ in tick_)
+    said_ = plan_('"to maximum life" "to fire resistance"')
+    check((want_ in said_ if want_ else "Your item has" not in said_) and (not line_ and any(o_.get("own") for o_ in pl._res["opts"])) == (own_ and not line_), f"planner, {line_!r}, ticked {tick_}: {said_[:300]!r}")
+# rerolls never make such an item again, and one orb can finish it: the page has that orb's chance, not "No way found" (numbers review 2026-12-25)
+for k_ in range(1, 7):
+    a.vars[f"h_o_inf{k_}"].set(False)
+sv_sim, big_, sv_big = m.horti_simulate, [], pl.big.config
+m.horti_simulate, pl.big.config = lambda pool, *x, **k: {"p": 0.0, "trials": 40000}, lambda **k: big_.append(k.get("text", ""))
+m.planner_prices = lambda lg="", **k: {"errors": [], "fossil": {}, "reson": {}, "ess": {}, "frac": 50.0, "life": None, "league": "", "exalt": 12.0}
+said_ = plan_('"to maximum life" "to fire resistance"')
+check(big_[-1] == "Your best bet: Craft on your item with one Exalted Orb" and "% that it finishes your item (1 in " in said_ and "isn't known" in said_ and "Each attempt costs 12.0 chaos" in said_
+      and "Use an Exalted Orb on your item" in said_ and "a miss can't be priced" in said_, f"planner, one orb away: {big_[-1]!r}, {said_[:900]!r}")
+check(pl.next_use() == (["Exalted Orb"], "Exalted Orb"), f"... and it's the next orb to use ({pl.next_use()})")
+check("takes one of the stats you want away" not in said_, "... which can't take anything away")
+sv_run = m.run_plan
+m.run_plan = lambda j, progress=None: [m.plan_once_option(.0075, "bench", 8.0, .668, j)]
+said_ = plan_('"to maximum life" "to fire resistance"')
+check(("67 of 100 times it takes one of the stats you want away", "r") in [(t.strip().rstrip("."), tag) for t, tag in put_[-1]], f"planner: a step that can ruin the item says so in red ({said_[:500]!r})")
+check(big_[-1] == "No good way found" and "Do this, in order" not in said_ and "If you try it anyway:" in said_ and pl.next_use() == ([], ""), f"... and it isn't what the page tells you to do ({big_[-1]!r}, {pl.next_use()})")
+m.run_plan = lambda j, progress=None: [m.plan_once_option(.3, "Add a new Cold modifier", 30.0, .2, j)]
+said_ = plan_('"to maximum life" "to fire resistance"')
+check(big_[-1].startswith("Your best bet: ") and "20 of 100 times" in said_ and "Do this, in order" in said_, f"... unless it's more likely to finish it ({big_[-1]!r})")
+m.run_plan = sv_run
+m.horti_simulate, pl.big.config = sv_sim, sv_big
+m.planner_prices = lambda lg="", **k: {"errors": [], "fossil": {}, "reson": {}, "ess": {}, "frac": 50.0, "life": None, "league": ""}
+pl.item_box.get = real_get
+pl._clear_item()
 on_base("Astrolabe Amulet")
 said_ = plan_('"to dexterity"')
 check("all six influences" in said_ and "no Redeemer or Hunter or Warlord mods" in said_ and jobs_[-1]["infl"] == [1, 2, 3, 4, 5, 6]
@@ -2778,7 +2813,7 @@ def odds_says(cls, *types, fin=(), mode="any", sub="All base types"):
     ed._states().update(dict.fromkeys(keys, "want"))
     ed._fin_keys().update(keys[i] for i in fin)
     said = {}
-    for name in ("note", "big", "fbig", "fsub"):
+    for name in ("note", "big", "big2", "fbig", "fsub"):
         setattr(ed.odds, name, type("L", (), {"config": lambda s_, _n=name, **k: said.__setitem__(_n, k.get("text", said.get(_n, "")))})())
     ed.odds.update_view()
     return said
@@ -2798,6 +2833,14 @@ said_ = odds_says("Amulets", "IncreasedLife", sub="")
 check("Simplex" in said_["note"] and "Cogwork" not in said_["note"], f"odds window, amulets ({said_['note']})")
 said_ = odds_says("Staves", "GlobalIncreaseChaosSpellSkillGemLevel", "GlobalIncreaseLightningSpellSkillGemLevel", fin=(1,), sub="")
 check(said_["fbig"] == "Cannot land it" and "same group" in said_["fsub"], f"odds window: a Regal can't add a modifier of the same group ({said_})")
+# Fast mode rolls for one stat with Alterations only: the odds window leaves Smart augment out then, but not for two stats, nor for the whole inventory
+for fast_, where_, mode_, types_, smart_ in ((False, "single", "any", ("IncreasedLife",), True), (True, "single", "any", ("IncreasedLife",), False), (True, "single", "all", ("IncreasedLife",), False),
+                                             (True, "inventory", "any", ("IncreasedLife",), True), (True, "single", "all", ("IncreasedLife", "FireResistance"), True)):
+    sv_mode = a.vars["c_mode"].get()
+    a.vars["fast_alt"].set(fast_), a.vars["c_mode"].set(where_)
+    said_ = odds_says("Rings", *types_, mode=mode_, sub="Most rings")
+    check(said_["big2"].startswith("With Smart augment") == smart_ and ("Fast mode" in said_["note"]) != smart_ or not fast_, f"odds window, Fast mode {fast_}, {where_}, {mode_} of {types_} ({said_})")
+    a.vars["fast_alt"].set(False), a.vars["c_mode"].set(sv_mode)
 a.craft_state = sv_st
 # ----- a run that ends because nothing changes any more: those last clicks used no orb and no lifeforce, so they aren't counted (seen in
 # the game on 2026-12-23: 4 station crafts without lifeforce were 300 Wild and 23.8 chaos in the session, the history and "Lifeforce you have")

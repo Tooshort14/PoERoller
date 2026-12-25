@@ -8,10 +8,11 @@ Your crafting buddy for Path of Exile 1 (Windows, beta).
 
 | | **RollsOfExile1.exe** | **RollsOfExile1-Safe.exe** |
 | --- | --- | --- |
-| Planners, odds, prices, map tracker, regex tools | yes | yes |
+| Planners, odds, prices, damage check, map tracker, regex tools | yes | yes |
 | Rolls maps and crafts items for you, stash tools, chat keys | yes | no |
+| Live helper with a voice and Stash sweep, for crafting by hand | no | yes |
 | Clicks, types, moves the mouse or takes pictures of the screen | yes | never |
-| Looks at the clipboard | by itself while it runs, and when you copy an item | only when you press its key or a button, once per press |
+| Looks at the clipboard | by itself while it runs, and when you copy an item | only after your own key press or button, once each time |
 | Risk for your account | automation goes against Grinding Gear Games' rules and can get an account banned | the lowest-risk way to use it, not a promise: GGG approves no tool |
 
 The Safe version is built without the library that clicks and presses keys. Each version updates only itself. Both use the same
@@ -21,10 +22,11 @@ The rest of this page is about the full version unless it says otherwise.
 
 A Windows desktop tool that repeats crafts until the item matches the regex you
 choose. Pages: **Map chaos** (rolls rare maps with Chaos Orbs, a whole inventory at a time), **Alteration crafting**,
-**Horticrafting**, **Essence / Chaos**, **Build crafter** (the tiers of a Path of Building build), **Craft planner** (works
-out the cheapest way to get the stats you want), **Recombinator**, **Price check**, **Profit finder**, **Flip finder**,
-**Map tracker**, **Stash tools** and **Settings** (the Start, Stop and Pause keys and the options every page shares). It
-includes a map regex builder, an item regex editor and odds / cost calculators.
+**Horticrafting**, **Essence / Chaos**, **Build crafter** (the tiers of a Path of Building build, and what each item costs to
+craft or buy), **Damage check** (what an item does to your build), **Craft planner** (works out the cheapest way to get the
+stats you want), **Recombinator**, **Price check**, **Profit finder**, **Flip finder**, **Map tracker**, **Stash tools**,
+**Is it safe?** (what the app does, and every website it contacts) and **Settings** (the Start, Stop and Pause keys and the
+options every page shares). It includes a map regex builder, an item regex editor and odds / cost calculators.
 
 > **Beta: please report bugs.** Odds, costs and prices are estimates, from the game data (3.30), Craft of Exile's model,
 > poe.ninja and the trade site. Try a few items first, and open an issue with what you did, what you expected and the log
@@ -54,6 +56,8 @@ includes a map regex builder, an item regex editor and odds / cost calculators.
 - **Read map from clipboard** teaches the builder modifiers it does not know, and **Import poedb text**
   adds whole poedb tables.
 - **Diagnostics:** Test positions, Test read, a debug log, and a Copy log button.
+- **Fast mode** (off until you tick it, higher ban risk): the game's own stash search says when an orb hit, so the item is
+  only read when it lights up. For one item in your stash, with a slider for the speed.
 
 ## Quick start
 
@@ -116,6 +120,9 @@ Modifier names, values and drop bonuses in the builder are game data taken from
 The builder's layout is modelled on [poe.re](https://poe.re/maps). Modifier text changes between
 leagues, so check anything important in the game. A small number of entries are marked as not
 confirmed against poedb.
+
+The damage check runs the engine of [Path of Building](https://github.com/PathOfBuildingCommunity/PathOfBuilding)
+(Community fork, MIT licence, packed in `data/` with its licence) on your PC, through [lupa](https://github.com/scoder/lupa).
 
 ## Known limits
 

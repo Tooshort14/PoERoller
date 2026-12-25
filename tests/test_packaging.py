@@ -30,25 +30,29 @@ while todo:
             used[name].add(full.split(".")[0])
     todo += [m for m in used[name] & own if m not in used and m not in todo]
 libraries = {m for mods in used.values() for m in mods} - own - set(sys.stdlib_module_names)
-check({"PIL", "pyautogui", "pynput", "pyperclip"} <= libraries, f"the libraries are found: {sorted(libraries)}")
+check({"PIL", "pyautogui", "pynput", "pyperclip", "lupa"} <= libraries, f"the libraries are found: {sorted(libraries)}")
 # pyautogui brings Pillow along only up to Python 3.11, so v1.3.8 (built with 3.12) couldn't read the screen: no orb was found, no stash
 # tab read, and the factory and the map device loader stopped at once (seen on the owner's PC 2026-12-23)
 launcher, bundle = read("Start-RollsOfExile1.ps1"), read("make_offline_bundle.bat")
+# the damage check's library is the only one the program can start without: the launcher gets it in a step of its own that never stops the start
+extra = launcher[launcher.index("function Add-DamageCheck"):launcher.index("\ntry {\n")]
+check("lupa" in extra and "throw" not in extra and re.search(r"Initialize-Environment \$pythonExe\s+Add-DamageCheck\s+Start-Process", launcher), "the launcher gets lupa, and starts without it too")
 lists = {"requirements.txt": read("requirements.txt").split(),
          "Start-RollsOfExile1.ps1, $Packages": re.findall(r'"([^"]+)"', re.search(r"^\$Packages\s*=\s*@\((.*)\)", launcher, re.M).group(1)),
          "make_offline_bundle.bat": re.search(r"^%PY% -m pip wheel --wheel-dir wheels (.*)$", bundle, re.M).group(1).split()}
 for place, packages in lists.items():
-    missing = {PIP_NAMES.get(m, m).lower() for m in libraries} - {p.lower() for p in packages}
+    missing = {PIP_NAMES.get(m, m).lower() for m in libraries} - {p.lower() for p in packages} - ({"lupa"} if "Packages" in place else set())
     check(not missing, f"{place} doesn't have {', '.join(sorted(missing))}")
 # the launcher installs them again when one is missing: a computer set up by an older launcher has no Pillow yet
 asked = set(re.split(r",\s*", re.search(r'\$vpy -c "import ([^"]+)"', launcher).group(1)))
-check(libraries <= asked, f"the launcher doesn't look whether {', '.join(sorted(libraries - asked))} is there")
+check(libraries - {"lupa"} == asked, f"the launcher doesn't look whether {', '.join(sorted(libraries - asked))} is there")
 check('Start-RollsOfExile1.ps1"' in read("Start_RollsOfExile1.bat") and "Start_RollsOfExile1.bat" in bundle and "Start-RollsOfExile1.ps1" in bundle, "the launchers belong together")
 check("-r requirements.txt" in read("build_exe.bat") and "-r requirements.txt" in read(".github/workflows/build-exe.yml"), "both ways to build the exe install requirements.txt")
 # the offline zip holds every file of the program: it had only the first one, and that doesn't start without the others
 copied = re.findall(r"^copy /y (\S+) _bundle", bundle, re.M)
 for name in used:
     check(any(re.fullmatch(c.replace(".", r"\.").replace("*", ".*"), name + ".py") for c in copied), f"make_offline_bundle.bat doesn't copy {name}.py ({copied})")
+check(re.search(r"^xcopy /e /i /q data _bundle\\RollsOfExile1\\data", bundle, re.M), "the offline zip has the damage check's files")
 # the source is the full version; only the Safe download swaps this file for one line
 os.environ.pop("POEROLLER_EDITION", None)
 edition = {}
@@ -62,11 +66,17 @@ files = set(re.findall(r"^\s+dist/(\S+)$", workflow.split("Publish release")[1],
 exes = {"RollsOfExile1.exe", "RollsOfExile1-Safe.exe", "MapChaosRoller.exe"}
 check(files == exes | {e + ".sha256" for e in exes}, f"the release's files: {sorted(files)}")
 check("name: Rolls of Exile 1 v" in workflow, "the release has the new name")
-sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path[:0] = [os.path.join(ROOT, "tools"), ROOT]
 import build_exe
 safe, full = build_exe.command("safe", "src", "dist"), build_exe.command("full", "src", "dist")
 left_out = {safe[i + 1] for i, x in enumerate(safe) if x == "--exclude-module"}
-check({"pyautogui", "pyscreeze", "mouseinfo", "pygetwindow"} <= left_out and "--exclude-module" not in full, f"Safe is built without the library that clicks ({left_out})")
+full_out = {full[i + 1] for i, x in enumerate(full) if x == "--exclude-module"}
+check({"pyautogui", "pyscreeze", "mouseinfo", "pygetwindow", "poe1_fast"} <= left_out and all(x.startswith("lupa.") for x in full_out), f"Safe is built without the library that clicks ({left_out})")
+for call in (safe, full):             # the damage check: its files and its one kind of Lua
+    check("lupa.luajit21" in call and "lupa.luajit21" not in full_out and call[call.index("--add-data") + 1] == os.path.join("src", "data") + os.pathsep + "data", f"the engine is packed ({call})")
+import poe1_engine
+for path in poe1_engine.FILES.values():
+    check(os.path.getsize(path) > 1e6, f"{os.path.basename(path)} is there")
 check("RollsOfExile1-Safe" in safe and "RollsOfExile1" in full and "--icon" in safe and "--icon" in full, "names and icon")
 line = {}
 exec(build_exe.SAFE_EDITION, line)
@@ -80,4 +90,8 @@ for f in ["chaos_map_ui.py"] + sorted(n + ".py" for n in own):
             text = node.value
             check(len(text) > 5000 or re.fullmatch(r"Tooshort14/PoERoller|MapChaosRoller|MapChaosRoller\.exe|PoE Roller|Formerly PoE Roller", text)
                   or "github.com/Tooshort14/PoERoller" in text or "was called PoE Roller" in text, f"{f}:{node.lineno} still has the old name: {text[:90]!r}")
+# started from its folder, the program writes next to its own files: a player's build, prices and history must never end up in the public code
+written = set(re.findall(r'os\.path\.join\(DATA_DIR, "([^"]+)"\)', read("chaos_map_ui.py")))
+ignored = {line.strip().rstrip("/") for line in read(".gitignore").splitlines()}
+check(len(written) > 10 and written <= ignored, f".gitignore doesn't have {sorted(written - ignored)}")
 print("ALL PASSED")

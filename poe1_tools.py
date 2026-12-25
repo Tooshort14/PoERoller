@@ -1,8 +1,11 @@
 """Stash and inventory helpers that work from the screen: cell positions, telling empty cells from items in a
 screenshot, grouping the cells a big item covers, chaos / regal recipe sets, and what to do with each item.
-Pure logic (no clicks); the app does the moving and copying."""
+Also the share codes. Pure logic (no clicks); the app does the moving and copying."""
+import base64
+import json
 import math
 import re
+import zlib
 
 import poe1_trade as TR
 
@@ -211,3 +214,92 @@ def ninja_name(item):
     if re.search(r"Essence|Fossil|Oil|Catalyst|Delirium Orb|Resonator", item.get("base", "") or ""):
         return item.get("base")
     return None
+
+
+# ----- the stash sweep (Safe): items the player copied one by one, and one search that lights up the keepers
+BOX = 250                     # characters the game's search box takes
+
+
+def search_name(text):
+    """The name a copied item is found by in the stash search: a rare's or unique's own name, else its base (with a magic item's affixes)."""
+    lines = [ln.strip() for ln in str(text or "").replace("\r", "").split("\n")]
+    at = next((i for i, ln in enumerate(lines) if ln.startswith("Rarity:")), None)
+    if at is None or at + 1 >= len(lines) or lines[at + 1].startswith("--------"):
+        return ""
+    return lines[at + 1]
+
+
+def keeper_searches(rows, limit=BOX):
+    """[(stash search text, how many keepers it lights up)]: the dearest keepers first, each text as long as the box takes. rows:
+    [{"keep", "name", "price"}]."""
+    names = {}
+    for r in sorted((r for r in rows if r.get("keep") and r.get("name")), key=lambda r: -(r.get("price") or 0)):
+        n = re.sub(r"([.*+?()\[\]{}|^$\\])", r"\\\1", r["name"].lower())
+        names[n] = names.get(n, 0) + 1
+    out, now = [], []
+    for n in [n for n in names if len(n) + 2 <= limit] + [None]:
+        if now and (n is None or len("|".join(now + [n])) + 2 > limit):
+            out.append(('"' + "|".join(now) + '"', sum(names[x] for x in now)))
+            now = []
+        now.append(n)
+    return out
+
+
+def top_tiers(text, worst=1):
+    """How many modifiers of a Ctrl+Alt+C copy are tier 1 (worst=2: tier 1 or 2). 0 for a plain copy: it doesn't say."""
+    return sum(1 for t in re.findall(r"^\{[^}\n]*(?:Prefix|Suffix) Modifier[^}\n]*\(Tier: (\d+)\)", str(text or ""), re.M) if int(t) <= worst)
+
+
+def sweep_row(text, price, min_chaos=0.0, min_top=0, worst=1, matches=None):
+    """One copied item of a sweep: {"text", "item", "name", "label", "price", "keep", "why"}. price: chaos for the whole stack, None when
+    it isn't known. A keeper is worth min_chaos, or a rare with min_top top modifiers, or matches the player's own search."""
+    item = TR.parse_item(text)
+    why = []
+    if price is not None and min_chaos > 0 and price >= min_chaos:
+        why.append(f"worth about {price:,.{0 if price >= 10 else 1}f} chaos")
+    top = top_tiers(text, worst) if item and item.get("rarity") == "Rare" else 0
+    if min_top > 0 and top >= min_top:
+        why.append(f"{top} x tier 1" + (" or 2" if worst > 1 else ""))
+    if matches and matches(text):
+        why.append("matches your search")
+    return {"text": text, "item": item, "name": search_name(text), "label": item_label(item), "price": price, "keep": bool(why), "why": ", ".join(why)}
+
+
+# ----- share codes: a map search, a plan or a craft as one line of text to paste on Discord or Reddit
+SHARE_PREFIX = "P1R1"                 # the PoE2 app's codes start with P2R1
+SHARE_KINDS = {"map": ("M", "Map chaos"), "plan": ("P", "Craft planner"), "craft": ("C", "Alteration crafting")}
+SHARE_MAX = 100_000                   # characters of the content: a code from a stranger can't fill the memory
+
+
+def make_code(kind, payload):
+    """'P1R1-P-<letters>~': the content as packed JSON. The ~ marks the end, so text pasted after it is ignored."""
+    raw = zlib.compress(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"), 9)
+    return f"{SHARE_PREFIX}-{SHARE_KINDS[kind][0]}-" + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") + "~"
+
+
+def read_code(text, kind):
+    """The content of a share code for this page (text around it and line breaks don't matter). Raises ValueError with a sentence for
+    the player. What is in it comes from a stranger: the page checks every value before it uses it."""
+    text = str(text or "")[:4 * SHARE_MAX]
+    m = re.search(SHARE_PREFIX + r"-([A-Z])-([A-Za-z0-9_\-\s]+)(~?)", text)
+    if not m:
+        if re.search(r"P2R1-[A-Z]-", text):
+            raise ValueError("That code is from Rolls of Exile for PoE2: it doesn't fit PoE1.")
+        raise ValueError(f"There is no share code on the clipboard (they start with {SHARE_PREFIX}-).")
+    of = next((k for k, (letter, _p) in SHARE_KINDS.items() if letter == m.group(1)), None)
+    if of is None:
+        raise ValueError("That code is from a newer version: update Rolls of Exile 1.")
+    if of != kind:
+        raise ValueError(f"That code belongs on the {SHARE_KINDS[of][1]} page.")
+    body = re.sub(r"\s+", "", m.group(2))
+    try:
+        if not m.group(3):
+            raise ValueError
+        unpack = zlib.decompressobj()
+        raw = unpack.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)), SHARE_MAX)
+        payload = json.loads(raw) if unpack.eof else None
+    except Exception:
+        raise ValueError("The code is cut off or damaged: copy all of it, up to the ~.") from None
+    if not isinstance(payload, dict):
+        raise ValueError("The code is cut off or damaged: copy all of it, up to the ~.")
+    return payload

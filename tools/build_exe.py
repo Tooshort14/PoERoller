@@ -19,6 +19,8 @@ NAMES = {"full": "RollsOfExile1", "safe": "RollsOfExile1-Safe"}
 OLD_NAME = "MapChaosRoller"
 SAFE_EDITION = '"""This copy is the Safe version of Rolls of Exile 1: it never presses a key, clicks or moves the mouse."""\nEDITION = "safe"\n'
 CLICKS = ("pyautogui", "pymsgbox", "pytweening", "pyscreeze", "mouseinfo", "pygetwindow", "pyrect")      # pyautogui and what comes with it
+FULL_ONLY = ("poe1_fast",)            # our own part that takes pictures of the screen
+OTHER_LUA = ("lua51", "lua52", "lua53", "lua54", "lua55", "luajit20", "tests")          # lupa brings every kind of Lua along: the damage check runs in luajit21
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -28,7 +30,8 @@ def command(edition, src, dist):
            "--icon", os.path.join(ROOT, "RollsOfExile1.ico"), "--distpath", dist, "--workpath", os.path.join(src, "build"), "--specpath", src]
     system = "_win32" if os.name == "nt" else "_xorg"           # on Linux only to try a build
     out += ["--hidden-import", f"pynput.keyboard.{system}", "--hidden-import", f"pynput.mouse.{system}"]
-    for name in CLICKS if edition == "safe" else ():
+    out += ["--add-data", os.path.join(src, "data") + os.pathsep + "data", "--hidden-import", "lupa.luajit21"]
+    for name in [f"lupa.{x}" for x in OTHER_LUA] + [*CLICKS, *FULL_ONLY] * (edition == "safe"):
         out += ["--exclude-module", name]
     return out + [os.path.join(src, "chaos_map_ui.py")]
 
@@ -49,7 +52,10 @@ def build(edition, dist):
     with tempfile.TemporaryDirectory(prefix="rollsofexile1-") as src:
         for f in [os.path.join(ROOT, "chaos_map_ui.py")] + glob.glob(os.path.join(ROOT, "poe1_*.py")):
             shutil.copy(f, src)
+        shutil.copytree(os.path.join(ROOT, "data"), os.path.join(src, "data"))
         if edition == "safe":
+            for name in FULL_ONLY:
+                os.remove(os.path.join(src, name + ".py"))
             with open(os.path.join(src, "poe1_edition.py"), "w", encoding="utf-8") as f:
                 f.write(SAFE_EDITION)
         subprocess.run(command(edition, src, dist), check=True, cwd=src)
@@ -57,11 +63,14 @@ def build(edition, dist):
     inside = modules(path)
     if not {"poe1_edition", "poe1_icon", "poe1_trade", "pynput", "pynput.keyboard._win32" if EXE else "pynput.keyboard._xorg"} <= inside:
         sys.exit(f"{path}: can't see what is in it, so nothing is released ({len(inside)} names)")
-    clicks = sorted(n for n in inside if n.split(".")[0].lower() in CLICKS)
+    clicks = sorted(n for n in inside if n.split(".")[0].lower() in CLICKS + FULL_ONLY)
     if edition == "safe" and clicks:
-        sys.exit(f"The library that clicks got into the Safe version: {clicks}")
-    if edition == "full" and "pyautogui" not in inside:
-        sys.exit("The full version has no pyautogui in it, so it can't click.")
+        sys.exit(f"What clicks or looks at the screen got into the Safe version: {clicks}")
+    packed = {n.replace("\\", "/") for n in inside}
+    if "lupa.luajit21" not in inside and not any(n.startswith("lupa/luajit21") for n in packed) or not {f"data/pob_{x}.tar.xz" for x in ("engine", "trees", "jewels")} <= packed:
+        sys.exit("The damage check's engine isn't in it.")
+    if edition == "full" and not {"pyautogui", *FULL_ONLY} <= inside:
+        sys.exit("The full version has no pyautogui or no Fast mode in it.")
     print(f"{os.path.basename(path)}: {len(inside)} modules, pyautogui {'inside' if clicks else 'not inside'}, {os.path.getsize(path) / 1e6:.1f} MB")
     return path
 

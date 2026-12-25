@@ -1,0 +1,94 @@
+"""
+Loot filter add-on (no window): a copy of the player's own item filter that shows the base he crafts on first. His filter is never
+changed: the copy is "<name> + RollsOfExile1.filter" in the same folder, picked in the game's options under Item Filter.
+
+Rules of the blocks: https://www.pathofexile.com/item-filter/about (read 2026-12-24). The first block that fits an item decides, so ours is on top.
+"""
+import ctypes
+import os
+import re
+
+GAME = os.path.join("My Games", "Path of Exile")
+MARK = "# ---- Rolls of Exile 1: the base you craft on (made by the program, written again each time) ----"
+END = "# ---- end of Rolls of Exile 1 ----"
+SUFFIX = " + RollsOfExile1"
+ALONE = "RollsOfExile1"
+INFLUENCES = ("Shaper", "Elder", "Crusader", "Redeemer", "Hunter", "Warlord")       # the planner's numbers 1 to 6
+
+
+def documents():
+    """Where Windows keeps this player's documents (it can be on another drive or in OneDrive), then the usual places."""
+    out = []
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and isinstance(buf.value, str) and buf.value:
+            out.append(buf.value)
+    except Exception:
+        pass
+    home = os.path.expanduser("~")
+    return out + [os.path.join(home, "Documents"), os.path.join(home, "OneDrive", "Documents")]
+
+
+def filter_folder():
+    """The game's folder for filters and settings, or None when it isn't there."""
+    return next((f for f in (os.path.join(d, GAME) for d in documents()) if os.path.isdir(f)), None)
+
+
+def list_filters(folder):
+    """The player's own filters (without our copies)."""
+    try:
+        return sorted((f[:-7] for f in os.listdir(folder) if f.lower().endswith(".filter") and SUFFIX not in f and f[:-7] != ALONE), key=str.lower)
+    except (OSError, TypeError):
+        return []
+
+
+def block(base, ilvl=1, influences=()):
+    """The Show block for a base: big text, a gold border, a sound and a star on the minimap. influences: numbers 1 to 6."""
+    name = re.sub(r'["\r\n]', "", str(base or "")).strip()
+    if not name:
+        return ""
+    lines = [MARK, "Show", f'    BaseType == "{name}"', f"    ItemLevel >= {max(1, min(100, int(ilvl)))}", "    Rarity Normal Magic", "    Corrupted False"]
+    held = [INFLUENCES[i - 1] for i in sorted(influences) if 1 <= i <= 6]
+    if held:
+        lines.append("    HasInfluence " + " ".join(held))
+    return "\n".join(lines + ["    SetFontSize 45", "    SetTextColor 255 255 255 255", "    SetBorderColor 200 164 92 255",
+                              "    SetBackgroundColor 58 44 18 255", "    PlayAlertSound 2 300", "    PlayEffect Orange", "    MinimapIcon 1 Orange Star",
+                              END, ""])
+
+
+def without_ours(data):
+    """A filter's bytes without an earlier block of ours (somebody picked a renamed copy of our copy)."""
+    a = data.find(MARK.encode())
+    if a < 0:
+        return data
+    b = data.find(END.encode(), a)
+    return data[:a] + (data[b + len(END):].lstrip(b"\r\n") if b >= 0 else b"")
+
+
+def write(base_filter, base, ilvl, influences=(), folder=None):
+    """Writes "<base_filter> + RollsOfExile1.filter" (base_filter "": a filter with only our block). Returns its path. The player's
+    text goes in byte for byte, whatever letters are in it. Raises when a file of that name isn't one of ours."""
+    folder = folder or filter_folder()
+    if not folder:
+        raise OSError("the game's folder My Games\\Path of Exile wasn't found in your documents")
+    mine = block(base, ilvl, influences)
+    if not mine:
+        raise ValueError("no base")
+    original = b""
+    if base_filter:
+        name = base_filter + ".filter"
+        with open(os.path.join(folder, next((f for f in os.listdir(folder) if f.lower() == name.lower()), name)), "rb") as f:
+            original = f.read()
+        if original[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            original = original.decode("utf-16").encode("utf-8")
+        original = without_ours(original[3:] if original.startswith(b"\xef\xbb\xbf") else original)
+    path = os.path.join(folder, (base_filter + SUFFIX if base_filter else ALONE) + ".filter")
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            if MARK.encode() not in f.read():
+                raise OSError(f"there is a file {os.path.basename(path)} already that this app didn't make")
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(mine.encode("utf-8") + b"\n" + original)
+    os.replace(tmp, path)
+    return path

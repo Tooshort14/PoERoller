@@ -10,6 +10,18 @@ chaos_map_config.json
 chaos_map_history.json
 chaos_map_debug.log
 chaos_map_crash.log
+icons/
+craft_results.jsonl
+chaos_map_bases.json
+chaos_map_samples.json
+build_code.txt
+trade_stats.json
+trade_items.json
+price_checks.json
+profit_list.json
+trade_static.json
+strategies.json
+profiles/
 
 # made by make_offline_bundle.bat
 wheels/

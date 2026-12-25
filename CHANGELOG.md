@@ -1,16 +1,32 @@
 # Changelog
 
-## 1.5.1
+## 1.6.0
+
+- **New page: Damage check.** What an item does to the damage and survivability of your own build before you buy or craft it, for every place it fits, with what you would lose (resistances under the cap, missing attributes or mana). It also shows what each line of your gear gives you, and which modifiers help most on a new item. Path of Building's own engine (Community fork 2.69.1, MIT licence) works it out on your PC; nothing is sent. Price check has the same line under the price; you can switch it off there. The engine takes about 400 MB of memory while it runs and stops after five minutes. It gives the numbers of your code for normal builds; what a Glorious Vanity or the abyss jewels change on the tree isn't counted, and the page says so. The download is about 14 MB bigger for it. All numbers are estimates.
+- **Fast mode** (Map chaos, Alteration crafting, Orb spam; full version only). The app types your regex into the search box of your stash, holds the orb with Shift, uses orb after orb and reads the item only when the game lights it up, and once every 25 orbs. It is off until you tick it. A slider sets the speed: 1 to 6 orbs a second, 3 at the start, or no limit. The item has to be in your stash (a normal tab, or the big slot of the Currency tab); where the app can't see the light, the run goes on the normal way and says why. It never uses an orb before the last roll is on the screen. Clicking this fast is easier for GGG to notice: higher ban risk.
+- **Build crafter: craft or buy.** What an item costs to craft on average, what one like it sells for, and whether an item of an earlier stage can be crafted further instead. "Price this stage" adds up what you still need. A price is only shown when at least three sellers ask about the same, and a missing price stays unknown.
+- **Craft planner: your own item.** With an item loaded it also works out the cheapest way to finish that one: Exalted and Annulment Orbs, the crafting bench, the Horticrafting Station, and when to start over.
+- Craft planner: makes a copy of your loot filter that shows the base you're crafting on in big text, with a sound and a star on the minimap. Your own filter isn't changed.
+- **New page: Is it safe?** What the app does and never does, every website it can contact and what each is told, and a check of your copy against the one on GitHub.
+- Luck card: after a run that hit, how many orbs it took, the average, and how lucky that was. "Copy for Discord" copies it as a picture. You can switch it off in Settings.
+- Share codes: a craft (Alteration page), a map search or a plan as one line of text, to send to others.
+- Copying an item works with keyboards that have no Latin letters (Russian, Greek and others), and when another program has taken Ctrl+Alt+C for itself.
+- Home has a card for each page; Settings and Is it safe? are at the bottom of the menu.
+- **Safe version: live helper.** You craft, it watches: press Ctrl+Alt+C on your item after each orb, and a small window over the game, and a voice, say what you got and what comes next. Copy an orb before you use it, and it says whether it's the right one. It reads what you copied once for each press, and nothing else.
+- **Safe version: Stash sweep.** Copy the items of a tab one by one; at the end one search lights up the ones worth keeping.
+
+Fixed:
 
 - **Your regex means the same as in the game's stash search.** A number in it (`"7. to maximum life"`) never matched the detailed copy, which has the range behind it (`+75(70-79)`), and `^` and `$` stood for the whole item instead of a line. Runs rolled past such items, on every crafting page. A regex made for the detailed copy, with the range in it, still works.
 - "Your own results" leave out tries of older versions whose regex had one of these in it. Your file stays as it is.
 - The item regex editor wrote `(?m)` into some regexes, and the stash search finds nothing with that. It no longer does, and older saved regexes are copied and pasted without it.
 - Craft planner: its words for a modifier with two lines (armour and life) work in a run. With linked pages they went to the crafting pages, where no item could match them.
 - **Craft planner: the odds count exactly the tiers and rolls that your regex matches**, and it says which ones. Before, `"[789]. to maximum life"` counted any life, about 4 times too good, and a name such as `"virile"` counted every tier. Two terms on one stat, avoided rolls, essences (with the rolls and names they really give) and the mods on your own item are worked out the same way. Checked against more than 30 kinds of pretend crafts with real rolls. As before, all odds are estimates; game data 3.30.
+- Craft planner: an influence's Exalted Orb works once on an item, so each try takes another one; the price counted the same item again. Shaper's and Elder's Exalted Orbs (in the game since 3.26) are counted too. With influences ticked that your item doesn't have, the plan says so instead of planning on it.
 - "Plan this item" (Build crafter): about 1 in 10 modifiers, for example flat life on body armour, got a search term that no real item has, so with linked pages a run never stopped. They get one that works now.
 - **Find** looks for an orb at full sharpness and at any size. Up to 1.5.0 it often said "Found 0" for an orb you had just picked. The number on the stack may change, and an orb that looks nearly the same isn't taken for it.
 - The Find button is readable while the mouse is on it.
-- Updating: no "Close?" question in the middle, which froze the program after a "No". With a run going it waits for you to press "Restart now". No black window. It works from a folder with any letter in its name, where the program closed and didn't come back, and when a file can't be replaced the old version opens again. (The update *to* 1.5.1 is still done by your old version: answer its question with Yes.)
+- Updating: no "Close?" question in the middle, which froze the program after a "No". With a run going it waits for you to press "Restart now". No black window. It works from a folder with any letter in its name, where the program closed and didn't come back, and when a file can't be replaced the old version opens again. (The update *to* 1.6.0 is still done by your old version: answer its question with Yes.)
 
 ## 1.5.0
 

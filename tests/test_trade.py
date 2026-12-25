@@ -132,6 +132,28 @@ check(s["min"] == 50 and s["n"] == 5, f"bait drop {s}")
 check(T.merchant_price(s) == round(min(s["low"], s["median"]) * 0.95), "merchant")
 check(T.fmt_chaos(400, 200) == "2.0 div", "fmt")
 
+# one price per seller: ten listings of one person aren't a market
+P_ = lambda n, who, cur="chaos": {"amount": n, "currency": cur, "seller": who}
+s = T.seller_summary([P_(5, "a"), P_(4, "a"), P_(6, "b"), P_(1, "c", "divine"), P_(3, "d", "nothing known")], {"Divine Orb": 200.0})
+check(s["sellers"] == 3 and s["min"] == 4 and s["low"] == 70.0, f"sellers {s}")
+check(T.seller_summary([], {}) is None and T.seller_summary([{"amount": 2, "currency": "chaos"}] * 2, {})["sellers"] == 2, "no names: each listing by itself")
+# with three sellers one far below the others was counted: 1, 100 and 120 made 74 (numbers review 2026-12-25)
+s = T.seller_summary([P_(1, "a"), P_(100, "b"), P_(120, "c")], {})
+check((s["sellers"], s["low"], s["min"]) == (2, 110.0, 100), f"it's left out, and two sellers aren't a market {s}")
+s = T.seller_summary([P_(50, "a"), P_(100, "b"), P_(120, "c")], {})
+check((s["sellers"], s["low"]) == (3, 90.0), f"three prices that fit together {s}")
+s = T.seller_summary([P_(1, "a"), P_(100, "b"), P_(110, "c"), P_(120, "d")], {})
+check((s["sellers"], s["low"]) == (3, 110.0), f"the one left out isn't one of the sellers {s}")
+# a base to craft on
+q = T.base_query("Two-Toned Boots (Armour/Evasion)", "Boots", 84, ["Hunter"])["query"]
+mf = q["filters"]["misc_filters"]["filters"]
+check(q["type"] == "Two-Toned Boots" and mf["ilvl"] == {"min": 84} and all(mf[k] == {"option": "false"} for k in ("corrupted", "mirrored", "fractured_item", "synthesised_item"))
+      and q["filters"]["type_filters"]["filters"] == {"rarity": {"option": "nonunique"}, "category": {"option": "armour.boots"}}, f"a base {q}")
+check([(g["type"], len(g["filters"])) for g in q["stats"]] == [("and", 1), ("not", 5)] and q["stats"][0]["filters"][0]["id"] == "pseudo.pseudo_has_hunter_influence", f"its influence {q['stats']}")
+check([(g["type"], len(g["filters"])) for g in T.base_query("Ruby Ring", "Rings")["query"]["stats"]] == [("not", 6)], "no influence")
+site_ = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "trade_site.json"), encoding="utf-8").read()
+check(all(f'"{f["id"]}"' in site_ for g in q["stats"] for f in g["filters"]), "the site knows these influences")
+
 # trade client with a fake opener and rate-limit headers
 class Resp(io.BytesIO):
     def __init__(self, data, headers):
@@ -143,12 +165,13 @@ def opener(req, timeout=0):
     calls.append(req.full_url)
     if "/search/" in req.full_url:
         return Resp({"id": "Q1", "total": 33, "result": ["a", "b"]}, {"X-Rate-Limit-Ip": "8:10:60", "X-Rate-Limit-Ip-State": "7:10:0"})
-    return Resp({"result": [{"listing": {"price": {"amount": 3, "currency": "chaos"}}},
+    return Resp({"result": [{"listing": {"price": {"amount": 3, "currency": "chaos"}, "account": {"name": "someone"}}},
                             {"listing": {"price": {"amount": 1, "currency": "divine"}}}]}, {})
 slept = []
 tc = T.TradeClient("1.0", gap=1, opener=opener, sleep=slept.append, clock=lambda: 100.0)
 total, prices, sid = tc.search({"query": {}}, "Keepers")
 check(total == 33 and len(prices) == 2 and sid == "Q1", "client search")
+check(prices[0].get("seller") == "someone" and "seller" not in prices[1], f"who sells it {prices}")
 check(calls[0].endswith("/search/Keepers") and "fetch/a,b?query=Q1" in calls[1], f"urls {calls}")
 check(tc.wait_until >= 110, "rate limit honoured")
 # finished craft query

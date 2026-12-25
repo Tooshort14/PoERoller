@@ -82,13 +82,14 @@ check("_phone_watch" not in THREADS and "_mouse_watch" not in THREADS, f"nobody 
 check(not [c for ms, c, a_ in AFTER if getattr(c, "__name__", "") == "_clip_watch"], "nothing watches the clipboard")
 
 # ----- the pages
-WANT = ["Home", "Map regex", "Alteration odds", "Horticrafting odds", "Essence odds", "Build crafter", "Craft planner", "Recombinator", "Map odds",
-        "Map tracker", "Price check", "Profit finder", "Flip finder", "Search regex", "Settings"]
+WANT = ["Home", "Map regex", "Alteration odds", "Horticrafting odds", "Essence odds", "Build crafter", "Damage check", "Craft planner", "Recombinator", "Map odds",
+        "Map tracker", "Price check", "Profit finder", "Flip finder", "Search regex", "Stash sweep", "Is it safe?", "Settings"]
 check(PAGES == WANT, f"the pages of the Safe version: {PAGES}")
 check(all(p in m.NAV_PAGES and p in m.NAV_ICONS for p in WANT), "every page has its place and icon in the menu")
 check([n for n, _d in a.home.TILES] == [n for n in ("Map regex", "Map odds", "Map tracker", "Alteration odds", "Horticrafting odds", "Essence odds", "Build crafter",
-      "Craft planner", "Recombinator", "Price check", "Profit finder", "Flip finder", "Search regex", "Settings")], "a tile on Home for each of them")
+      "Damage check", "Craft planner", "Recombinator", "Price check", "Profit finder", "Flip finder", "Search regex", "Stash sweep", "Settings")], "a tile on Home for each of them")
 check("Safe" in m.APP_NAME, "it says which version it is")
+check("0 clicks" in a.trust.as_text() and "own risk" not in a.trust.as_text(), "Is it safe? says what this version is")
 
 # ----- nothing sends input, whoever asks
 tried = m.pyautogui.tried
@@ -111,7 +112,10 @@ import ast
 ROOT = os.path.join(HERE, "..")
 RAW = re.compile(r"keybd_event|mouse_event|SendInput|SetCursorPos|PostMessage|SendMessage|Controller\(|ImageGrab\.grab\(|BitBlt|import (?:keyboard|mouse|pydirectinput)\b|SendKeys")
 raw = []
-for f in ["chaos_map_ui.py"] + sorted(n for n in os.listdir(ROOT) if n.startswith("poe1_") and n.endswith(".py")):
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import build_exe
+check(build_exe.FULL_ONLY == ("poe1_fast",) and "poe1_fast" not in sys.modules and not hasattr(m, "FM"), "Fast mode isn't even in the Safe version")
+for f in ["chaos_map_ui.py"] + sorted(n for n in os.listdir(ROOT) if n.startswith("poe1_") and n.endswith(".py") and n[:-3] not in build_exe.FULL_ONLY):
     code = open(os.path.join(ROOT, f), encoding="utf-8").read()
     spots = [(n.lineno, n.end_lineno, n.name) for n in ast.walk(ast.parse(code)) if isinstance(n, ast.FunctionDef)]
     for i, line in enumerate(code.splitlines(), 1):

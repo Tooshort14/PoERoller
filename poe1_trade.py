@@ -767,6 +767,19 @@ def price_summary(values):
             "median": round(v[len(v) // 2], 1), "high": round(v[-1], 1), "bait": bait}
 
 
+def seller_summary(prices, rates):
+    """price_summary of search's listings with one price per seller, their lowest: {..., "sellers": how many of them it counts}, or None. One of
+    three far below the other two is left out as well: what remains isn't a market then."""
+    best = {}
+    for n, p in enumerate(prices):
+        c, who = to_chaos(p, rates), p.get("seller") or n
+        if c is not None and c >= 0:
+            best[who] = min(c, best.get(who, c))
+    v = sorted(best.values())
+    s_ = price_summary(v[1:] if len(v) == 3 and v[0] < 0.4 * v[1] else v)
+    return dict(s_, sellers=s_["n"]) if s_ else None
+
+
 def fmt_chaos(c, divine=None):
     if c is None:
         return "?"
@@ -860,9 +873,10 @@ class TradeClient:
         got = self._req(f"{TRADE_API}/fetch/{','.join(ids)}?query={res.get('id', '')}")
         out = []
         for it in got.get("result") or []:
-            p = ((it or {}).get("listing") or {}).get("price")
+            listing = (it or {}).get("listing") or {}
+            p, who = listing.get("price"), (listing.get("account") or {}).get("name")
             if p:
-                out.append(p)
+                out.append(dict(p, seller=who) if who else p)
         return res.get("total", len(ids)), out, res.get("id", "")
 
     def exchange(self, have, want, league, n=10):
@@ -991,6 +1005,27 @@ def finished_query(base, cls, wanted, need, index, status="securable", ilvl=0, e
     if ilvl:
         q["query"]["filters"]["misc_filters"]["filters"]["ilvl"] = {"min": int(ilvl)}
     return q, found, missing
+
+
+INFLUENCES = ("Shaper", "Elder", "Crusader", "Redeemer", "Hunter", "Warlord")
+
+
+def base_query(base, cls, ilvl=0, influences=(), status="securable"):
+    """Trade query for a base to craft on: any item of that base except uniques (a reroll takes its modifiers off), with these influences and no
+    others, and nothing on it that a craft can't change (corrupted, mirrored, fractured, synthesised)."""
+    no = {"option": "false"}
+    misc = {"corrupted": no, "mirrored": no, "fractured_item": no, "synthesised_item": no}
+    if ilvl:
+        misc["ilvl"] = {"min": int(ilvl)}
+    ids = {i: {"id": f"pseudo.pseudo_has_{i.lower()}_influence", "disabled": False} for i in INFLUENCES}
+    stats = [{"type": kind, "filters": f} for kind, f in (("and", [ids[i] for i in INFLUENCES if i in influences]),
+                                                          ("not", [ids[i] for i in INFLUENCES if i not in influences])) if f]
+    q = {"query": {"status": {"option": status}, "type": base.split(" (")[0], "stats": stats,
+                   "filters": {"type_filters": {"filters": {"rarity": {"option": "nonunique"}}}, "misc_filters": {"filters": misc}}},
+         "sort": {"price": "asc"}}
+    if CATEGORY.get(cls or ""):
+        q["query"]["filters"]["type_filters"]["filters"]["category"] = {"option": CATEGORY[cls]}
+    return q
 
 
 # ---------------------------------------------------------------------------------------------------------------

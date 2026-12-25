@@ -3,6 +3,13 @@ Rolls of Exile 1 - crafting helper for Path of Exile 1
 Install:  pip install pyautogui pyperclip pynput
 Run:      python chaos_map_ui.py   (admin terminal recommended)
 """
+import sys
+
+if "--pob-engine" in sys.argv[1:] and __name__ == "__main__":     # the packed app starts itself once more for the damage check: only the engine, no window
+    import poe1_engine
+    poe1_engine.serve()
+    raise SystemExit(0)
+
 import functools
 import itertools
 import json
@@ -10,9 +17,9 @@ import os
 import queue
 import random
 import re
-import sys
 import threading
 import time
+import types
 import webbrowser
 import hashlib
 import ctypes
@@ -26,11 +33,19 @@ import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog, filedialog
 import tkinter.font as tkfont
 
+import poe1_engine as EN
+import poe1_filter as FL
 import poe1_icon as ICON
+import poe1_luck as LK
+import poe1_trust as TU
+import poe1_upgrade as UP
+import poe1_voice as VO
 from poe1_edition import EDITION
 
 SAFE = EDITION == "safe"        # the Safe version: no automation at all
 SAFE_NO = "The Safe version never clicks, types or moves the mouse."
+if not SAFE:
+    import poe1_fast as FM          # it takes pictures of the screen: not even in the Safe version's download
 
 
 class NoInput:
@@ -151,12 +166,23 @@ APP_NAME = "Rolls of Exile 1 Safe" if SAFE else "Rolls of Exile 1"
 TAGLINE = "Your crafting buddy for PoE1."
 OLD_NAME = "PoE Roller"
 FORMERLY = "Formerly PoE Roller"      # for a few releases after the new name (2026-12-23)
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.6.0"
 # Bump WHATS_NEW_ID when the notes change; the popup shows once per id.
-WHATS_NEW_ID = "2026-12-24 1.5.1"
+WHATS_NEW_ID = "2026-12-25 1.6.0"
 NEWS_KEY = "whats_new_seen_safe" if SAFE else "whats_new_seen"      # each version shows its own notes once
 WHATS_NEW = [
-    ("New in 1.5.1", [
+    ("New in 1.6.0", [
+        "Damage check, a new page: what an item does to your own build's damage and defences before you buy or craft it, what each line of your gear "
+        "gives you, and what to look for next. Path of Building's own engine works it out on your PC. Price check shows it under the price.",
+        "Fast mode for Map chaos, Alteration crafting and Orb spam. The game's own stash search finds the hit, so the run only reads your item when "
+        "it lights up. Off until you tick it, with a slider for the speed. Higher ban risk, and the item has to be in your stash.",
+        "Build crafter: what an item costs to craft or to buy, which item you can go on crafting for a later stage, and what a whole stage costs.",
+        "Craft planner: it can go on with the item you have, and make a copy of your loot filter that shows you the base you need.",
+        "Luck card: after a hit, how lucky it was, to copy for Discord. Share codes: send a craft, a map search or a plan as one line of text.",
+        "Is it safe?, a new page: what this app does and never does, every website it contacts, and whether your copy is the real one.",
+        "Copying an item works with every keyboard language now, and when another program has taken Ctrl+Alt+C.",
+    ]),
+    ("Fixed in 1.6.0", [
         "Your regex means the same as in the game's stash search. Runs rolled past items when it had a number in it "
         "(\"7. to maximum life\"), or ^ or $. Those tries no longer count in \"Your own results\".",
         "A regex from the item regex editor can be pasted into the stash search. Some found nothing there. Old saved ones work "
@@ -166,6 +192,7 @@ WHATS_NEW = [
         "4 times too good. All odds are estimates.",
         "Search terms from the Craft planner and \"Plan this item\" work in a run. Some could match no item before, so the run never "
         "stopped.",
+        "Craft planner: an influence orb works once on an item, so each try counts another one now. Shaper's and Elder's Exalted Orbs are in it too.",
         "Updating no longer asks a question in the middle, waits when a run is going, and works from any folder.",
     ]),
     ("A new name", [
@@ -211,7 +238,18 @@ WHATS_NEW = [
 ]
 if SAFE:
     WHATS_NEW = [
-        ("New in 1.5.1", [
+        ("New in 1.6.0", [
+            "Live helper: you craft, it watches. Press Ctrl+Alt+C on your item after each orb: a small window over the game, and a voice, say what you "
+            "got and what comes next. It opens from the odds pages, Map regex and the Craft planner.",
+            "Stash sweep, a new page: copy the items of a tab one by one, and one search lights up the ones worth keeping.",
+            "Damage check, a new page: what an item does to your own build's damage and defences. Path of Building's own engine works it out on "
+            "your PC. Price check shows it under the price.",
+            "Build crafter: what an item costs to craft or to buy, which item you can go on crafting for a later stage, and what a whole stage costs.",
+            "Craft planner: it can go on with the item you have, and make a copy of your loot filter that shows you the base you need.",
+            "Share codes: send a craft, a map search or a plan as one line of text.",
+            "Is it safe?, a new page: what this app does and never does, every website it contacts, and whether your copy is the real one.",
+        ]),
+        ("Fixed in 1.6.0", [
             "Your regex means the same as in the game's stash search. \"Check the copied item\" missed items when it had a number in it "
             "(\"7. to maximum life\"), or ^ or $.",
             "A regex from the item regex editor can be pasted into the stash search. Some found nothing there. Old saved ones work "
@@ -301,7 +339,7 @@ DEFAULTS = {
     "e_max": 100, "e_stall": 3, "e_mode": "auto", "e_chaos": False, "e_regex": "", "e_adv": True, "e_settle": 0,
     "e_craft": "0", "e_price_ess": "", "e_price_unit": "chaos", "c_price_div": "", "h_price_unit": "chaos",
     "key_start": "f9", "key_stop": "f8", "key_pause": "f10",
-    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_floors": "{}", "bc_floors": "{}", "bc_extra": "[]", "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
+    "pl_class": "Rings", "pl_base": "0", "pl_ilvl": 84, "pl_need": 0, "pl_regex": "", "pl_floors": "{}", "bc_floors": "{}", "bc_extra": "[]", "bc_prices": "{}", "bc_done": "[]", "dmg_skill": "", "pc_damage": True, "fast_map": False, "fast_alt": False, "fast_chaos": False, "fast_speed": 3, "pl_base_cost": "0", "pl_use_fix": True, "pl_fix_miss": 1, "pl_fix_exa": 2, "pl_fix_ann": 6,
     "pl_ann_price": "", "pl_exa_price": "", "pl_inf_price": "",
     "pl_use_fossil": True, "pl_use_horti": True, "pl_use_essence": True, "pl_use_fracture": True,
     "h_regex": "", "h_adv": True, "h_settle": 0, "h_craft": "0", "h_o_auto": True, "h_o_class": "Rings", "h_o_base": "0", "h_o_ilvl": 84,
@@ -326,7 +364,7 @@ DEFAULTS = {
     "c_max": 500, "c_max_aug": 50, "c_max_regal": 5, "c_max_scour": 5, "c_max_exalt": 5, "c_max_annul": 50, "c_action": "stop", "c_regex": "", "c_final_regex": "", "c_settle": 0, "c_settle_p": 0, "c_settle_s": 0,
     "c_final_sides": "", "c_final_sides_rx": "", "c_adv": True, "c_smart": True, "c_smart_pair": True, "c_smart_open": True, "c_target_class": "", "c_close_editor": False,
     "c_trans_x": 150, "c_trans_y": 300, "c_max_trans": 5, "c_mode": "single", "c_prep": True, "c_orb_check": True,
-    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "hold_orb": True, "hold_alt": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "fa_kind": "Map chaos", "fa_src_x": 0, "fa_src_y": 0, "fa_dst_x": 0, "fa_dst_y": 0, "md_x": 0, "md_y": 0, "md_ax": 0, "md_ay": 0, "md_sx": 0, "md_sy": 0, "md_activate": False, "xkey_device": "", "st_grid": "Normal stash tab (12 x 12)", "st_x1": 0, "st_y1": 0, "st_x2": 0, "st_y2": 0, "st_skip_empty": True, "st_trade": False, "st_vendor_below": "2", "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
+    "dry_run": False, "confirm_close": True, "link_tabs": True, "pl_show_fast": True, "auto_plan": True, "watch_clip": True, "collapsed_cards": "SCREEN POSITIONS|FINDING ORBS ON SCREEN|KEYBOARD SHORTCUTS|FIRST-RUN CHECKLIST", "rc_item_price": "", "rc_craft_price": "", "stash_type": "Currency tab", "m_pre": "Any", "m_suf": "Any", "m_wp": "Off", "m_ws": "Off", "m_wmode": "Either", "m_odds_tier": "T16", "c_adv_open": False, "c_show_all": False, "c_class_mem": "", "c_have_trans": "", "c_have_alt": "", "c_have_aug": "", "c_have_regal": "", "c_have_scour": "", "c_have_exalt": "", "c_have_annul": "", "c_recipe": "", "chaos_have": "", "chk_pos": False, "chk_read": False, "chk_dry": False, "chk_set": False, "auto_prices": True, "h_presets": "", "budget_val": "", "budget_unit": "chaos", "focus_guard": True, "hold_orb": True, "hold_alt": True, "mouse_autopause": False, "sidebar_nav": True, "unsafe_on": False, "fa_kind": "Map chaos", "fa_src_x": 0, "fa_src_y": 0, "fa_dst_x": 0, "fa_dst_y": 0, "md_x": 0, "md_y": 0, "md_ax": 0, "md_ay": 0, "md_sx": 0, "md_sy": 0, "md_activate": False, "xkey_device": "", "st_grid": "Normal stash tab (12 x 12)", "st_x1": 0, "st_y1": 0, "st_x2": 0, "st_y2": 0, "st_skip_empty": True, "st_trade": False, "st_vendor_below": "2", "log_path": "", "tracker_on": True, "pause_on_whisper": True, "strategy": "", "hit_value": "", "dry_stop": 0, "overlay_on": True, "overlay_hud": True, "overlay_corner": "Top right", "overlay_alpha": 0.92, "trade_league": "", "pc_status": "Instant buyout (Merchant's Tabs)", "pc_pct": 90, "pc_pseudo": True, "xkey_price": "f7", "xkey_regex": "", "phone_control": True, "xkey_chat1": "", "chat1_cmd": "", "xkey_chat2": "", "chat2_cmd": "", "xkey_chat3": "", "chat3_cmd": "", "xkey_chat4": "", "chat4_cmd": "", "xkey_chat5": "", "chat5_cmd": "", "xkey_chat6": "", "chat6_cmd": "", "xkey_chat7": "", "chat7_cmd": "", "xkey_chat8": "", "chat8_cmd": "", "alert_on": True, "luck_card": True, "voice_on": True, "voice_volume": 80, "lh_pos": "", "sw_min_chaos": "5", "sw_min_top": 2, "sw_tier2": False, "sw_regex": "", "notify_url": "", "c_price_league": "", "c_price_alt": "", "c_price_regal": "", "c_price_exalt": "", "c_price_scour": "", "c_price_trans": "", "c_price_aug": "", "c_price_mode": "per",
 }
 for _p in ("h", "e"):
     DEFAULTS.update({_p + "_fix": False, _p + "_fix_keep": 0, _p + "_fix_pre": 0, _p + "_fix_suf": 0,
@@ -581,16 +619,18 @@ PLAN_C = "#c792ea"
 NAV_SECTIONS = (("roll", "ROLL MAPS", ACCENT), ("craft", "CRAFT", BLUE), ("plan", "PLAN", PLAN_C),
                 ("market", "MARKET", GREEN), ("tools", "TOOLS", ORANGE))
 NAV_ICONS = {"Home": "\u2302", "Map chaos": "\u2b22", "Dashboard": "\u25d4", "Alteration crafting": "\u2727",
-             "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Build crafter": "\u2692", "Craft planner": "\u2394",
-             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Search regex": "\u2315", "Stash tools": "\u25a6", "Settings": "\u2699"}
+             "Horticrafting": "\u2698", "Essence / Chaos": "\u25c8", "Build crafter": "\u2692", "Damage check": "\u2694", "Craft planner": "\u2394",
+             "Recombinator": "\u21c4", "Price check": "\u25c6", "Profit finder": "\u25b2", "Flip finder": "\u21c5", "Map tracker": "\u231b", "Hotkeys": "\u2328", "Search regex": "\u2315", "Stash tools": "\u25a6",
+             "Is it safe?": "\u2713", "Settings": "\u2699"}
 NAV_PAGES = {"Home": "top", "Map chaos": "roll", "Dashboard": "roll", "Map tracker": "roll", "Alteration crafting": "craft",
-             "Horticrafting": "craft", "Essence / Chaos": "craft", "Build crafter": "plan", "Craft planner": "plan",
+             "Horticrafting": "craft", "Essence / Chaos": "craft", "Build crafter": "plan", "Damage check": "plan", "Craft planner": "plan",
              "Recombinator": "plan",
-             "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Search regex": "tools", "Stash tools": "tools", "Settings": "bottom"}
+             "Price check": "market", "Profit finder": "market", "Flip finder": "market", "Hotkeys": "tools", "Search regex": "tools", "Stash tools": "tools",
+             "Is it safe?": "bottom", "Settings": "bottom"}
 # The pages of the Safe version that have another name there: they are the parts of a page that need no clicks. A page of the
 # full version with None isn't in the Safe version at all.
 SAFE_PAGES = {"Map chaos": "Map regex", "Dashboard": "Map odds", "Alteration crafting": "Alteration odds", "Horticrafting": "Horticrafting odds",
-              "Essence / Chaos": "Essence odds", "Hotkeys": None, "Stash tools": None}
+              "Essence / Chaos": "Essence odds", "Hotkeys": None, "Stash tools": "Stash sweep"}
 for _full, _safe in SAFE_PAGES.items():
     if SAFE and _safe:
         NAV_ICONS[_safe], NAV_PAGES[_safe] = NAV_ICONS[_full], NAV_PAGES[_full]
@@ -930,6 +970,7 @@ class OrbHand:
     def __init__(self, app, move, wait, on=False, focus=False):
         self.app, self.move, self.wait, self.on, self.orb = app, move, wait, bool(on) and not DRY["on"], None
         self.focus = focus
+        self.pace, self.clicked = None, 0        # Fast mode: a wait before every click that uses an orb, and when the last one was
         app.hand = self                   # App._sleep calls tick(), and _on_key asks whether Shift is held
 
     def holds(self, orb):
@@ -975,6 +1016,8 @@ class OrbHand:
                     pyautogui.keyDown("shift")
                     self.orb = tuple(orb)
             self.move(item); self.wait()
+            if self.pace:
+                self.pace()
             if not keep:
                 break
             if self.hold_up():
@@ -996,6 +1039,16 @@ class OrbHand:
                 break
         self.wait()
 
+    def again(self):
+        """One more click with the orb in hand, where the mouse is (Fast mode). False, and no click, when Shift went up or the run is held up."""
+        self.pace()
+        if self.app.stop_event.is_set():
+            raise Halted()
+        if self.orb is None or not self.holds(self.orb) or self.hold_up():
+            return False
+        release_modifiers("shift")
+        return self._click()
+
     def _click(self, key=None):
         """The click on the item, with `key` down for it. False, and no click, when another window is in front by now."""
         try:
@@ -1007,6 +1060,7 @@ class OrbHand:
             if self.away():
                 return False
             pyautogui.click(button="left")
+            self.clicked = time.perf_counter()
             if key:
                 time.sleep(0.05)
             return True
@@ -1141,6 +1195,10 @@ class Slot:
         name in the run's counts."""
         self.before, self.text, self.orb = self.text, None, orb
 
+    def rolled(self):
+        """Fast mode used orbs on the item and saw it change. What is on it now isn't known until the next read."""
+        self.before = self.text = self.orb = None
+
     def alive(self, orb):
         """The last click that did nothing is off the run's counts already."""
         self.dead[orb] = max(0, self.dead.get(orb, 0) - 1)
@@ -1165,6 +1223,285 @@ class Slot:
                 was = new
             if n == self.waits:
                 return name
+
+
+def own_windows():
+    """[left, top, right, bottom] of each window of this program that is on the screen (asked from a run's thread, so not through tkinter)."""
+    out = []
+    try:
+        u, pid = ctypes.windll.user32, ctypes.wintypes.DWORD()
+
+        def each(h, _x):
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if pid.value == os.getpid() and u.IsWindowVisible(h) and not u.IsIconic(h):
+                r = ctypes.wintypes.RECT()
+                u.GetWindowRect(h, ctypes.byref(r))
+                if r.right - r.left > 4 and r.bottom - r.top > 4:
+                    out.append((r.left, r.top, r.right, r.bottom))
+            return True
+        kind = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+        u.EnumWindows(kind(each), 0)
+    except Exception:
+        pass
+    return out
+
+
+class FastMode:
+    """Fast mode of one run: the game's own stash search says when an orb hit (poe1_fast), so the item isn't copied after every orb.
+    turn() types the searches the first time, and again after the run had to wait, and then uses orb after orb while the item stays grey. It
+    needs the orb in hand, and never clicks before the new roll is on the screen: an orb could land on an item that hit. read() compares the light
+    with what the run read afterwards. When anything isn't clear the run goes on the normal way, one orb and one look at a time, and say() tells
+    the player why."""
+    WAIT = 3.0                            # seconds a new roll may take to show up (it takes .06 to .12). Then the stack and the item are read
+    AREA = (.385, .815, .575, .848)       # the text in the stash's search box, in heights of the game's window from its left top corner (3.30.0f)
+    EMPTY = (.30, .77)                    # a spot under the stash where no item is
+
+    def __init__(self, app, hand, slot, guard, orb, item, terms, normalize, need=0, one=False, gap=0, say=lambda text, color: None):
+        self.app, self.hand, self.slot, self.guard, self.orb, self.item, self.normalize, self.gap, self.say = app, hand, slot, guard, orb, item, normalize, gap, say
+        self.raws = [t.raw for t in terms]
+        self.typed, self.exact = FM.wanted(self.raws, need, one)
+        self.off, self.why, self.watch, self.waits, self.strikes, self.told, self.again = "", None, None, None, 0, False, 0
+        self.terms, self.names = terms, normalize is craft_match_text        # names: the run looks at the names of the modifiers, too
+        hand.pace = self.pace
+        if not self.typed:
+            self.stop(f"your regex is longer than the {FM.BOX} letters that the game's search box takes")
+
+    def stop(self, why):
+        """No Fast mode for the rest of this run."""
+        self.off = why
+        self.say(f"Fast mode is off for {'the rest of ' if self.told else ''}this run: {why}. It goes on the normal way.", ACCENT)
+
+    def alive(self):
+        if self.app.stop_event.is_set():
+            raise Halted()
+        self.hand.tick()
+
+    def pace(self, early=0):
+        """The speed limit: the last orb is at least `gap` seconds old after this. early: seconds to be back before that. True: it had to wait."""
+        end, waited = self.hand.clicked + self.gap - early, False
+        while not self.app.stop_event.is_set():
+            left = end - time.perf_counter()
+            if left <= 0:
+                return waited
+            waited = True
+            self.hand.tick()
+            time.sleep(min(left, 0.02))
+        return waited
+
+    def says(self, text):
+        """What the light has to be for an item with this text."""
+        return "lit" if all(t.search(text) for t in parse_terms(self.typed, self.normalize)[0]) else "grey"
+
+    # ----- typing the searches and finding the line
+    def type(self, words):
+        """Puts a text into the search box of the open stash: Ctrl+F, all of it, paste. "" empties it. No Enter: without the box it would open the
+        chat. False when another window came to the front."""
+        if SAFE:
+            raise RuntimeError(SAFE_NO)
+        self.alive()
+        if self.hand.hold_up():
+            return False
+        pyperclip.copy(words or " ")
+        release_modifiers()
+        ok = None if not self.hand.focus else (lambda: not self.hand.away())
+        done = press_keys("ctrl", "f", ok=ok)
+        self.app._sleep(0.08)
+        done = done and press_keys("ctrl", "a", ok=ok) and (press_keys("ctrl", "v", ok=ok) if words else self._key("delete"))
+        self.app._sleep(0.3)                      # the light follows in a frame or two; the paste can take a moment
+        self.alive()
+        return bool(done)
+
+    def _key(self, k):
+        if self.hand.hold_up():
+            return False
+        pyautogui.press(k)
+        return True
+
+    def area(self):
+        l, t, _r, b = self.watch.rect
+        h = b - t
+        return tuple(int(x) for x in (l + self.AREA[0] * h, t + self.AREA[1] * h, l + self.AREA[2] * h, t + self.AREA[3] * h))
+
+    def words(self):
+        """What the search box shows, as a picture."""
+        box = self.area()
+        return FM.ink(self.watch.picture(box), box, box)
+
+    def start(self, text):
+        """Types the searches and finds the line around the item, which the run just read (text) and which isn't done. True when Fast mode can go."""
+        self.hand.drop()
+        self.waits, self.watch = self.slot.waits, None
+        dark = search_misses(self.terms, text) if self.names else False
+        if dark or dark is None and craft_rarity(text) != "Magic":
+            return self.stop("your regex goes by the name of a modifier, and the game's search doesn't see that on this item" if dark else
+                             "the app doesn't know what this item can roll, so it can't tell if the game's search sees everything that your regex looks for")
+        grab, (l, t, w, h) = FM.screen(), _game_rect()
+        if not grab:
+            return self.stop("the app can't see the game's window")
+        self.watch = watch = FM.Watch(grab, (l, t, l + w, t + h))
+        self.hand.move(self.item)
+        self.app._sleep(0.12)
+        x, y = (int(v) for v in pyautogui.position())
+        try:
+            box, shots, boxes = watch.around(x, y), [], []
+            if FM.blank(watch.picture(box)):          # before anything is typed: without a picture nobody knows where the typing went
+                return self.stop("the app can't see the game's screen")
+            tries = FM.control(self.raws, lambda p: bool(Term(p, self.normalize).search(text)))
+            for words in tries + [FM.NOTHING]:
+                if not self.type(words):
+                    return False                      # held up: the run waits, and this starts again after it
+                shots.append(watch.picture(box))
+                boxes.append(self.words())
+            open_ = boxes[-1] != boxes[0]
+            if not all(watch.learn_line(box, shot, shots[-1], x, y) for shot in shots[:-1]):
+                known = open_ and self._any_light(box, shots[-1], text, x, y)
+                self._leave(open_)
+                return self.stop("the game's search doesn't read your regex the way this app does" if known else
+                                 "the item didn't light up in the stash search. It has to be in your stash (a normal tab, or the big slot in the middle of the Currency "
+                                 "tab), not in your inventory")
+            if not self.type(self.typed):
+                return False
+            if watch.light() != self.says(text):
+                self._leave(open_)
+                return self.stop("the light of the stash search doesn't fit the item")
+            self.shown = self.words()
+            if open_:
+                pyautogui.press("enter")              # leaves the box, or it would keep the keys that copy the item
+                self.app._sleep(0.05)
+        except LookupError as e:
+            return self.stop(str(e))
+        if not self.told:
+            self.told = True
+            most = f", at most {round(1 / self.gap)} orb{'' if self.gap == 1 else 's'} a second" if self.gap else ", with no speed limit"
+            self.say(f"Fast mode is on{most}: the app reads the item when the stash search lights it up, and once every {FM.EVERY} orbs. Leave the search box "
+                     "alone until the run is over.", GREEN)
+        return True
+
+    def _any_light(self, box, grey, text, x, y):
+        """Does the item light up with a word of its own name? Then it is in the stash, and the regex is the problem."""
+        head = without_help(text)
+        words = [w for ln in head[2:4] if not ln.startswith("--") for w in re.findall(r"[^\W\d_]{4,}", ln)]
+        return bool(words) and self.type(f'"{max(words, key=len)}"') and self.watch.learn_line(box, self.watch.picture(box), grey, x, y)
+
+    def _leave(self, open_):
+        """Empties the search box, or the whole stash would stay grey, and leaves it."""
+        if open_ and self.type(""):
+            pyautogui.press("enter")
+            self.app._sleep(0.05)
+
+    def _find_box(self):
+        """Finds the item's box on the screen while the orb is in hand (it can be in another place then). The mouse leaves the item for a moment."""
+        watch = self.watch
+        l, t, _r, b = watch.rect
+        at, wide = tuple(pyautogui.position()), watch.wide()
+        pyautogui.moveTo(int(l + self.EMPTY[0] * (b - t)), int(t + self.EMPTY[1] * (b - t)))
+        self.app._sleep(0.2)
+        off = watch.picture(wide)
+        pyautogui.moveTo(*at)
+        self.app._sleep(0.3)
+        looks = []
+        for _ in range(8):
+            looks.append(watch.picture(wide))
+            self.app._sleep(0.06)
+        self.alive()
+        return watch.learn_box(wide, off, looks, own_windows())
+
+    # ----- orb after orb
+    def turn(self, text, more, did):
+        """The run's next orbs on an item that it read (text) and that isn't done. more(): may another orb be used? did(): one was, and the item has a new
+        roll. Returns how many; the run reads the item then. 0: it uses its next orb the normal way."""
+        self.why = None
+        if self.off:
+            return 0
+        if self.watch is None or self.waits != self.slot.waits:
+            if not self.start(text):
+                return 0
+        if not self.hand.holds(self.orb) or not self.guard.has(self.orb) or not more():
+            return 0                                  # the first orb of a stack goes the normal way: it is picked up and held then
+        n = [0]
+
+        def one():
+            n[0] += 1
+            self.slot.rolled()
+            did()
+        try:
+            self.why = self._orbs(more, one)
+        except LookupError as e:
+            self.why = ""
+            self.stop(str(e))
+        return n[0]
+
+    def _orbs(self, more, did):
+        """Orb after orb while the item stays grey. Returns why it stopped: "lit", "look" (time to read the item once), "stack" (it is empty), "limit",
+        "wait" (the run is held up), "late" (nothing new came after the last click), or "" (the screen isn't clear)."""
+        watch, hand, n = self.watch, self.hand, 0
+        if watch.window is None and not self._find_box():
+            watch.window = None
+            self.stop("the item's box can't be seen clearly")
+            return ""
+        if self.words() != self.shown:                # somebody typed in the box: the searches are typed again before the next orb
+            self.again += 1
+            self.watch = None
+            if self.again > 3:
+                self.stop("the search in your stash keeps changing")
+            return ""
+        at = tuple(pyautogui.position())
+        text, light = watch.look()
+        while more():
+            self.alive()
+            if light == "grey" and n < FM.EVERY and self.pace(0.05):
+                text, light = watch.look()            # it waited: is everything still as it was?
+            self.alive()
+            if hand.hold_up():
+                return "wait"
+            if light != "grey" or not watch.there(text) or tuple(pyautogui.position()) != at:
+                return "lit" if light == "lit" else ""
+            if n >= FM.EVERY:
+                return "look"
+            if not self.guard.has(self.orb):
+                return "stack"
+            if not hand.again():
+                return ""                             # Shift went up: the orb is gone
+            self.guard.take(self.orb)
+            got = watch.next_roll(text, time.perf_counter, self.WAIT, self.alive)
+            if not got:
+                if self._used():
+                    did()
+                return "late"
+            text, light = got
+            n += 1
+            did()
+        return "limit"
+
+    def _used(self):
+        """Nothing new came after the last click. Did it use an orb? The stack says so."""
+        left = self.guard.left[self.guard._key(self.orb)]                # what is there if it did
+        self.guard.forget()
+        try:
+            self.guard.peek(self.orb)
+        except NoOrb:
+            return left <= 0                          # that was the last one. Or the stash was closed: the run finds that out by itself
+        if self.guard.left[self.guard._key(self.orb)] <= left:
+            return True
+        self.guard.used[self.guard._key(self.orb)] -= 1
+        return False
+
+    def read(self, text):
+        """The run read the item after turn(). Does the light tell the truth?"""
+        why, self.why = self.why, None
+        if why is None or self.off or self.watch is None or self.waits != self.slot.waits or not text:
+            return
+        try:
+            light = self.watch.light()
+        except LookupError as e:
+            self.stop(str(e))
+            return
+        if light and light != self.says(text):
+            self.stop("the light of the stash search and the item's text don't agree")
+        elif not light or why in ("late", ""):
+            self.strikes += 1
+            if self.strikes >= 4:
+                self.stop("the screen or the server isn't steady enough")
 
 
 def position_read_check(app, adv):
@@ -1980,6 +2317,102 @@ def _bg_of(widget):
         return CARD
 
 
+def low_priority_thread():
+    """Runs the calling thread below normal priority (Windows): a long calculation then doesn't slow the game."""
+    try:
+        if sys.platform == "win32":
+            k = ctypes.windll.kernel32
+            k.SetThreadPriority(k.GetCurrentThread(), -2)           # THREAD_PRIORITY_LOWEST
+    except Exception:
+        pass
+
+
+class Slider(tk.Canvas):
+    """A slider with a dot for each place, for a tk.IntVar: click, drag, or the arrow keys. The mouse wheel scrolls the page, as over every field."""
+
+    def __init__(self, parent, var, lo, hi, bg=CARD, width=250):
+        super().__init__(parent, width=width, height=24, bg=bg, highlightthickness=1, highlightbackground=bg, highlightcolor=ACCENT, cursor="hand2", takefocus=1)
+        self.var, self.lo, self.hi = var, lo, hi
+        for ev in ("<Button-1>", "<B1-Motion>"):
+            self.bind(ev, lambda e: (self.focus_set(), self.pick(self.at(e.x))))
+        for key, step in (("<Left>", -1), ("<Down>", -1), ("<Right>", 1), ("<Up>", 1), ("<Home>", lo - hi), ("<End>", hi - lo)):
+            self.bind(key, lambda e, d=step: self.pick(self.value() + d))
+        self.bind("<Configure>", lambda e: self.draw())
+        var.trace_add("write", lambda *a: self.draw())
+        self.draw()
+
+    def value(self):
+        return max(self.lo, min(self.hi, _ival(self.var, self.lo)))
+
+    def pick(self, v):
+        v = max(self.lo, min(self.hi, v))
+        if v != self.value():
+            self.var.set(v)
+
+    def _x(self, v):
+        w = max(self.winfo_width(), 40)
+        return 11 + (v - self.lo) * (w - 22) / (self.hi - self.lo)
+
+    def at(self, x):
+        """The place next to this point."""
+        return min(range(self.lo, self.hi + 1), key=lambda v: abs(self._x(v) - x))
+
+    def draw(self):
+        try:
+            now, y = self.value(), max(self.winfo_height(), 10) / 2
+            self.delete("all")
+            for end, color in ((self.hi, BORDER), (now, ACCENT)):
+                self.create_line(self._x(self.lo), y, self._x(end), y, fill=color, width=5, capstyle="round")
+            for v in range(self.lo, self.hi + 1):
+                self.create_oval(self._x(v) - 2, y - 2, self._x(v) + 2, y + 2, fill=BG if v < now else MUTED, width=0)
+            self.create_oval(self._x(now) - 8, y - 8, self._x(now) + 8, y + 8, fill=ACCENT, outline=BG, width=2)
+        except tk.TclError:                          # the window is closing
+            pass
+
+
+FAST_TIP = "" if SAFE else (
+            "The game's own stash search finds the hit. The app types your regex into the search box of your stash, holds the orb with Shift, and uses orb after orb. It "
+            f"reads the item when it lights up, and once every {FM.EVERY} orbs. The item has to be in your stash: a normal tab, or the big slot in the middle of the Currency "
+            "tab. In your inventory nothing lights up. When the app can't see the light, the run goes on the normal way and tells you why. Clicking this fast is easier "
+            "for GGG to notice than the normal way.")
+SPEED_TIP = ("The most Fast mode uses in a second, the same on every page. A slow game or connection makes it slower, never faster. The game can throw you out for \"performing "
+             "too many actions too fast\", and nobody outside GGG knows where that starts: slower is safer. All the way to the right there is no limit: the next orb goes as soon "
+             "as the new roll shows. A change counts from the next start.")
+
+
+class FastBox(tk.Frame):
+    """Fast mode's tick, its warning, and the speed, which only shows while it's ticked. key: the page's setting; most: how many orbs a run uses."""
+
+    def __init__(self, parent, app, key, most, more_tip="", wide=250):
+        super().__init__(parent, bg=CARD)
+        self.on, self.speed, self.most = app.vars[key], app.vars["fast_speed"], most
+        tipped(self, ttk.Checkbutton, FAST_TIP + (" " + more_tip if more_tip else ""), text="Fast mode", variable=self.on).pack(anchor="w")
+        tk.Label(self, text="Higher ban risk. The item has to be in your stash.", bg=CARD, fg=ACCENT, font=("Segoe UI", 9)).pack(anchor="w", padx=(24, 0))
+        self.row = row = tk.Frame(self, bg=CARD)
+        top = tk.Frame(row, bg=CARD)
+        top.pack(fill="x")
+        ttk.Label(top, text="Speed").pack(side="left")
+        InfoIcon(top, SPEED_TIP).pack(side="left", padx=(6, 0))
+        self.word = tk.Label(top, text="", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 10))
+        self.word.pack(side="right")
+        Slider(row, self.speed, 1, FM.NO_LIMIT, width=wide).pack(fill="x", pady=(2, 0))
+        self.note = tk.Label(row, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="w")
+        self.note.pack(fill="x")
+        for v in (self.on, self.speed, most):
+            v.trace_add("write", lambda *a: self.show())
+        self.show()
+
+    def show(self):
+        """The speed: only while Fast mode is ticked, and what a run's orbs take with it."""
+        if not self.on.get():
+            self.row.pack_forget()
+            return
+        speed = max(1, _ival(self.speed, 3))
+        self.word.config(text=FM.speed_words(speed))
+        self.note.config(text=FM.how_long(max(1, _ival(self.most, 1)), speed) + " (estimate)")
+        self.row.pack(fill="x", padx=(24, 0), pady=(8, 0))
+
+
 def tipped(parent, cls, tip, **kw):
     """Make `cls(**kw)` with an info icon beside it. Returns the wrapper frame: pack or grid that.
     The real widget is on `.w`."""
@@ -1990,6 +2423,26 @@ def tipped(parent, cls, tip, **kw):
     Tooltip(w, tip, delay=700)
     fr.w = w
     return fr
+
+
+SHARE_TIPS = ("Copies {what} as one line of text, to paste on Discord or Reddit. Whoever gets it presses Paste share code here.",
+              "Loads {what} that somebody sent you: copy the whole code first.")
+
+
+def share_buttons(parent, what, copy, paste):
+    """Copy share code and Paste share code. what: 'this plan'..., for their tips."""
+    fr = tk.Frame(parent, bg=_bg_of(parent))
+    for text, tip, cmd in (("Copy share code", SHARE_TIPS[0], copy), ("Paste share code", SHARE_TIPS[1], paste)):
+        tipped(fr, ttk.Button, tip.format(what=what), text=text, command=cmd).pack(side="left", padx=(0, 6))
+    return fr
+
+
+def clip_text():
+    """The clipboard's text on a press of a button, '' when it can't be read."""
+    try:
+        return pyperclip.paste() or ""
+    except Exception:
+        return ""
 
 
 _AUTO_TEXTS = []
@@ -2929,6 +3382,23 @@ def results_get(tab, key, made=""):
     return tries, hits
 
 
+def results_open(tab, key, made=""):
+    """(tries, runs) with this exact target, orb and item since the last time it was hit."""
+    tries, runs, key = 0, 0, game_regex(key)
+    try:
+        with open(CRAFT_RESULTS_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("tab") == tab and game_regex(r.get("key")) == key and r.get("made", "") == made and not results_misread(r):
+                    tries, runs = (0, 0) if int(r.get("hits", 0)) else (tries + int(r.get("tries", 0)), runs + 1)
+    except OSError:
+        pass
+    return tries, runs
+
+
 def results_text(tries, hits, unit, made=""):
     if tries <= 0:
         return ""
@@ -2969,15 +3439,19 @@ class OwnRuns:
     """What a run adds to your own results: rows of tries and hits, one per orb and item, because both change the odds.
     The next read of the item says what a try gave. If the run had to wait in between, the item there can be one the
     player put in, so that try counts as nothing. The same goes for a try the run never saw the result of, and for the last
-    ones with an orb if they changed nothing: there were no orbs or no lifeforce left."""
+    ones with an orb if they changed nothing: there were no orbs or no lifeforce left. An orb that rerolls the whole item never
+    gives the same one twice, so there every try that changed nothing was a click that missed (a Blessed Orb gives the same roll
+    1 time in 11). won: the last try was a hit. adv: the copies name each modifier (Ctrl+Alt+C). smart: how the run uses Orbs of Augmentation
+    on this item on the way, if it does."""
+    REROLLS = re.compile(r"^$|Orb of Alteration|Chaos Orb|Essence of |^Reforge ")
 
     def __init__(self, slot):
-        self.slot, self.rows, self.waits, self.open, self.before, self.same = slot, [], 0, False, None, 0
+        self.slot, self.rows, self.waits, self.open, self.before, self.same, self.smart = slot, [], 0, False, None, 0, None
 
     def item(self, text):
         """The item in the slot from here on."""
         self._end()
-        self.rows.append({"with": "", "item": text, "tries": 0, "hits": 0})
+        self.rows.append({"with": "", "item": text, "tries": 0, "hits": 0, "won": False, "adv": has_adv_text(text), **({"smart": self.smart} if self.smart else {})})
 
     def tried(self, name=""):
         """One orb (or station craft) was used on it."""
@@ -2986,19 +3460,34 @@ class OwnRuns:
         if row["with"] != name:
             self._end()
             if row["tries"]:
-                row = dict(row, tries=0, hits=0)
+                row = dict(row, tries=0, hits=0, won=False)
                 self.rows.append(row)
             row["with"] = name
         row["tries"] += 1
         self.waits, self.open, self.before = self.slot.waits, True, self.slot.before
+
+    def grey(self):
+        """Fast mode: the next orb goes on the item, because the stash search didn't light it up. So the last try, if it isn't judged yet, was no hit."""
+        if self.open:
+            self.open = False
+            if self.REROLLS.search(self.rows[-1]["with"]):
+                self.rows[-1]["tries"] -= self.same
+            self.same, self.rows[-1]["won"] = 0, False
 
     def judge(self, text, hit):
         """The item was read again: does it have the target?"""
         if self.open and self.slot.waits != self.waits:
             self.item(text)
         elif self.open:
-            self.rows[-1]["hits"] += bool(hit)
-            self.same, self.open = self.same + 1 if text == self.before else 0, False
+            row, self.open = self.rows[-1], False
+            row["adv"] = row["adv"] or has_adv_text(text)
+            if text == self.before:
+                self.same += 1
+                return
+            if self.REROLLS.search(row["with"]):
+                row["tries"] -= self.same
+            self.same = 0
+            row["hits"], row["won"] = row["hits"] + bool(hit), bool(hit)
 
     def _unknown(self):
         if self.open:
@@ -3023,13 +3512,18 @@ def own_key(cfg):
     return str(cfg.get("regex", "")).strip() + (f"|at least {need}" if need > 0 else "")
 
 
+def results_made(row, how=""):
+    """The orb and the item of a row, as the results file has them: "with Chaos Orb on Ruby Ring, item level 84"."""
+    used, item = " and ".join(x for x in (row["with"], how) if x), results_item(row["item"])
+    return " ".join(x for x in (f"with {used}" if used else "", f"on {item}" if item else "") if x)
+
+
 def results_note(tab, key, rows, unit, how=""):
     """Files a finished run (OwnRuns rows) and returns a line for the log per orb and item. how: what else changes the
     odds ("the fix-up")."""
     sums = {}
     for r in rows:
-        used, item = " and ".join(x for x in (r["with"], how) if x), results_item(r["item"])
-        got = sums.setdefault(" ".join(x for x in (f"with {used}" if used else "", f"on {item}" if item else "") if x), [0, 0])
+        got = sums.setdefault(results_made(r, how), [0, 0])
         got[0] += r["tries"]
         got[1] += r["hits"]
     for made, (tries, hits) in sums.items():
@@ -3037,14 +3531,63 @@ def results_note(tab, key, rows, unit, how=""):
     return [results_text(*results_get(tab, key, made), unit, made) for made, (tries, _h) in sums.items() if tries > 0]
 
 
-def log_own_results(page, tab):
-    """At the end of a run: files what it adds to your own results (its "own" message) and shows them."""
+def log_own_results(page, tab, won=False):
+    """At the end of a run: files what it adds to your own results (its "own" message) and shows them. won: it ended with the target,
+    so there is a luck card."""
     own, page._own = getattr(page, "_own", None), None
     try:
+        earlier = results_open(tab, own[0], results_made(own[1][0], own[3])) if own and won and len(own[1]) == 1 else (0, 0)
         for ln in results_note(tab, *own) if own else ():
             page._log(ln, BLUE)
+        if own and won:
+            luck_after(page.app, tab, *own, earlier=earlier)
     except Exception:
         log_error("own results", *sys.exc_info())
+
+
+def luck_card(tab, key, row, unit, note="", earlier=(0, 0)):
+    """The luck card of a run that found its target once: what it took, the average, and how lucky that was. earlier: (tries, runs) for the same
+    target, orb and item that ended without it: without them every run that finds something before its limit would look lucky."""
+    regex, _x, need = key.partition("|at least ")
+    p = hit_chance(tab, regex, int(need or 0), row["item"], row["with"], row.get("smart") if row.get("adv") else None, adv=row.get("adv"))
+    n, found = row["tries"] + earlier[0], item_base(row["item"])
+    name = "Orb of Alteration" if tab == "alt" else row["with"] if tab == "essence" and row["with"] else unit
+    what = count_text(n, "", name) if tab != "horti" else plural(n, "Horticrafting craft")
+    title = " \u00b7 ".join([found[-1], f"item level {found[0].ilvl}"]) if found else results_item(row["item"])
+    avg = f"Average: about {1 / p:,.{0 if p <= 0.1 else 1}f} (estimate)" if p else ""
+    runs = f"Over {earlier[1] + 1} runs." if earlier[1] else ""
+    return LK.card(title, f"Hit in {what}", " ".join(x for x in (avg, runs, note) if x), p, n)
+
+
+def luck_after(app, tab, key, rows, unit, how="", note="", earlier=(0, 0)):
+    """After a run whose last try was its one hit, on one item: works out the luck card beside the window and shows it. Not for a run whose tries
+    weren't all the same (a fix-up, another item in between), nor for several hits, nor in the middle of a factory run (the card could lie over
+    its next click)."""
+    if (len(rows) != 1 or rows[0]["hits"] != 1 or not rows[0].get("won") or rows[0].get("mixed") or how == "the fix-up" or DRY["on"] or not app.vars["luck_card"].get()
+            or app._factory):
+        return
+
+    def work():
+        try:
+            app.q.put(("luck", luck_card(tab, key, rows[0], unit, note, earlier)))
+        except Exception:
+            log_error("luck card", *sys.exc_info())
+    threading.Thread(target=work, daemon=True).start()
+
+
+def augment_fits(text, terms, sides_of, slots=(1, 1), pair=True, alone=True):
+    """True when a magic item has one modifier and an Orb of Augmentation could finish it: only one wanted term is missing, and the
+    empty slot is on a side that it can be on. sides_of: {id(term): its sides}. pair: with several stats wanted (the lone modifier is
+    one of them then), alone: with a single one."""
+    sides = craft_item_sides(text)
+    if len(sides) != 1 or any(t.neg and not t.search(text) for t in terms):
+        return False
+    free = {sd for sd, n in zip("PS", slots) if sides.count(sd) < n}
+    pos = [t for t in terms if not t.neg]
+    missing = [t for t in pos if not t.search(text)]
+    if len(missing) != 1 or not free & set(sides_of.get(id(missing[0]), ())):
+        return False
+    return bool(pair if len(pos) >= 2 else alone)
 
 
 class CraftTab(ttk.Frame):
@@ -3168,7 +3711,10 @@ class CraftTab(ttk.Frame):
             row=6, column=0, columnspan=6, sticky="w", pady=(10, 0))
         tipped(f2, ttk.Checkbutton, EXTRA_TIPS["hold_alt"], text="...and Alt + click for Augmentations",
                variable=self.vars["hold_alt"]).grid(row=7, column=0, columnspan=6, sticky="w", padx=(18, 0), pady=(2, 0))
-        r = 8
+        if not SAFE:
+            FastBox(f2, app, "fast_alt", self.vars[CRAFT_MAX_VARS["alt"]], "For Single item. When you want one stat it uses Alterations only: smart Augmentations would need "
+                    "a look at every roll. It takes more Alterations then, but much less time.").grid(row=8, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        r = 9
         tipped(f2, ttk.Checkbutton, EXTRA_TIPS["c_prep"], text="Prepare the item",
                variable=self.vars["c_prep"]).grid(row=r, column=0, columnspan=6, sticky="w", pady=(10, 0))
         ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
@@ -3245,6 +3791,8 @@ class CraftTab(ttk.Frame):
                           ("Export...", self._export_preset), ("Import...", self._import_preset))):
             tipped(pbar, ttk.Button, PRESET_TIPS[text], text=text, command=cmd, width=10
                    ).grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 6), pady=(0, 4))
+        share_buttons(pbar, "this craft: the target, the final regex and what happens after a hit", self.copy_code, self.paste_code).grid(
+            row=2, column=0, columnspan=3, sticky="w", pady=(0, 4))
         ttk.Label(prow, text="Quick recipe", style="Muted.TLabel").grid(row=2, column=0, padx=(0, 8), pady=(6, 0))
         rbar = ttk.Frame(prow, style="Card.TFrame")
         rbar.grid(row=2, column=1, sticky="ew", pady=(6, 0))
@@ -3892,6 +4440,35 @@ class CraftTab(ttk.Frame):
         self._apply_preset(self._find(added[-1]))
         self._log(f"Imported: {', '.join(added)}", GREEN)
 
+    def copy_code(self):
+        p = {k: v for k, v in self._fields().items() if k not in ("max", "orb_check")}         # limits are everybody's own
+        if not p["regex"].strip():
+            self._log("Type a target first: there is nothing to share yet.", RED)
+            return
+        self.clipboard_clear()
+        self.clipboard_append(ST.make_code("craft", {"name": self.cpreset_var.get() or "Shared craft", **p}))
+        self._log("Share code copied: paste it anywhere. Others use Paste share code.", GREEN)
+
+    def paste_code(self):
+        """A craft from a share code: added to the saved crafts, like an imported one. The orb limits stay as they are."""
+        try:
+            d = ST.read_code(clip_text(), "craft")
+            p = self.clean_preset(d)
+            if not p or not p.get("regex", "").strip():
+                raise ValueError("The code has no craft in it.")
+        except ValueError as e:
+            self._log(str(e), RED)
+            return
+        p.pop("max", None)
+        base, n = p["name"], 2
+        while self._find(p["name"]):
+            p["name"] = f"{base} ({n})"
+            n += 1
+        self.app.craft_presets.append(p)
+        self._refresh_presets(select=p["name"])
+        self._apply_preset(p)
+        self._log(f"Loaded \"{p['name']}\" from the code. After a hit: {CRAFT_ACTION_TITLE.get(self.vars['c_action'].get(), '')}.", GREEN)
+
     # ---------- helpers ----------
     def _log(self, msg, color=TEXT):
         tag = {MUTED: "muted", GREEN: "green", RED: "red", ACCENT: "gold", BLUE: "blue"}.get(color)
@@ -4021,7 +4598,7 @@ class CraftTab(ttk.Frame):
                 "smart_open": bool(self.vars["c_smart_open"].get()),
                 "prep": bool(self.vars["c_prep"].get()),
                 "orb_check": bool(self.vars["c_orb_check"].get()),
-                "focus": bool(self.vars["focus_guard"].get()), "hold": self.app.hold_on(self._log),
+                "focus": bool(self.vars["focus_guard"].get()), **self.app.fast_on("fast_alt", self._log, mode != "inventory"),
                 "hold_alt": bool(self.vars["hold_alt"].get()),
                 "target_class": self.vars["c_target_class"].get(),
                 "regex": self.vars["c_regex"].get(),
@@ -4170,7 +4747,7 @@ class CraftTab(ttk.Frame):
             hint = msg[2] == "EMPTY" and COPY_HINT[0] or CRAFT_WHY.get(msg[2], "")
             self._set_status(msg[2], msg[3], msg[1] + (("\n" + hint) if hint else ""))
             self._log(msg[1], msg[3])
-            log_own_results(self, "alt")
+            log_own_results(self, "alt", msg[2] in ("MATCH", "DONE"))
             if hint:
                 self._log("Next step: " + hint, MUTED)
             self._spend_stash()
@@ -4237,6 +4814,15 @@ class CraftTab(ttk.Frame):
         slot.let_go = hand.drop
         # Alt + click for an Augmentation. used: the last orb was one. proved: it has worked in this run
         swap = {"on": bool(cfg.get("hold_alt")), "used": False, "proved": False}
+        fast = None
+
+        def pay():
+            """After an orb: is the budget spent?"""
+            if budget["chaos"] and not budget["hit"]:
+                spent, _m = run_cost(app.vars, "craft", counts)
+                if spent >= budget["chaos"]:
+                    budget["hit"] = True          # no more orbs; the item is still read and judged
+                    put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
 
         def use(orb, swap_ok=True):
             wait_game()
@@ -4257,11 +4843,16 @@ class CraftTab(ttk.Frame):
             slot.used(orb)
             cur["orb"] = orb
             count(orb)
-            if budget["chaos"] and not budget["hit"]:
-                spent, _m = run_cost(app.vars, "craft", counts)
-                if spent >= budget["chaos"]:
-                    budget["hit"] = True          # no more orbs; the item is still read and judged
-                    put("log", f"Budget reached: {spent:,.1f} of {budget['chaos']:,.1f} chaos spent.", ACCENT)
+            pay()
+
+        def more():
+            """May Fast mode use another Alteration?"""
+            return not budget["hit"] and cur["ic"]["alt"] < cfg["max"]["alt"] and counts["alt"] < cfg.get("have", {}).get("alt", math.inf)
+
+        def did():
+            own.grey()
+            count("alt")
+            pay()
 
         def count(orb, n=1):
             cur["ic"][orb] += n
@@ -4286,6 +4877,7 @@ class CraftTab(ttk.Frame):
             count("augment", -1)
             q.put(("craft", "no_alt"))
             if after != before:                         # an Alteration rerolled it
+                own.judge(before, False)                # the one before it is known: it didn't have the target
                 count("alt")
                 return after
             slot.alive("augment")                       # not counted any more
@@ -4354,7 +4946,11 @@ class CraftTab(ttk.Frame):
                          "items": "\n\n".join(f"[{lb}]\n{tx}" for lb, tx in matched)})
             for ln in session_lines(getattr(app, "vars", None), "craft", dict(counts), None, time.time() - started, None):
                 put("log", ln, MUTED)
-            put("own", str(cfg.get("regex", "")).strip(), own.done(), "Alteration", "smart Augmentations" if smart["on"] else "")
+            quick, rows = bool(fast and fast.told and smart["on"]), own.done()
+            for r in rows if quick else ():
+                if r.get("smart"):
+                    r["smart"], r["mixed"] = dict(r["smart"], open=False), bool(fast.off)          # mixed: part of the run went the normal way
+            put("own", str(cfg.get("regex", "")).strip(), rows, "Alteration", "Fast mode" if quick else "smart Augmentations" if smart["on"] else "")
             put("done", detail + (" Budget reached." if budget["hit"] and "Budget reached" not in detail else ""), label, color)
 
         smart = {"on": False, "sides": {}}
@@ -4379,24 +4975,14 @@ class CraftTab(ttk.Frame):
         def smart_wants_augment(text):
             """True when the item has one mod and the empty slot is on a side that could
             still give the target."""
-            sides = craft_item_sides(text)
-            if len(sides) != 1:
-                return False
-            free = {sd for sd, n in zip("PS", cur["slots"]) if sides.count(sd) < n}
-            if any(t.neg and not t.search(text) for t in terms):
-                return False          # an avoided stat is already on the item
-            pos = [t for t in terms if not t.neg]
-            unsat = [t for t in pos if not t.search(text)]
-            if len(unsat) != 1:
-                return False          # nothing missing, or more than one orb could fix
-            if not free & smart["sides"].get(id(unsat[0]), set()):
-                return False
-            # several stats wanted: the lone mod must already be one of them ("pair" rule);
-            # a single stat wanted: its side is the open one ("open" rule)
-            return bool(cfg.get("smart_pair", True)) if len(pos) >= 2 else bool(cfg.get("smart_open", True))
+            return augment_fits(text, terms, smart["sides"], cur["slots"], cfg.get("smart_pair", True), cfg.get("smart_open", True) and not (fast and not fast.off))
 
         prep_on = bool(cfg.get("prep")) or cfg["action"] in CRAFT_RESTART_ACTIONS
         hits = [0]
+        if cfg.get("fast") and hand.on and len(cfg["slots"]) == 1 and cfg["slots"][0][2] is None:
+            # with two wanted stats and smart Augmentations an item with one of them is looked at: the Augmentation can bring the other
+            fast = FastMode(app, hand, slot, guard, cfg["orbs"]["alt"], cfg["slots"][0][1], terms, craft_match_text, one=smart["on"] and cfg.get("smart_pair", True),
+                            gap=cfg.get("gap", 0), say=lambda text, color: put("log", text, color))
 
         def craft_one(pos, label, cell, single):
             """Work on the item in one slot. Returns (code, detail); see CRAFT_OUTCOME."""
@@ -4447,6 +5033,8 @@ class CraftTab(ttk.Frame):
                         return "empty", ("Clipboard empty. Is the game focused and the item under "
                                          "the Item position?" if single else "Empty slot.")
                     put("item", text)
+                    if fast:
+                        fast.read(text)
                     stalls, last = stalls + 1 if text == last else 0, text
                     if stalls:
                         hand.drop()               # the click did nothing: pick the orb up anew
@@ -4464,6 +5052,9 @@ class CraftTab(ttk.Frame):
                         new, lvl = False, re.search(r"^Item Level: (\d+)", text, re.M)
                         if smart["on"] and lvl:                  # a stat this item can't roll is no reason for an Augmentation
                             smart["sides"] = smart["at"](int(lvl.group(1)))
+                        if smart["on"]:
+                            own.smart = own.rows[-1]["smart"] = {"sides": {t.raw: smart["sides"].get(id(t), ()) for t in terms}, "pair": cfg.get("smart_pair", True),
+                                                                 "open": cfg.get("smart_open", True)}
                         base = slots_base(text)
                         cur["slots"] = magic_slots(base)
                         if cur["slots"] == (0, 0):
@@ -4649,6 +5240,9 @@ class CraftTab(ttk.Frame):
                         last, stalls = text, 0
                     put("status", "ALTERING", GREEN,
                         f"{label}: Alterations used {cur['ic']['alt']} of {cfg['max']['alt']}")
+                    if fast and (fast.turn(text, more, did) or fast.why == "late"):
+                        last = None               # what is on the item now is read next
+                        continue
                     use("alt")
             except (LimitHit, BudgetSpent, OutOfOrbs, NoOrb) as e:
                 if isinstance(e, (OutOfOrbs, NoOrb)) and not cur["hit"]:
@@ -6907,7 +7501,7 @@ class HortiTab(ttk.Frame):
         elif kind == "done":
             self._set_status(msg[2], msg[3], msg[1])
             self._log(msg[1], msg[3])
-            log_own_results(self, self.q_kind)
+            log_own_results(self, self.q_kind, msg[2] == "MATCH")
             self.start_btn.config(state="normal")
             self.stop_btn.config(state="disabled")
             self.pause_btn.config(state="disabled", text=hk_text("pause"))
@@ -7201,6 +7795,8 @@ class EssenceTab(HortiTab):
                    variable=self.vars[var]).grid(row=r, column=0, columnspan=6, sticky="w",
                                                  pady=(8 if r == 9 else 2, 0))
             r += 1
+        if not SAFE:
+            FastBox(f2, app, "fast_chaos", self.vars["e_max"], "For Orb spam, without the Annul / Exalt fix-up.").grid(row=r, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self._fix_card(left, "e")
         self._controls(left)
 
@@ -7263,7 +7859,8 @@ class EssenceTab(HortiTab):
                    "max": max(1, int(self.vars["e_max"].get())), "stall": max(2, int(self.vars["e_stall"].get())),
                    "dmin": float(self.vars["delay_min"].get()), "dmax": float(self.vars["delay_max"].get()),
                    "countdown": int(self.vars["start_delay"].get()), "adv": bool(self.vars["e_adv"].get()),
-                   "focus": bool(self.vars["focus_guard"].get()), "hold": app.hold_on(self._log), "regex": self.vars["e_regex"].get(),
+                   "focus": bool(self.vars["focus_guard"].get()), "regex": self.vars["e_regex"].get(),
+                   **(app.fast_on("fast_chaos", self._log) if self.vars["e_chaos"].get() else {"hold": app.hold_on(self._log)}),
                    "settle": max(0, int(self.vars["e_settle"].get() or 0)), "mode": self.vars["e_mode"].get(),
                    "chaos": bool(self.vars["e_chaos"].get())}
             if cfg["chaos"]:
@@ -7404,6 +8001,21 @@ class EssenceTab(HortiTab):
             guard.take(pos)
             slot.used(kind)
 
+        fast = FastMode(app, hand, slot, guard, cfg["ess"], cfg["item"], terms, craft_match_text, cfg.get("settle", 0), gap=cfg.get("gap", 0),
+                        say=lambda text, color: put("log", text, color)) if chaos and cfg.get("fast") and hand.on else None
+        if fast and cfg.get("fx_on"):
+            fast.stop("the Annul / Exalt fix-up has to look at every roll")
+
+        def more():
+            """May Fast mode use another orb?"""
+            return st["ess"] < cfg["max"] and not budget_check()
+
+        def did():
+            own.grey()
+            st["ess"] += 1
+            own.tried(st["name"])
+            put("counts", st["ess"], st["scour"])
+
         def use_main():
             """The essence, or in Orb spam any orb that rerolls the item (so any currency name is accepted)."""
             if chaos:
@@ -7515,8 +8127,12 @@ class EssenceTab(HortiTab):
                     return
                 put("status", "ROLLING" if chaos else "ESSENCING", GREEN,
                     f"{(st['orb_name'] or 'Orb') if chaos else 'Essence'} {st['ess'] + 1} of up to {cfg['max']}")
+                quick = bool(fast and (fast.turn(text, more, did) or fast.why == "late"))
                 try:
-                    use_main()
+                    if quick:
+                        text = None               # what is on the item now is read next
+                    else:
+                        use_main()
                 except Swapped as e:
                     if not e.text:
                         finish("ERROR", RED, "The slot was empty after the pause, so nothing was used.")
@@ -7524,10 +8140,13 @@ class EssenceTab(HortiTab):
                     put("log", SWAPPED_LOG, ACCENT)
                     text, fresh, stalls = e.text, True, 0
                     continue
-                st["ess"] += 1
-                own.tried(st["name"])
-                put("counts", st["ess"], st["scour"])
+                if not quick:
+                    st["ess"] += 1
+                    own.tried(st["name"])
+                    put("counts", st["ess"], st["scour"])
                 new = read()
+                if fast:
+                    fast.read(new)
                 if not new:
                     finish("ERROR", RED, COPY_HINT[0] or "Nothing could be read after the essence.")
                     return
@@ -7600,6 +8219,18 @@ class EssenceTab(HortiTab):
             hand.drop()
 
 
+def helper_card(app, parent, kind):
+    """Safe: what the live helper is, with its button."""
+    card, f = app._card(parent, "LIVE HELPER")
+    f.columnconfigure(0, weight=1)
+    ttk.Label(f, style="Muted.TLabel", wraplength=760, justify="left",
+              text="You craft, it watches. After each orb press Ctrl+Alt+C on the item: a small window over the game, and a voice, say what you got and "
+                   "what comes next. Copy an orb before you use it, and it says if that's the right one. It reads what you copied, once for each "
+                   "press, and nothing else.").grid(row=1, column=0, sticky="w")
+    ttk.Button(f, text="Open the live helper", style="Accent.TButton", command=lambda: app.open_helper(kind)).grid(row=2, column=0, sticky="w", pady=(8, 0))
+    return card
+
+
 class SafeCraftTab(ttk.Frame):
     """A craft page of the Safe version: the regex, the window with the odds, and a look at an item the player copied. The page
     of the full version with the runs is built but never shown, because the odds windows belong to it."""
@@ -7634,6 +8265,7 @@ class SafeCraftTab(ttk.Frame):
         ttk.Button(f2, text="Check the copied item", style="Accent.TButton", command=self.check_item).grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.said = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=760)
         self.said.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        helper_card(app, root, {"c_regex": "alt", "e_regex": "essence"}.get(var, "horti")).grid(row=3, column=0, sticky="ew", pady=(12, 0))
 
     def _copy(self):
         rx = game_regex(self.app.vars[self.var].get()).strip()
@@ -9195,6 +9827,9 @@ class SettingsTab(ttk.Frame):
                 ("sidebar_nav", "Menu on the left instead of tabs along the top (applies after a restart)",
                  "Shows the sections as a list down the left side. Takes effect the next time the program starts."),
                 ("alert_on", "Sound and taskbar flash when a run finishes", EXTRA_TIPS["alert_on"]),
+                ("luck_card", "Luck card after a craft hits",
+                 "After a crafting run on one item that ended with your target: how many tries it took, and how lucky that was compared "
+                 "with the estimate. With a button that copies it for Discord."),
                 ("on_top", "Keep this window on top",
                  "Keeps the program above other windows, including a windowed-fullscreen game."),
                 ("debug_log", "Write debug log file",
@@ -9280,10 +9915,26 @@ class SettingsTab(ttk.Frame):
                "the last item read, ready to paste into a bug report.",
                text="Copy bug report", command=app.copy_bug_report).pack(side="left")
         ttk.Label(f3, text=GGG_NOTICE, style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        if SAFE:
+            cV, fV = app._card(root, "VOICE")
+            cV.pack(fill="x", pady=(0, 12), before=cP)
+            ttk.Checkbutton(fV, text="Say the result out loud (live helper and Stash sweep)", variable=self.vars["voice_on"]).grid(
+                row=1, column=0, columnspan=4, sticky="w")
+            ttk.Label(fV, text="Volume").grid(row=2, column=0, sticky="w", pady=(6, 0))
+            ttk.Spinbox(fV, textvariable=self.vars["voice_volume"], from_=0, to=100, increment=10, width=6).grid(row=2, column=1, sticky="w", padx=(8, 12), pady=(6, 0))
+            ttk.Button(fV, text="Try it", command=self._try_voice).grid(row=2, column=2, sticky="w", pady=(6, 0))
+            self.voice_note = ttk.Label(fV, text="", style="Muted.TLabel", wraplength=560, justify="left")
+            self.voice_note.grid(row=3, column=0, columnspan=4, sticky="w", pady=(4, 0))
         if SAFE:                              # keys, orbs, checks and alerts for runs
             for w in (c1, cF, c0, cU, c4, budget_lbl, budget_tip, brow, ask_close):
                 w.grid_remove() if w in (budget_lbl, budget_tip, brow, ask_close) else w.pack_forget()
         self.refresh()
+
+    def _try_voice(self):
+        """One sentence at the volume that is set, also with the voice switched off."""
+        self.app.voice.say("Got maximum Life, tier 1. Next: Orb of Augmentation.", max(0, min(100, _ival(self.vars["voice_volume"], 80))))
+        self.voice_note.config(text="")
+        self.after(1500, lambda: self.voice_note.config(text=self.app.voice.problem))
 
     def _apply(self):
         try:
@@ -9357,11 +10008,13 @@ def send_notify(url, text):
     url = (url or "").strip()
     if not url.lower().startswith(("https://", "http://")):
         return False
+    TU.own_address(url)
 
     def work():
         try:
             if "discord" in url.lower():
-                data = json.dumps({"content": text[:1900], "username": APP_NAME}).encode()
+                data = json.dumps({"content": text[:1900], "username": APP_NAME,
+                                   "allowed_mentions": {"parse": []}}).encode()      # a name in the text never pings anybody
                 req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json",
                                                                       "User-Agent": "RollsOfExile1"})
             else:
@@ -9717,6 +10370,7 @@ def icon_picture(widget, size):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
+        TU.watch()                                    # before anything asks a website: Is it safe? counts every request
         self.title(f"{APP_NAME} {APP_VERSION}")
         self._icon_img = icon_picture(self, 256)      # kept: Tk drops a picture nobody holds
         if self._icon_img:
@@ -9767,7 +10421,8 @@ class App(tk.Tk):
         self.attributes("-topmost", self.vars["on_top"].get())
 
         # global F8 stop
-        self.hotkeys = keyboard.Listener(on_press=self._on_key)
+        self.helper, self._ears, self.voice = None, False, VO.Voice() if SAFE else None
+        self.hotkeys = keyboard.Listener(on_press=self._on_key, **({"win32_event_filter": self._key_filter} if SAFE else {}))
         self.hotkeys.daemon = True
         self.hotkeys.start()
 
@@ -9845,6 +10500,8 @@ class App(tk.Tk):
                   indicatorcolor=[("selected", ACCENT), ("pressed", BORDER), ("!selected", FIELD)],
                   indicatorbackground=[("selected", ACCENT), ("!selected", FIELD)],
                   foreground=[("disabled", MUTED)])
+        s.configure("Bg.TCheckbutton", background=BG)                   # on the window itself, not on a card
+        s.map("Bg.TCheckbutton", background=[("active", BG)])
         s.configure("TButton", background=FIELD, foreground=TEXT, padding=(10, 6),
                     borderwidth=0, focusthickness=0)
         s.map("TButton", background=[("active", BORDER), ("disabled", CARD)],
@@ -10133,9 +10790,11 @@ class App(tk.Tk):
                                                                          padx=(30, 0))
         tipped(f2, ttk.Checkbutton, EXTRA_TIPS["hold_orb"], text=HOLD_TEXT, variable=self.vars["hold_orb"]).grid(
             row=6, column=0, columnspan=5, sticky="w", pady=(8, 0))
+        if not SAFE:
+            FastBox(f2, self, "fast_map", self.vars["max_rolls"], "For Single map.").grid(row=7, column=0, columnspan=5, sticky="w", pady=(6, 0))
         ttk.Label(f2, style="Muted.TLabel", wraplength=270, justify="left",
                   text="Delays, start countdown, always-on-top and the debug log are in the Settings tab."
-                  ).grid(row=7, column=0, columnspan=5, sticky="w", pady=(8, 0))
+                  ).grid(row=8, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
         # controls
         ctl = tk.Frame(left, bg=BG)
@@ -10188,7 +10847,9 @@ class App(tk.Tk):
         ttk.Label(prow, text="Saved regex", style="Muted.TLabel").grid(row=0, column=0, padx=(0, 8))
         self.preset_box = ttk.Combobox(prow, textvariable=self.preset_var, state="readonly",
                                        values=[n for n, _ in self.presets])
-        self.preset_box.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.preset_box.grid(row=0, column=1, sticky="ew")
+        prow = ttk.Frame(prow, style="Card.TFrame")          # the buttons on a line of their own: beside them there was no room for the name
+        prow.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.preset_box.bind("<<ComboboxSelected>>", self._on_preset_chosen)
         tipped(prow, ttk.Button, 'Saves the regex into the selected preset (replaces what it had).', text="Save", width=6, command=self._save_preset).grid(row=0, column=2, padx=(0, 4))
         tipped(prow, ttk.Button, 'Saves the regex as a new named preset.', text="Save as...", width=9, command=self._save_preset_as).grid(row=0, column=3, padx=(0, 4))
@@ -10198,6 +10859,8 @@ class App(tk.Tk):
         _dl = ttk.Button(prow, text="Delete", width=7, command=self._delete_preset)
         _dl.grid(row=0, column=5)
         Tooltip(_dl, "Deletes the selected preset.")
+        share_buttons(prow, "this map search: the regex, your picks in the Regex builder and the boxes below", self.copy_code, self.paste_code).grid(
+            row=1, column=0, columnspan=6, sticky="w", pady=(6, 0))
         self.regex_text = tk.Text(f3, height=3, wrap="word", bg=FIELD, fg=TEXT,
                                   insertbackground=TEXT, relief="flat", padx=8, pady=6,
                                   font=("Consolas", 10), highlightthickness=1,
@@ -10380,6 +11043,7 @@ class App(tk.Tk):
                    command=self._copy_regex).grid(row=3, column=5, sticky="e", pady=(8, 0))
             self.copied_said = tk.Label(f3, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=760)
             self.copied_said.grid(row=9, column=0, columnspan=6, sticky="w", pady=(8, 0))
+            helper_card(self, right, "map").grid(row=5, column=0, sticky="ew", pady=(0, 12))
 
         # crafting tab (built last: it uses the inventory grid size set up above)
         self._sec = "craft"
@@ -10402,6 +11066,8 @@ class App(tk.Tk):
         self._sec = "plan"
         self.build_tab = BuildTab(self.tabs, self)
         self._add_page(self.build_tab, "Build crafter")
+        self.damage = DamageTab(self.tabs, self)
+        self._add_page(self.damage, "Damage check")
         self.planner = PlannerTab(self.tabs, self)
         self._add_page(self.planner, "Craft planner")
         self.recomb = RecombTab(self.tabs, self)
@@ -10427,8 +11093,12 @@ class App(tk.Tk):
         self.library = LibraryTab(self.tabs, self)
         self._add_page(self.library, "Search regex")
         self.stash = StashTab(self.tabs, self)
-        self._add_page(self.stash, "Stash tools")
+        if SAFE:                              # the page that reads the cells by itself is built, but never shown
+            self.sweep = SweepTab(self.tabs, self)
+        self._add_page(self.sweep if SAFE else self.stash, "Stash tools")
         self._sec = "bottom"
+        self.trust = TrustTab(self.tabs, self)
+        self._add_page(self.trust, "Is it safe?")
         self.settings = SettingsTab(self.tabs, self)
         self._add_page(self.settings, "Settings")
         self._sec = "top"
@@ -10822,6 +11492,80 @@ class App(tk.Tk):
             self.presets.append((name, rx))
         self._refresh_presets(select=name)
         self._log(f"Saved regex: {name}", GREEN)
+
+    # ---------- share codes ----------
+    SHARE_BOXES = {"m_pre": ("Any", "1", "2", "3"), "m_suf": ("Any", "1", "2", "3"), "m_wp": ("Off", "1", "2", "3"), "m_ws": ("Off", "1", "2", "3"),
+                   "m_wmode": ("Either", "Both"), "m_odds_tier": ()}
+
+    def copy_code(self):
+        rx = self._regex_now()
+        if not rx:
+            messagebox.showinfo("Share code", "The regex box is empty.")
+            return
+        out = {"name": self.preset_var.get(), "regex": rx, "boxes": {k: str(self.vars[k].get()) for k in self.SHARE_BOXES}}
+        st = self.builder_state if isinstance(self.builder_state, dict) else {}
+        if st.get("regex", "").strip() == rx:              # else the picks in the builder are for another regex
+            out["picks"] = {k: st[k] for k in ("avoid", "want", "and", "opt10", "short", "nums", "nums_or") if k in st}
+            out["picks"]["nums"] = {k: v for k, v in (st.get("nums") or {}).items() if v}
+        self.clipboard_clear()
+        self.clipboard_append(ST.make_code("map", out))
+        self.regex_status.config(text="Share code copied: paste it anywhere. Others use Paste share code.", foreground=GREEN)
+
+    @staticmethod
+    def clean_map_code(d):
+        """(name, regex, boxes, picks or None) of a map search from a share code: only known values of the right kind. ValueError else."""
+        rx = d.get("regex")
+        if not isinstance(rx, str) or not rx.strip() or len(rx) > 2000:
+            raise ValueError("The code has no map search in it.")
+        try:
+            parse_terms(rx)
+        except re.error:
+            raise ValueError("The code has no map search in it.") from None
+        boxes = d.get("boxes") if isinstance(d.get("boxes"), dict) else {}
+        boxes = {k: v for k, v in boxes.items() if v in (App.SHARE_BOXES.get(k, ()) or (ODDS_TIERS[1:] if k == "m_odds_tier" else ()))}
+        p, picks = d.get("picks"), None
+        if isinstance(p, dict):
+            picks = {k: [str(x)[:300] for x in p[k][:500] if isinstance(x, str)] if isinstance(p.get(k), list) else [] for k in ("avoid", "want")}
+            picks.update({k: bool(p.get(k, k == "opt10")) for k in ("and", "opt10", "short", "nums_or")})
+            nums = p.get("nums") if isinstance(p.get("nums"), dict) else {}
+            picks["nums"] = {name: str(nums[name]) for name, _a, _b in STAT_LABELS if str(nums.get(name, "")).isdigit() and len(str(nums[name])) < 5}
+            picks["regex"] = rx.strip()
+        return (str(d.get("name") or "").strip() or "Shared search")[:60], rx.strip(), boxes, picks
+
+    def paste_code(self):
+        try:
+            name, rx, boxes, picks = self.clean_map_code(ST.read_code(clip_text(), "map"))
+        except ValueError as e:
+            self.regex_status.config(text=str(e), foreground=RED)
+            return
+        names, mine = [n for n, _ in self.presets], self._regex_now()
+        if picks and not messagebox.askyesno("Paste share code", f"Load \"{name}\"? It replaces your picks in the Regex builder. The regex you have now stays "
+                                                                 "under Saved regex."):
+            return
+
+        def free(n):
+            return next(x for x in itertools.chain([n], (f"{n} ({i})" for i in itertools.count(2))) if x not in names)
+        if mine and mine not in [r.strip() for _n, r in self.presets]:        # never saved: the code must not take it away
+            names.append(free("Before the code"))
+            self.presets.append((names[-1], mine))
+        if (name, rx) not in self.presets:
+            name = free(name)
+            self.presets.append((name, rx))
+        if picks:
+            if self.builder is not None:                    # it would write its own picks back
+                try:
+                    self.builder.destroy()
+                except Exception:
+                    pass
+                self.builder = None
+            self.builder_state = dict(picks, want_pieces=want_pieces(self, picks["want"], picks["short"]))
+        for k, v in boxes.items():
+            self.vars[k].set(v)
+        self.regex_text.delete("1.0", "end")
+        self.regex_text.insert("1.0", rx)
+        self._refresh_presets(select=name)
+        self._map_odds_soon()
+        self.regex_status.config(text=f"Loaded \"{name}\" from the code. It is under Saved regex now.", foreground=GREEN)
 
     def _rename_preset(self):
         old = self.preset_var.get()
@@ -11298,6 +12042,74 @@ class App(tk.Tk):
             self.pos_hint.config(text=f"{label} set to ({x}, {y}).", foreground=GREEN)
 
     # ---------- hotkey ----------
+    # ---------- Safe: the player's own copy key ----------
+    def ears_look(self):
+        """Is there anything to listen for? Asked in the window's thread, for the listener's."""
+        self._ears = SAFE and bool(self.helper is not None or getattr(self, "sweep", None) is not None and self.sweep.on)
+
+    def open_helper(self, kind):
+        """Safe: the live helper for a page."""
+        if self.helper is not None:
+            self.helper.start(kind)
+            self.helper.lift()
+        else:
+            self.helper = LiveHelper(self, kind)
+        self.ears_look()
+
+    def say(self, text):
+        """Safe: out loud, when the player wants that."""
+        if self.voice is not None and text and self.vars["voice_on"].get():
+            self.voice.say(text, max(0, min(100, _ival(self.vars["voice_volume"], 80))))
+
+    def _key_filter(self, msg, data):
+        """Windows shows every key here first. Only looked at: it always goes on to the game."""
+        try:
+            if data.vkCode == 0x43:                                        # C
+                self._hear_copy(msg in (0x100, 0x104), data.flags)         # WM_KEYDOWN, WM_SYSKEYDOWN
+        except Exception:
+            pass
+
+    def _hear_copy(self, down, flags):
+        """C went down or up. With Ctrl, in the game, while the live helper or a sweep is on, the player copied something: then the
+        clipboard is read once. Holding it is one press, and a press sent by another program (flags) doesn't count: Grinding Gear Games
+        allows one read for each key press of the player."""
+        if not down:
+            self._c_held = False
+            return
+        if getattr(self, "_c_held", False):
+            return
+        self._c_held = True
+        if self._ears and not getattr(self, "_copy_busy", False) and not flags & 0x12 and VO.key_down(0x11) and game_in_focus():
+            self._copy_busy = True
+            threading.Thread(target=self._read_copy, args=(VO.clip_count(),), daemon=True).start()
+
+    def _read_copy(self, before):
+        """Waits until the game has filled the clipboard (Windows counts the changes: nothing is read for that), then reads it once.
+        Nothing under the mouse means no change, and nothing is read."""
+        try:
+            end = time.time() + 1.0
+            while VO.clip_count() == before:
+                if time.time() > end:
+                    return
+                time.sleep(0.01)
+            seen, still = VO.clip_count(), 0
+            while still < 3:                                               # emptied, then filled: wait for the last change
+                time.sleep(0.01)
+                now = VO.clip_count()
+                still, seen = still + 1 if now == seen else 0, now
+            self.q.put(("copied", pyperclip.paste() or ""))
+        except Exception:
+            log_error("copy key", *sys.exc_info())
+        finally:
+            self._copy_busy = False
+
+    def _copied(self, text):
+        """What the player copied in the game with his own key."""
+        if self.sweep.on:
+            self.sweep.read(text)
+        elif self.helper is not None:
+            self.helper.heard(text)
+
     def _on_key(self, key):
         name = hk_of_key(key)
         cap = getattr(self, "hk_capture", None)
@@ -11404,6 +12216,12 @@ class App(tk.Tk):
     def dry_begin(self, log=None):
         """Called when a run starts. In dry-run mode clicks are swallowed and the run stops after a few."""
         self.overlay.close_pops()
+        card, self.luck = self.luck, None
+        if card is not None:                       # the luck card of the last run stays on top: it could lie over an orb
+            try:
+                card.destroy()
+            except Exception:
+                pass
         on = bool(self.vars["dry_run"].get())
         DRY.update(on=on, clicks=0, hit=False, stop=self.stop_event.set if on else None)
         if on and log:
@@ -11411,16 +12229,25 @@ class App(tk.Tk):
                 f"Stops after {DRY['limit']} would-be clicks.", ACCENT)
         return on
 
-    def hold_on(self, log):
+    def hold_on(self, log, fast=False):
         """Does this run keep its orb in hand (Shift)? Not in a dry run, and not without the check that the game is in
-        front: Shift would stay down while you type in another window."""
-        if not self.vars["hold_orb"].get() or self.vars["dry_run"].get():
+        front: Shift would stay down while you type in another window. fast: Fast mode holds it without the tick, too."""
+        if not (fast or self.vars["hold_orb"].get()) or self.vars["dry_run"].get():
             return False
         if not self.vars["focus_guard"].get():
-            log("Keep the orb in hand is off for this run: it needs \"Only run while Path of Exile is the active window\" "
+            log(f"{'Fast mode' if fast else 'Keep the orb in hand'} is off for this run: it needs \"Only run while Path of Exile is the active window\" "
                 "(Settings).", ACCENT)
             return False
         return True
+
+    def fast_on(self, key, log, one=True):
+        """Fast mode's part of a run's settings, "hold" included. key: the page's tick. one: the run works on one item, not on the inventory."""
+        fast = bool(self.vars[key].get()) and not SAFE
+        if fast and not one:
+            log("Fast mode is off for this run: it's for one item in your stash. In your inventory nothing lights up.", ACCENT)
+        fast = fast and one
+        hold = self.hold_on(log, fast)
+        return {"hold": hold, "fast": fast and hold, "gap": FM.gap(max(1, _ival(self.vars["fast_speed"], 3))) if fast and hold else 0}
 
     def budget_start(self, log, main=()):
         """Chaos budget for the run, None for no budget, or False when the run must not start: main lists
@@ -11502,6 +12329,7 @@ class App(tk.Tk):
                             parent=self)
 
     _factory = False          # the Stash tools page is running this page on one batch after another
+    luck = None               # the luck card that is open
     batch_end = None          # how the last run ended, for the factory: (did it get to its end, what it says)
 
     def any_busy(self):
@@ -11752,6 +12580,8 @@ class App(tk.Tk):
                             break
                     self._clip_last = txt
                 item = TR.parse_item(txt or "")
+                if item and item["rarity"] in ("Rare", "Unique", "Magic") and self.vars["pc_damage"].get():
+                    res["damage"] = self.damage.ask_item(txt)
                 if not item:
                     res = {"name": "No item", "error": "There is no item on the clipboard. Hover an item in the game, press Ctrl+Alt+C, "
                                                        "then this key." if SAFE else
@@ -11808,16 +12638,17 @@ class App(tk.Tk):
             pass
         s = res.get("summary")
         div = res.get("divine")
-        note = [(t, MUTED) for t in (res.get("note"), res.get("no_rate"), bait_text(s, div)) if t]
+        build = [res["damage"]] if res.get("damage") else []           # comes when the engine has it
+        note = build + [(t, MUTED) for t in (res.get("note"), res.get("no_rate"), bait_text(s, div)) if t]
         left = res.get("skipped") or []
         if left:
             note.append(("Not compared: " + "; ".join(left[:2]) + (f" and {len(left) - 2} more" if len(left) > 2 else ""),
                          ORANGE))
         if res.get("error"):
-            self.overlay.popup(res.get("name", "Price check"), [(res["error"], RED)], RED, secs=8)
+            self.overlay.popup(res.get("name", "Price check"), [(res["error"], RED)] + build, RED, secs=14 if build else 8)
         elif res.get("bulk"):
             one, more = bulk_text(res["bulk"], div)
-            self.overlay.popup(res.get("name", ""), [(one, GREEN)] + [(more, ACCENT)] * bool(more) + [(BULK_NOTE, MUTED)], GREEN)
+            self.overlay.popup(res.get("name", ""), [(one, GREEN)] + [(more, ACCENT)] * bool(more) + build + [(BULK_NOTE, MUTED)], GREEN)
         elif s:
             mp = TR.merchant_price(s)
             self.overlay.popup(res.get("name", ""), [
@@ -11827,7 +12658,7 @@ class App(tk.Tk):
                 + note + ([(res["vs"], BLUE)] if res.get("vs") else []), GREEN, link=res.get("link"))
         else:
             self.overlay.popup(res.get("name", ""), [(f"{res['total']:,} listed. {res['no_rate']}", ORANGE) if res.get("total")
-                                                     else ("No listings like it.", MUTED)], MUTED, secs=8, link=res.get("link"))
+                                                     else ("No listings like it.", MUTED)] + build, MUTED, secs=14 if build else 8, link=res.get("link"))
 
     # ---------- the game's log file ----------
     def log_restart(self):
@@ -11893,6 +12724,7 @@ class App(tk.Tk):
                 topic = ntfy_topic(self.vars["notify_url"].get())
                 if not topic or not self.vars["phone_control"].get():
                     continue
+                TU.own_address(topic[0])
                 req = urllib.request.Request(f"{topic[0]}/{topic[1]}/json?poll=1&since={since}",
                                              headers={"User-Agent": "RollsOfExile1"})
                 with urllib.request.urlopen(req, timeout=15) as r:
@@ -12159,7 +12991,7 @@ class App(tk.Tk):
                 "per_map": int(self.vars["per_map"].get()),
                 "slots": (set(self.selected) if self.vars["use_selection"].get()
                           else set(self.cells)),
-                "debug": bool(self.vars["debug_log"].get()), "hold": self.hold_on(self._log),
+                "debug": bool(self.vars["debug_log"].get()), **self.fast_on("fast_map", self._log, self.vars["mode"].get() != "inventory"),
                 "pre": str(self.vars["m_pre"].get()), "suf": str(self.vars["m_suf"].get()),
                 "wp": str(self.vars["m_wp"].get()), "ws": str(self.vars["m_ws"].get()),
                 "wmode": str(self.vars["m_wmode"].get()),
@@ -12312,6 +13144,8 @@ class App(tk.Tk):
         noorb = {}
         hand = OrbHand(self, move, wait, cfg.get("hold"), cfg_focus[0])
         slot.let_go = hand.drop
+        fast = FastMode(self, hand, slot, guard, cfg["chaos"], cfg["map"], terms, True, gap=cfg.get("gap", 0),
+                        say=lambda text, color: q.put(("log", text, color))) if cfg.get("fast") and hand.on and cfg["mode"] != "inventory" else None
 
         def chaos(pos):
             dbg(f"CHAOS -> target {pos}")
@@ -12402,6 +13236,8 @@ class App(tk.Tk):
                     prev["text"], prev["pos"] = text, pos
                 if not text:
                     return "empty", None
+                if fast:
+                    fast.read(text)
                 q.put(("item", text))
                 if is_gear(text):
                     return "notmap", text              # never spend an orb on gear left in a map slot
@@ -12433,6 +13269,17 @@ class App(tk.Tk):
                     swaps = sum(x != y for x, y in zip(recent[-n - 1:], recent[-n:]))
                     unused(swaps + slot.unused("chaos"))
                     return "stall", text
+                if fast:
+                    def more():
+                        return used < cap and total < cfg["max_rolls"] and not 0 < self.dry_limit <= total - last_hit
+
+                    def did():
+                        nonlocal used, total
+                        used, total = used + 1, total + 1
+                        q.put(("rolls", total, cfg["max_rolls"]))
+                    if fast.turn(text, more, did) or fast.why == "late":
+                        last, stalls, recent = None, 0, []             # what is on the map now is read next. It's no sample: only some rolls are read
+                        continue
                 try:
                     chaos(pos)
                 except Swapped as e:          # another map there after a pause: it is read and judged first
@@ -12637,6 +13484,20 @@ class App(tk.Tk):
                     self._log_event(msg[1])
                 elif kind == "phone":
                     self.phone_command(msg[1])
+                elif kind == "trust":
+                    self.trust.checked(msg[1], msg[2])
+                elif kind == "copied":
+                    self._copied(msg[1])
+                elif kind == "sweep_prices":
+                    self.sweep.got_prices(msg[1], msg[2])
+                elif kind == "sweep_note":
+                    self.sweep._say(msg[1], ACCENT)
+                elif kind == "sweep_priced":
+                    self.sweep.priced(msg[1], msg[2])
+                elif kind == "engine":                     # an answer of the damage check: a function to run here
+                    msg[1]()
+                elif kind == "luck":
+                    keep_foreground(lambda: LuckCard(self, msg[1]))
                 elif kind == "update_found":
                     self._show_update(msg[1])
                 elif kind == "update_progress":
@@ -12800,6 +13661,7 @@ class App(tk.Tk):
 
     def _shut(self):
         self.stop_event.set()
+        self.damage.close()
         for page in (self, self.craft, self.horti, self.essence):      # a run lets go of its keys (Shift) as it ends
             t = getattr(page, "worker", None)
             if t is not None and t.is_alive():
@@ -15845,6 +16707,17 @@ def odds_estimate(tier, want, avoid, and_mode, min_wp=0, min_ws=0, max_trials=15
 
 
 
+def want_pieces(app, want, short, by_key=None, pieces=None):
+    """One search piece per wanted modifier; the Map tab counts how many of them an item has."""
+    by_key = by_key or build_rows(app.imported_affixes, app.custom_mods)
+    pieces, out = pieces or PieceIndex(by_key.keys(), SUB_SHORT if short else SUB_SAFE), []
+    for k in sorted(k for k in want if k in by_key):
+        chosen, _ = pieces.pick({k})
+        if chosen:
+            out.append(chosen[0])
+    return out
+
+
 class MapRegexBuilder(tk.Toplevel):
     """A movable second window for building map regex from avoid / want lists."""
     LIMIT = 250
@@ -16513,13 +17386,7 @@ class MapRegexBuilder(tk.Toplevel):
                 f"other {len(self.by_key) - len(avoid)}.", "green")
 
     def _want_pieces(self):
-        """One search piece per wanted modifier; the Map tab counts how many of them an item has."""
-        out = []
-        for k in sorted(k for k, v in self.state_of.items() if v == "want" and k in self.by_key):
-            chosen, _ = self.pieces.pick({k})
-            if chosen:
-                out.append(chosen[0])
-        return out
+        return want_pieces(self.app, [k for k, v in self.state_of.items() if v == "want"], self.short_pieces.get(), self.by_key, self.pieces)
 
     def _save(self):
         try:
@@ -18235,6 +19102,49 @@ def mod_on_item(texts, blocks):
     return None
 
 
+def plan_pool(ci, vi, ilvl, infl, base):
+    """(pool, label function) of one item: everything that can roll on it, and how each modifier is called, found and rolled."""
+    cn = horti_data()["names"][str(ci)]
+    pool, rows = HortiPool(ci, vi, ilvl, infl, base), craft_data()[0].get(cn, [])
+    stub = types.SimpleNamespace(pool=pool, _text={}, _key=HortiOddsWindow._key)         # what the odds window's label function reads
+    for r in rows:
+        if r[6] and len(r[6]) > 2:
+            key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
+            for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
+                stub._text.setdefault(k_, r[6][0])
+    # each mod's affix names and texts, keyed like its label: mods that share an affix name (influence mods:
+    # every Shaper suffix is "of Shaping") are told apart by their text, so a term can't reach the others
+    names = {}
+    for r in rows:
+        if r[6] and len(r[6]) > 2:
+            vals = []
+            for t_ in craft_all(r):
+                for v_ in (craft_term_of(t_), t_[0]):
+                    if v_ and v_ not in vals:
+                        vals.append(v_)
+            key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
+            for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
+                lst = names.setdefault(k_, [])
+                lst += [v_ for v_ in vals if v_ not in lst]
+    # labels and search words come from each mod's own game text: the craft list's text is found by affix name,
+    # which influence mods share ("of Shaping"), and it leaves out a hybrid's other line
+    own = pool_own_texts(ci, vi)
+
+    def lab(i):
+        """A mod's label: its best tier on this base, every line of a hybrid (game data), else the craft list's."""
+        e = pool.entries[i]
+        mine = own.get((pool.data_group[i], e[1], e[5]))
+        return re.sub(r"\s+", " ", mine[0]) if mine else HortiOddsWindow._label(stub, i)
+
+    def extra(i):
+        """The words a search also finds a mod by: its own affix names and tier texts (game data)."""
+        e = pool.entries[i]
+        mine = own.get((pool.data_group[i], e[1], e[5]))
+        return (mine[2] + mine[1]) if mine else names.get(HortiOddsWindow._key(e), [])
+    lab.extra, lab.rolls, lab.essences = extra, plan_rolls(pool, ci, vi), plan_essences(cn, ci, vi)
+    return pool, lab
+
+
 def plan_marks(regex, pool, label, sets, raws, floors, accept=None, on_item=(), item_text="", item_tiers=None):
     """What the simulation needs when a term takes only some tiers or rolls (horti_simulate's marks): {"n", "mods", "on", "ess": {essence
     index: ((part, bits), ...)}, "part": whether any modifier does that at all, "odd": essences whose own modifier meets other terms
@@ -18301,6 +19211,79 @@ def plan_marks(regex, pool, label, sets, raws, floors, accept=None, on_item=(), 
             hit = sum(1 << j for j, (rx, _r) in enumerate(rxs) if rx.search(without_ranges(block)) or rx.search(block))
         on[g] = ((1.0, to_bits(hit, g, tier)),)
     return {"n": n, "mods": mods, "on": on, "ess": ess, "part": part, "odd": odd, "unread": unread}
+
+
+def plan_floor_accept(pool, ci, vi, infl):
+    """accept(groups, k, term) for plan_want_tiers: Tk of a stat is a roll (PCB.value_floor), so a hybrid's small
+    share of it can't meet a high floor. Groups without game text keep tier numbers."""
+    try:
+        fams = {f.key: f for f in PCB.families(horti_data(), ci, vi, infl)}
+    except Exception:
+        return None
+
+    def accept(groups, k, raw):
+        try:
+            rx = parse_terms(f'"{raw}"', craft_match_text)[0][0].rx
+        except Exception:
+            return {g: set(range(1, k + 1)) for g in groups}
+        fm = {}
+        for g in groups:
+            i = pool.by_group.get(g)
+            if i is not None:
+                f = fams.get(f"{pool.data_group[i]}|{pool.entries[i][1]}|{pool.entries[i][5]}")
+                if f is not None:
+                    fm[g] = f
+        got = PCB.value_floor(fm, k, rx)
+        return {g: got.get(g, set(range(1, k + 1))) for g in groups}
+    return accept
+
+
+def plan_targets(regex, floors, pool, label, ci, vi, infl, sets, raws, on=(), item_text="", item_tiers=None):
+    """(accepted tiers of the wanted groups, marks for the simulation, the lines about terms that take only some rolls, groups on the item
+    whose own roll doesn't meet the regex)."""
+    parts, accept = plan_parts(regex, pool, label), plan_floor_accept(pool, ci, vi, infl)
+    want = plan_want_tiers(sets, raws, floors, accept, parts)
+    marks = plan_marks(regex, pool, label, sets, raws, floors, accept, on, item_text, item_tiers)
+    marks["part"] = marks["part"] or any(ts is not None for by_group in parts.values() for ts in by_group.values())
+    low = {g for g in on if g in marks["on"] and not marks["on"][g][0][1] & ((1 << marks["n"]) - 1)
+           and any((parts.get(raw) or {}).get(g) is not None for raw in raws)}
+    return want, marks, plan_part_lines(sets, raws, plan_want_tiers(sets, raws, floors, accept), parts), low
+
+
+def use_life_prices(v, life):
+    """Fills the lifeforce and Divine Orb boxes with poe.ninja's prices, like the odds windows do."""
+    if not life:
+        return
+    if life.get("D"):
+        v["c_price_div"].set(f"{life['D']:.4g}")
+    div = str(v["h_price_unit"].get()) == "div" and life.get("D")
+    for k in "WVPRS":
+        if k in life:
+            v["h_price_" + k].set(f"{life['D'] / life[k]:.5g}" if div else f"{life[k] * (1000 if k in 'WVP' else 1):.4g}")
+
+
+def plan_job(v, pr, pool, label, ci, vi, cn, base_name, infl, sets, want, avoid, need, marks, base=0.0, **more):
+    """Everything run_plan needs for one target: the item's pool and stats, the prices (planner_prices) and the player's planner settings
+    (v, the app's settings: read on the window's own thread). more: what is on the player's item, and other keys to set."""
+    job = dict(pool=pool, ci=ci, vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need, marks=marks, have=[], frac=None, have_tiers={},
+               kd=horti_k_dist(cn, base_name), mp=horti_max_affixes(cn, base_name)[0], ms=horti_max_affixes(cn, base_name)[1], base_name=base_name,
+               fossil_price=pr["fossil"], reson_price={n: pr["reson"][n] for n in pr["reson"]},
+               ess_price=pr["ess"], frac_price=pr["frac"], base=base,
+               horti_unit={i: horti_chaos(v, c["cost"], 1) for i, c in enumerate(HORTI_CRAFTS)},
+               infl=sorted(infl),
+               labels={g: label(pool.by_group[g]) + (f" [{HORTI_INFL[pool.entries[pool.by_group[g]][5]]}]"
+                                                     if pool.entries[pool.by_group[g]][5] else "")
+                       for g in want if g in pool.by_group},
+               fix=(None if not v["pl_use_fix"].get() else
+                    {"miss": max(1, _ival(v["pl_fix_miss"], 1)), "max_ex": max(0, _ival(v["pl_fix_exa"], 2)),
+                     "max_ann": max(1, _ival(v["pl_fix_ann"], 6))}),
+               annul_price=(_num(v["pl_ann_price"]) or pr.get("annul")),
+               exalt_price=(_num(v["pl_exa_price"]) or pr.get("exalt")),
+               infl_price=(_num(v["pl_inf_price"]) or (pr.get("infl_exalt") or {})),
+               use={"fossil": bool(v["pl_use_fossil"].get()), "horti": bool(v["pl_use_horti"].get()),
+                    "essence": bool(v["pl_use_essence"].get()), "fracture": bool(v["pl_use_fracture"].get())})
+    job.update(more)
+    return job
 
 
 def mark_rows(marks, entry):
@@ -18398,6 +19381,52 @@ def item_base(text):
     except Exception:
         return None
     return (it,) + found if found else None
+
+
+def search_misses(terms, text):
+    """True when a hit of this regex could stay dark in the game's stash search. The runs look at the names of the modifiers, too, each on a line of its
+    own; the game shows them only in the name of a magic item ("Virile Ruby Ring of the Yeti"), and nowhere on a rare one. Goes through every tier
+    that this item can roll. None when the app doesn't know the item's modifiers."""
+    magic, found = craft_rarity(text) == "Magic", item_base(text)
+    try:
+        if found:
+            it, ci, vi, base = found
+            infl = {HORTI_INFL.index(x) if isinstance(x, str) else int(x) for x in it.influences}
+            pool, label = plan_pool(ci, vi, int(it.ilvl or 100), base_influences(base, infl), base)
+            tiers = [(pool.entries[i][1], name, lines) for i in range(pool.n) for _tier, name, lines in label.rolls(i)]
+        else:                                             # cluster jewels and flasks: the best tiers, as the item regex editor lists them
+            lists, first = craft_data()[0], re.match(r"\s*Item Class: (.+)", text)
+            cls = next((c for c in lists if "Cluster" in c and c[:-1] in text), first.group(1).strip() if first else "")
+            base = cls[:-1]
+            tiers = [(r[3], t[2], t[0]) for r in lists.get(cls, ()) for t in r[6:] if t]
+        for side, name, lines in tiers:
+            shown = "" if not magic else f"{name} {base}" if side == "P" else f"{base} {name}"
+            for t in terms:
+                rx = ((t.rx, t.with_ranges),)
+                ours, game = (sum(part for part, bits, _t in roll_marks(rx, lines, n) if bits) for n in (name, shown))
+                if (game > ours + 1e-9) if t.neg else (ours > game + 1e-9):
+                    return True
+    except Exception:
+        log_error("Fast mode: what the search sees", *sys.exc_info())
+        return None
+    return False if tiers else None
+
+
+def own_item(text):
+    """What a copied item says about crafting on it, for a plan job: how many prefixes and suffixes a craft can change (Ctrl+Alt+C names each), its
+    influences (None when the text isn't from the game: a picture's text can lack that line), no_infl when no orb can add one (Eldritch implicits or
+    synthesised), and done_for when nothing can be used on it any more."""
+    try:
+        it = PCB.game_item(text)
+    except Exception:
+        return {}
+    known = it.influences or re.search(r"^Item Class:", str(text), re.M)
+    out = {"done_for": "corrupted" if it.corrupted else "mirrored" if it.mirrored else "", "have_infl": tuple(sorted(it.influences)) if known else None,
+           "no_infl": it.eldritch or it.synthesised}
+    if it.blocks:
+        sides = [side for side, flags, _lines in it.blocks if side in ("prefix", "suffix") and not {"fractured", "crafted"} & set(flags)]
+        out["have_sides"] = {"P": sides.count("prefix"), "S": sides.count("suffix")}
+    return out
 
 
 def plan_item_read(text, pool, ci, vi, infl=()):
@@ -18639,8 +19668,8 @@ def plan_infl_exalt_p(pool, sets, want, have, avoid, need, ii, weak=(), frac=Non
     set or None}) of the wanted mods with that influence count, out of every tier of every mod of that influence
     whose group isn't on the item already (a mod blocks its whole group, influenced copies too) and whose side has
     room next to the mods on it (slots: how many prefixes and suffixes the base takes). weak: mods on the
-    item below their floor: they block their group but don't meet their stat. A fractured item (frac) can't take a
-    Conqueror's Exalted Orb at all (PoE wiki, Hunter's Exalted Orb and Fracturing pages, 3.30, read 2026-12-21)."""
+    item below their floor: they block their group but don't meet their stat. A fractured item (frac) can't take
+    such an orb at all (PoE wiki, Hunter's Exalted Orb and Fracturing pages, 3.30, read 2026-12-21)."""
     if frac:
         return None
     hv = set(have or [])
@@ -18678,6 +19707,34 @@ def marks_infl_exalt_p(pool, marks, have, need, ii, frac=None, slots=(3, 3)):
     return win / tot if tot > 0 and win > 0 else None
 
 
+def plan_plain(j):
+    """True when the player's item (a plan job) is known to have no influence."""
+    return j.get("have_infl") == () and j.get("base_name") not in EVERY_INFLUENCE
+
+
+def plan_own_fits(j):
+    """True when the player's item can become what the plan is for, as far as influences go: it has the ticked ones (or that isn't known), or none
+    yet and one is ticked, which that influence's Exalted Orb adds."""
+    infl, on = set(j.get("infl") or ()), j.get("have_infl")
+    return on is None or set(on) == infl or j.get("base_name") in EVERY_INFLUENCE or plan_plain(j) and len(infl) == 1 and not (j.get("frac") or j.get("no_infl"))
+
+
+def plan_infl_lines(j):
+    """What the ticked influences mean for the player's item when it doesn't have the same ones, as result lines."""
+    infl, on = sorted(j.get("infl") or ()), j.get("have_infl")
+    if not j.get("have") or on is None or set(on) == set(infl) or j.get("base_name") in EVERY_INFLUENCE:
+        return []
+    names = lambda ks: f"{' and '.join(HORTI_INFL[k] for k in ks)} influence"
+    if not on and j.get("no_infl"):
+        return [("Your item has Eldritch implicits or is synthesised, so no orb adds an influence to it: no way below starts from your item.", "r")]
+    if plan_own_fits(j):
+        one = HORTI_INFL[infl[0]]
+        return [(f"Your item has no influence yet, so rerolling it never brings {one} modifiers: the ways that reroll an item need a base with {names(infl)}. "
+                 f"To yours, only {one}'s Exalted Orb adds it.", "r")]
+    return [(f"Your item has {names(on) if on else 'no influence'}, and this plan is for one {'with ' + names(infl) if infl else 'without influence'}: no way below "
+             "starts from your item. Tick the influences that it has to plan on it.", "r")]
+
+
 def run_plan(j, progress=None):
     """Works out the cost of landing the wanted stats by every method and returns the options, cheapest first.
     j: pool, ci, vi, cn, sets, want, avoid, need, have, frac (an existing fractured group or None), have_tiers
@@ -18692,6 +19749,7 @@ def run_plan(j, progress=None):
     F = j.get("frac_price")
     use = j.get("use", {})
     fixed_frac = j.get("frac")
+    same_infl = plan_own_fits(j) and not (plan_plain(j) and j.get("infl"))         # what the player's item can roll is this pool
     weak = plan_weak(j.get("have_tiers"), j.get("want"),        # mods on the item below their floor or unread
                      list(j.get("have") or []) + ([fixed_frac] if fixed_frac else []))
     opts, steps = [], [0]
@@ -18727,9 +19785,10 @@ def run_plan(j, progress=None):
         if fx and S is None and j.get("fix"):
             a["fixup"] = j["fix"]
         r_ = horti_simulate(pl, **a)
-        # a rare result gets only a few hits in a short run, which overstates its chance: sample it for longer
+        # a rare result gets only a few hits in a short run, which overstates its chance: sample it for longer. Plain Chaos Orbs, which the other
+        # ways are compared with, also when there was none
         hits = r_.get("p", 0.0) * r_.get("trials", 0)
-        if 0 < hits < 40 and sim.longer[0] > 0:
+        if hits < 40 and (hits > 0 or r_.get("trials") and craft == "chaos" and pl is pool and S is None) and sim.longer[0] > 0:
             sim.longer[0] -= 1
             a.update(trials=4000000, min_trials=300000, time_cap=1.5, rel_err=0.12)
             r_ = horti_simulate(pl, **a)
@@ -18834,11 +19893,11 @@ def run_plan(j, progress=None):
                 j.get("horti_unit", {}).get(i), fxr=sim.last, meta={"horti_i": i})
         for i, c in enumerate(HORTI_CRAFTS):
             k = c["model"][0] if c["model"] else None
-            if k in ("more", "less", "augment") and j.get("have") and not (k == "augment" and j.get("infl")):
+            if k in ("more", "less", "augment") and j.get("have") and same_infl and not (k == "augment" and j.get("infl")):
                 p = sim(pool, k, tag=c["model"][1], have=[g for g in j["have"] if g in pool.by_group], fx=True)
                 tick("horticrafting")
                 add("Horticrafting", f"{c['text']}" + (f" ({c['model'][1]})" if c["model"][1] else "") + " on your item",
-                    p, j.get("horti_unit", {}).get(i), fxr=sim.last, meta={"horti_i": i})
+                    p, j.get("horti_unit", {}).get(i), fxr=sim.last, meta={"horti_i": i, "own": True})
     if use.get("horti", True) and j.get("infl"):
         for i, c in enumerate(HORTI_CRAFTS):
             if c["model"] and c["model"][0] == "influence":
@@ -18846,21 +19905,29 @@ def run_plan(j, progress=None):
                 tick("horticrafting")
                 add("Horticrafting", f"{c['text']} (guaranteed influence modifier)", p, j.get("horti_unit", {}).get(i),
                     fxr=sim.last, meta={"horti_i": i})
-    # --- influence Exalted Orb: adds the influence and one modifier from that influence's pool
+    # --- an influence's Exalted Orb: adds the influence and one modifier from that influence's pool. All six have one, Shaper and Elder since 3.26.
+    # "... then left click a high-level rare item with no influence" (its text, poedb.tw and the PoE wiki, read 2026-12-25): once per item
     inf_set = list(j.get("infl") or [])
-    if len(inf_set) == 1 and inf_set[0] in (3, 4, 5, 6):
+    if len(inf_set) == 1 and not (j.get("have") and (j.get("have_infl") or j.get("no_infl"))):
         ii = inf_set[0]
         if marks and marks["part"]:
             p = marks_infl_exalt_p(pool, marks, j.get("have"), j["need"], ii, fixed_frac, (mp, ms))
         else:
             p = plan_infl_exalt_p(pool, j["sets"], j.get("want") or {}, j.get("have"), j["avoid"], j["need"], ii,
                                   plan_sim_weak(weak, {"have": j.get("have")}, fixed_frac), frac=fixed_frac, slots=(mp, ms))
-        if p:
-            ip = j.get("infl_price")
-            ip = ip.get(ii) if isinstance(ip, dict) else ip
-            add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on an item with an open slot", p, ip,
-                ["Adds the influence and one random modifier from its pool. Only works while the item has no "
-                 "different influence, and needs an open prefix or suffix."], meta={"infl_ex": HORTI_INFL[ii]})
+        ip = j.get("infl_price")
+        ip = ip.get(ii) if isinstance(ip, dict) else ip
+        if p and not j.get("have"):
+            add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on a rare item without influence", p, None if ip is None else ip + B,
+                ["Adds the influence and one random modifier from its pool. It needs an open prefix or suffix and only works on an item without "
+                 f"influence, so each try takes another item: about {1 / p:,.0f}." + ("" if B else " What they cost isn't in it: type it under \"One base to "
+                                                                                    "craft on\".")], meta={"infl_ex": HORTI_INFL[ii], "own": True, "tries": 1 / p})
+            if ip is not None:
+                opts[-1]["exp"] -= B                         # its items are in the tries
+        elif p and ip is None:                               # with a price, "Your item" has this orb and what comes after it
+            add("Influence Exalt", f"{HORTI_INFL[ii]}'s Exalted Orb on your item", p, None,
+                ["Adds the influence and one random modifier from its pool. It works once: after it your item has an influence."],
+                meta={"infl_ex": HORTI_INFL[ii], "own": True})
     # --- essences
     for c, fx, pr in essences:
         p = sim(pool, "essence", fixed=fx, k_dist={min(4, mp + ms): 1.0}, fx=True)
@@ -18882,7 +19949,7 @@ def run_plan(j, progress=None):
             add("Fossil" if c else "Chaos Orbs", fossil_text(c), p, ac,
                 [f"{nm}: {fossil_effect_text(nm)}" for nm in c] if c else
                 ["Each Chaos Orb rerolls the whole item at random, so this is the plain baseline the other "
-                 "methods are compared against."], fxr=fxr)
+                 "methods are compared against."], fxr=fxr, meta={"fossils": c})
     # --- fracture first, then craft the rest. The orb "Cannot be used on Influenced or Fractured items" (its text, PoE
     # wiki, read 2026-12-22)
     if use.get("fracture", True) and not fixed_frac and F is not None and not j.get("infl"):
@@ -18906,7 +19973,7 @@ def run_plan(j, progress=None):
                     if use.get("fossil", True):
                         for c, (p, ac) in fossil_beam(pl_fn, 2, 3)[:6]:
                             if p > 0 and ac is not None:
-                                consider(ac / p, fossil_text(c), {}, p)
+                                consider(ac / p, fossil_text(c), {"fossils": c}, p)
                     if use.get("horti", True):
                         for i, c in reforges:
                             u = j.get("horti_unit", {}).get(i)
@@ -18940,10 +20007,272 @@ def run_plan(j, progress=None):
                              "extra": [f"Land it: {b1[1]}, about {s1:,.1f} chaos including about {1 / px:.1f} "
                                        f"Fracturing Orbs and spoiled items.",
                                        f"Then craft the rest with it locked: {b2[1]}, about {s2:,.1f} chaos."],
-                             "frac_cost": (s1, s2), "stages": (b1, b2, label)})
+                             "frac_cost": (s1, s2), "stages": (b1, b2, label), "tries": 1 / px})
+    if j.get("have") and not j.get("done_for"):
+        tick("your item")
+        over = plan_start_over(opts, B, j)
+        extra = B if j.get("infl") and plan_plain(j) else 0.0       # the target's influence isn't on the item: starting over needs another base
+        r = plan_finish(j, over and over[0] + extra, draw=over and (lambda rnd: over[1](rnd) + extra))
+        if r and r["first"]:
+            opts.append(plan_own_option(r, over[2], B, j))
+        elif not over:
+            opts += [plan_once_option(*x, j) for x in (plan_finish(j, None, once=True) or ())[:1]]
     opts.sort(key=lambda o: (o["exp"] is None, o["exp"] if o["exp"] is not None else 0,
                              1 / o["p"] if o.get("p") else 0))
     return opts
+
+
+def plan_uses(o, j):
+    """{what: how many} one finished item takes on average by an option of run_plan, without the base."""
+    def of(meta, tries):
+        out = {}
+        if meta.get("essence"):
+            out[meta["essence"]] = tries
+        elif meta.get("horti_i") is not None:
+            for k, n in HORTI_CRAFTS[meta["horti_i"]]["cost"].items():
+                out[{"R": "Rancour Blossom", "S": "Sacred Blossom"}.get(k, f"{HORTI_LIFE[k]} lifeforce")] = n * tries
+        elif meta.get("infl_ex"):
+            out[f"{meta['infl_ex']}'s Exalted Orb"] = tries
+        elif meta.get("fossils"):
+            for n in meta["fossils"]:
+                out[n] = out.get(n, 0) + tries
+            out[RESONATORS[len(meta["fossils"])]] = tries
+        else:
+            out["Chaos Orb"] = tries
+        return out
+
+    def add(a, b):
+        for k, n in b.items():
+            a[k] = a.get(k, 0) + n
+        return a
+    if o.get("finish"):
+        out = {}
+        for name, n in o["finish"]["uses"].items():
+            hi = next((i for i, c in enumerate(HORTI_CRAFTS) if c["text"] == name), None)
+            add(out, of({"horti_i": hi}, n) if hi is not None else {"Chaos Orb": UP.BENCH_CHAOS * n} if name == UP.USE["bench"] else
+                {f"{HORTI_INFL[j['infl'][0]]}'s Exalted Orb": n} if name == "conqueror" else {name: n})
+        return add(out, {k: n * o["finish"]["again"] for k, n in plan_uses(o["over"], j).items()})
+    if o.get("stages"):
+        b1, b2, _label = o["stages"]
+        out = {k: n * o["tries"] for k, n in of(b1[2], 1 / b1[3]).items()}
+        return add(add(out, {"Fracturing Orb": o["tries"]}), of(b2[2], 1 / b2[3]))
+    out = of(o, o["crafts"] or 0)
+    fx = o.get("fix")
+    if fx and fx["p"] == o["p"]:                             # with the fix-up: its orbs too
+        add(out, {k: n / o["p"] for k, n in (("Orb of Annulment", fx["ann"]), ("Exalted Orb", fx["exa"])) if n})
+    return out
+
+
+def plan_draw(o, B, j):
+    """draw(rnd): what one finished item costs by an option of run_plan, some lucky and some not. Its mean is the option's cost."""
+    if o.get("stages"):
+        b1, b2, _label = o["stages"]
+        px, F = 1 / o["tries"], j.get("frac_price") or 0.0
+
+        def two(rnd):
+            spent = 0.0
+            while True:                                     # an item with the stat on it, and the orb picks one of its modifiers
+                spent += rnd.expovariate(1 / b1[0]) + F + B
+                if rnd.random() < px:
+                    return spent + rnd.expovariate(1 / b2[0])
+        return two
+    p, ac, B = o["p"], o["ac"], 0.0 if o.get("infl_ex") else B      # an influence orb takes an item per try: they are in ac
+    return lambda rnd: B + ac * (1 if p >= 1 else math.ceil(math.log(1 - rnd.random()) / math.log(1 - p)) or 1)
+
+
+def plan_bad(o, B, j):
+    """9 in 10 finished items cost less than this by an option of run_plan."""
+    if o.get("finish"):
+        return o["finish"]["bad"] + B
+    rnd, draw = random.Random(3), plan_draw(o, B, j)
+    return sorted(draw(rnd) for _ in range(4000))[3600]
+
+
+def plan_start_over(opts, B, j, new_bases=True):
+    """(cost, draw, option) of the cheapest way to reroll an item until it has the stats, on a base that is there already. None without a
+    price for any. new_bases False: not one that needs more bases on the way."""
+    ways = [o for o in opts if o.get("exp") is not None and not o.get("own") and not o.get("finish") and (new_bases or not o.get("stages"))]
+    if not ways:
+        return None
+    o = min(ways, key=lambda x: x["exp"])
+    draw = plan_draw(o, B, j)
+    return max(0.0, o["exp"] - B), lambda rnd: max(0.0, draw(rnd) - B), o
+
+
+def plan_finish(j, reset, starts=None, draw=None, plain=None, once=False):
+    """UP.finish for a plan job: what it costs to turn the player's item (have, frac), or the items in starts, into the target with Exalted Orbs,
+    Annulments, the bench and station crafts that change one modifier. reset, draw: starting over. plain: the item has no influence yet and
+    the target can have one. None when the player's item has other influences than the target: it can't become it. once: UP.one_step instead,
+    without starting over."""
+    pool, marks, frac = j["pool"], j.get("marks"), j.get("frac")
+    if not marks or reset is None and not once or starts is None and not plan_own_fits(j):
+        return None
+    side, on = [e[1] for e in pool.entries], marks["on"]
+    frozen, caps = pool.by_group.get(frac) if frac else None, {"P": j["mp"], "S": j["ms"]}
+    if frac and frozen is None:
+        caps[str(frac).split(":")[1][:1]] -= 1               # a veiled modifier: it takes a slot
+    bits = lambda g: on[g][0][1] if g in on else 0
+    if starts is None:
+        cells = [(pool.by_group[g], bits(g)) for g in j["have"] if g in pool.by_group and g != frac and (bits(g) or g not in (j.get("have_crafted") or ()))]
+        more = {s_: max(0, (j.get("have_sides") or {}).get(s_, 0) - sum(side[i] == s_ for i, _b in cells)) for s_ in "PS"}
+        starts = [(1.0, (tuple(cells), more["P"], more["S"]))]
+    infl = list(j.get("infl") or ())
+    plain = plan_plain(j) if plain is None else plain
+    price = {"exalt": j.get("exalt_price"), "annul": j.get("annul_price"), "bench": float(UP.BENCH_CHAOS)}
+    if j.get("use", {}).get("horti", True) and (plain or not infl):
+        price["tags"] = {c["text"]: (j["horti_unit"].get(i), set(pool.tagged(c["model"][1]))) for i, c in enumerate(HORTI_CRAFTS)
+                         if c["model"] and c["model"][0] == "augment" and j["horti_unit"].get(i) is not None}
+    if plain and len(infl) == 1 and not frac:
+        ip = j.get("infl_price")
+        price["conqueror"] = (ip.get(infl[0]) if isinstance(ip, dict) else ip, infl[0])
+    what = pool.entries, pool.excl, [mark_rows(marks, e) for e in pool.entries], marks["n"], j["need"], (caps["P"], caps["S"])
+    if once:
+        return UP.one_step(*what, starts[0][1], price, frozen, bits(frac) if frozen is not None else 0)
+    return UP.finish(*what, starts, price, reset, frozen, bits(frac) if frozen is not None else 0, draw)
+
+
+def plan_own_option(r, over, B, j):
+    """The option of run_plan for finishing the player's item. over: the way it's started over when it goes wrong."""
+    conq = f"{HORTI_INFL[j['infl'][0]]}'s Exalted Orb" if j.get("infl") else ""
+    plain = {"Orb of Annulment": "Orbs of Annulment", "Exalted Orb": "Exalted Orbs", UP.USE["bench"]: "the bench (one modifier for 8 Chaos Orbs)", "conqueror": conq}
+    count = {"Orb of Annulment": "Orbs of Annulment", "Exalted Orb": "Exalted Orbs", UP.USE["bench"]: "rerolls of one modifier at the bench", "conqueror": conq}
+    used = sorted(((k, n) for k, n in r["uses"].items() if n >= .05), key=lambda x: (UP.MOVE_OF.get(x[0], x[0]) != r["first"], -x[1]))
+    names = [plain.get(k, f"\"{k}\"") for k, _n in used]
+    return {"cat": "Your item", "title": ", ".join(names[:-1]) + (" and " if names[1:] else "") + names[-1], "p": None, "ac": None, "exp": r["cost"] + B, "crafts": None,
+            "finish": r, "over": over, "own": True,
+            "extra": ["On average: " + ", ".join(f"{n:.1f} {count.get(k) or 'x ' + k}" for k, n in used) + ".",
+                      f"{r['again'] * 100:.0f} of 100 such items go wrong so far that starting over is cheaper ({over['cat']}: {over['title']}). That is in the "
+                      "price."] + ([f"It counts your item as one base ({B:,.4g} chaos), like the other ways do."] if B else [])}
+
+
+def plan_once_option(p, step, ac, risk, j):
+    """The option of run_plan for an item that none of the ways above makes again: the one step with the best chance to finish it. risk: the chance
+    that it takes a wanted stat away."""
+    name = {"exalt": "one Exalted Orb", "annul": "one Orb of Annulment", "bench": "the bench (one modifier for 8 Chaos Orbs)",
+            "conqueror": f"{HORTI_INFL[(j.get('infl') or [0])[0]]}'s Exalted Orb"}.get(step, f"\"{step}\"")
+    return {"cat": "Your item", "title": name, "p": p, "ac": ac, "exp": None, "crafts": None, "own": True, "once": step, "risk": risk,
+            "extra": ["Rerolls hardly ever make such an item (none of thousands of pretend crafts did), so what a miss costs isn't known."]}
+
+
+def fixed_item_text(text, it, base, adv=None):
+    """What a run still sees of an item after a reroll: with Ctrl+Alt+C (adv, None = as the text is) only its implicits and a fractured modifier,
+    nothing of the name or the item's own numbers (craft_match_text); with a plain copy all of it but its modifiers and the affix names in its
+    name."""
+    out, keep = [], False
+    if has_adv_text(text) if adv is None else adv:
+        for ln in str(text).splitlines():
+            t = ln.strip()
+            if t.startswith("{"):
+                keep = "Modifier" in t and (not re.search(r"(?:Prefix|Suffix) Modifier", t) or "Fractured" in t)
+            elif t.startswith("--------"):
+                keep = False
+            if keep:
+                out.append(ln)
+        return "\n".join(out) or "{ Modifier }"
+    rolled = {t.strip() for t, flags in it.mods if "fractured" not in flags}
+    for i, ln in enumerate(str(text).replace("\r", "").split("\n")):
+        t = re.sub(r" \((?:crafted|augmented)\)$", "", ln.strip())
+        if t not in rolled:
+            out.append(ln)
+    head, *rest = "\n".join(out).split("--------", 1)
+    keep = [ln for ln in head.split("\n") if ln.startswith(("Item Class:", "Rarity:"))]
+    return "\n".join(keep + [base, ""]) + ("--------" + rest[0] if rest else "")
+
+
+def magic_chance(pool, marks, need, smart=None):
+    """The chance that one Orb of Alteration leaves a magic item that meets the target: it gives one or two modifiers equally often (as
+    in craft_calc), the first from everything the item can roll, the second from the other side. smart: with smart Augmentations,
+    {"sides": per wanted term the sides it can be on, "pair", "open"} as the run goes by them."""
+    rows = {"P": {}, "S": {}}                           # side -> {(modifier group, terms met): weight}
+    for e, excl in zip(pool.entries, pool.excl):
+        for w, bits in mark_rows(marks, e) or ((e[3], 0),):
+            key = (excl, bits)
+            rows[e[1]][key] = rows[e[1]].get(key, 0.0) + w
+    sides = {sd: [(w,) + k for k, w in r.items()] for sd, r in rows.items()}
+    total, n = sum(w for r in sides.values() for w, _x, _b in r), marks["n"]
+    if total <= 0:
+        return 0.0
+
+    def aug_fits(bits, open_side):
+        """Would the run use an Augmentation on an item with this one modifier?"""
+        if not smart or bits >> n & 1:
+            return False
+        missing = [k for k in range(n) if not bits >> k & 1]
+        return (len(missing) == 1 and open_side in smart["sides"][missing[0]]
+                and bool(smart.get("pair", True) if n >= 2 else smart.get("open", True)))
+    out = 0.0
+    for sd, first in sides.items():
+        other = "S" if sd == "P" else "P"
+        for w, excl, bits in first:
+            second = [(w2, b2) for w2, x2, b2 in sides[other] if x2 != excl]
+            room = sum(w2 for w2, _b2 in second)
+            both = sum(w2 for w2, b2 in second if marks_met(marks, bits | b2) >= need) / room if room else 0.0
+            one = 1.0 if marks_met(marks, bits) >= need else both if aug_fits(bits, other) else 0.0
+            out += w / total * (0.5 * one + 0.5 * (both if room else one))
+    return out
+
+
+def hit_chance(tab, regex, need, text, name="", smart=None, secs=4.0, adv=None):
+    """The chance that one try of a run leaves the item with its target, by the roll weights (an estimate). tab: "alt", "horti" or
+    "essence", name: the station craft, the essence or the orb, need: how many of the wanted terms are enough (0 = all). None when it
+    isn't known: a base outside the game data (flasks, cluster jewels), an influence whose modifiers aren't in it, a craft whose odds change with
+    every try, a target too rare to count. adv: the run copies with Ctrl+Alt+C (None = as this text is: a Normal item doesn't show it)."""
+    found = item_base(text)
+    if not found or not found[0].ilvl:
+        return None
+    it, ci, vi, base = found
+    infl, cn = base_influences(base, it.influences), horti_data()["names"][str(ci)]
+    adv = has_adv_text(text) if adv is None else adv
+    locked = sum(1 for _side, flags, _lines in it.blocks if "fractured" in flags) if it.blocks else sum("fractured" in flags for _t, flags in it.mods)
+    if influences_without_mods(ci, infl) or locked > 1:
+        return None
+    pool, label = plan_pool(ci, vi, it.ilvl, infl, base)
+    stays = fixed_item_text(text, it, base, adv)         # an implicit or the base itself can meet a term for good
+    terms = parse_terms(regex or "", craft_match_text)[0]
+    if not adv and any(re.search(r"\d", t.raw) for t in terms):       # a plain copy adds up lines of the same stat
+        return None
+    if any(t.neg and not t.search(stays) for t in terms):
+        return None
+    wanted = [t for t in terms if not t.neg]
+    left = [t for t in wanted if not t.search(stays)]
+    need = (need if 0 < need < len(wanted) else len(wanted)) - (len(wanted) - len(left))
+    if need <= 0:
+        return None
+    regex, raws = " ".join(f'"{t.raw}"' for t in left + [t for t in terms if t.neg]), []
+    sets, _avoid, _details, _gone = plan_wants(regex, pool, label, raws)
+    if len(sets) < need:
+        return None
+    on, tiers = [], {}
+    if any("fractured" in flags for _t, flags in it.mods):
+        got = plan_item_read(text, pool, ci, vi, infl)
+        if not got or not got[1] or tab == "alt":
+            return None
+        on, tiers = [got[1]], got[2]
+    marks = plan_marks(regex, pool, label, sets, raws, {}, None, on, text, tiers)
+    if tab == "alt":
+        if magic_slots(base) != (1, 1):
+            return None
+        if smart:
+            smart = dict(smart, sides=[smart["sides"].get(t.raw, ()) for t in left if t.raw in raws])
+            if len(smart["sides"]) != len(sets) or len(left) != len(wanted):
+                return None
+        return magic_chance(pool, marks, need, smart) or None
+    mp, ms = horti_max_affixes(cn, base)
+    a = dict(craft="chaos", k_dist=horti_k_dist(cn, base), max_p=mp, max_s=ms, infl_item=infl, want={}, need=need, fracture=on[0] if on else None,
+             marks=dict(marks, fixed=None), trials=4000000, min_trials=20000, rel_err=0.04, time_cap=secs)
+    if tab == "horti":
+        model = next((c["model"] for c in HORTI_CRAFTS if c["text"] == name), None)
+        if not model or model[0] not in ("reforge", "influence"):
+            return None
+        a.update(craft=model[0], tag=model[1])
+    elif name != "Chaos Orb":
+        model = next((c["model"] for c in horti_essences() if c["text"] == name), None)
+        fx = essence_fixed(model, cn, ci, vi) if model else None
+        if not fx:
+            return None
+        a.update(craft="essence", fixed=fx, k_dist={min(4, mp + ms): 1.0}, marks=dict(marks, fixed=marks["ess"].get(model[1])))
+    r = horti_simulate(pool, **a)
+    return r["p"] if r.get("hits", 0) >= 30 else None
 
 
 def plan_fastest(opts):
@@ -18979,9 +20308,12 @@ def plan_next_steps(best, tab_hint="", money=None, hnames=None, infl=""):
             return (f"Use {ess} on a rare item until it shows {want}" + (f" ({n}, about {money(cost)})" if n else "")
                     + ". Essences guarantee that modifier, so this is the one to look for.")
         if meta.get("infl_ex"):
-            return (f"Use a {meta['infl_ex']}'s Exalted Orb on the item" + (f" ({n}, about {money(cost)})" if n else "")
-                    + f" until the {meta['infl_ex']} modifier you want appears. It adds the influence and one modifier "
-                    "from that pool, and the item needs an open prefix or suffix.")
+            orb = f"Use {meta['infl_ex']}'s Exalted Orb on"
+            if not meta.get("tries"):
+                return (f"{orb} your item: it adds the influence and one modifier from that pool" + (f" ({p * 100:.3g}% that it finishes the item)" if p else "")
+                        + ". It works once: after it your item has an influence.")
+            return (f"{orb} a rare item without influence that has an open prefix or suffix. It adds the influence and one modifier from that pool. If it "
+                    f"isn't the one you want, take another item: the orb works once on each ({n}" + (f", about {money(cost)}" if cost else "") + ").")
         if meta.get("horti_i") is not None:
             nm = hnames.get(meta["horti_i"], text)
             return f"At the Horticrafting bench use \"{nm}\" until the item shows {goal}" + (f" ({n}, about {money(cost)})" if n else "") + "."
@@ -18996,6 +20328,15 @@ def plan_next_steps(best, tab_hint="", money=None, hnames=None, infl=""):
         steps.append("Copy the item in game (Ctrl+Alt+C). The planner reads it, sees the fractured modifier and "
                      "re-plans from there.")
         steps.append(act(b2[2], b2[1], b2[0], b2[3], "the rest of your wanted stats") + " The fractured modifier stays.")
+    elif best.get("finish") or best.get("once"):
+        first, chance = (best["finish"]["first"], best["finish"]["chance"]) if best.get("finish") else (best["once"], best["p"])
+        steps.append({"exalt": "Use an Exalted Orb on your item: it adds one modifier at random",
+                      "annul": "Use an Orb of Annulment on your item: it takes one modifier away at random",
+                      "bench": f"At the crafting bench use \"Reroll a random modifier\" ({UP.BENCH_CHAOS} Chaos Orbs): one modifier goes and another one comes",
+                      "conqueror": f"Use {infl}'s Exalted Orb on your item: it adds the influence and one of its modifiers"
+                      }.get(first, f"At the Horticrafting bench use \"{first}\"") + (f" ({chance * 100:.3g}% to finish it right there)." if chance else "."))
+        steps.append("Copy the item in game (Ctrl+Alt+C) after every orb. The planner reads it and shows the next step.")
+        infl = ""
     elif best["cat"] == "Fracture route":
         ex = best.get("extra") or []
         steps.append("Land the mod you want to lock. " + (ex[0] if ex else ""))
@@ -19052,7 +20393,7 @@ def planner_prices(league="", get=None):
     try:
         cx = _ninja_exchange(lg, "Currency", get)
         out["annul"], out["exalt"] = cx.get("Orb of Annulment"), cx.get("Exalted Orb")
-        for i_ in (3, 4, 5, 6):
+        for i_ in range(1, 7):
             v_ = cx.get(f"{HORTI_INFL[i_]}'s Exalted Orb")
             if v_:
                 out["infl_exalt"][i_] = v_
@@ -20428,6 +21769,34 @@ def clear_pops(app):
         time.sleep(0.25)
 
 
+class Later:
+    """Rows of a pop-up or a page that come after the rest of it. show() puts them in a frame, set() fills every frame that is still there."""
+    def __init__(self, waiting):
+        self.waiting, self.rows, self.places = waiting, None, []          # rows: None until they are known
+
+    def show(self, box, bind=None, **look):
+        def draw():
+            for w in box.winfo_children():
+                w.destroy()
+            for text, col in [(self.waiting, MUTED)] if self.rows is None else self.rows or ():
+                lab = tk.Label(box, text=text, fg=col, **look)
+                lab.pack(anchor="w", pady=(2, 0))
+                if bind:
+                    lab.bind("<Button-1>", bind)
+            if self.rows == []:
+                box.config(width=1, height=1)      # an empty frame keeps the size it had
+        self.places.append(draw)
+        draw()
+
+    def set(self, rows):
+        self.rows, places, self.places = list(rows), self.places, []
+        for draw in places:
+            try:
+                draw()
+            except tk.TclError:                    # that window is closed
+                pass
+
+
 class Overlay:
     """Things drawn over the game: a small status panel (click-through) and pop-ups near the mouse."""
 
@@ -20439,7 +21808,7 @@ class Overlay:
 
     # ----- pop-up near the mouse -----
     def popup(self, title, rows, color=ACCENT, secs=14, link=None):
-        """rows: [(text, colour)]. Click it to open `link` (if any); it closes by itself after `secs`."""
+        """rows: [(text, colour) or a Later]. Click it to open `link` (if any); it closes by itself after `secs`."""
         if not self.app.vars["overlay_on"].get():
             return
         self.close_pops()
@@ -20459,22 +21828,17 @@ class Overlay:
             tk.Frame(box, bg=color, height=2).pack(fill="x", pady=(0, 8))
             tk.Label(box, text=title, bg=NAV_BG, fg=color, font=("Segoe UI Semibold", 11), anchor="w",
                      justify="left", wraplength=360).pack(anchor="w")
-            for text, col in rows:
-                tk.Label(box, text=text, bg=NAV_BG, fg=col, font=("Segoe UI", 10), anchor="w", justify="left",
+            later = []
+            for row in rows:
+                if isinstance(row, Later):
+                    later.append((row, tk.Frame(box, bg=NAV_BG)))
+                    later[-1][1].pack(anchor="w")
+                    continue
+                tk.Label(box, text=row[0], bg=NAV_BG, fg=row[1], font=("Segoe UI", 10), anchor="w", justify="left",
                          wraplength=360).pack(anchor="w", pady=(2, 0))
             if link:
                 tk.Label(box, text="Click to open the search on the trade site", bg=NAV_BG, fg=MUTED,
                          font=("Segoe UI", 8)).pack(anchor="w", pady=(6, 0))
-            w.update_idletasks()
-            try:
-                mx, my = pyautogui.position()
-            except Exception:
-                mx, my = 200, 200
-            sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
-            x = min(max(mx + 24, 0), max(sw - w.winfo_reqwidth() - 8, 0)) if mx < sw else mx + 24
-            y = min(max(my - 20, 0), max(sh - w.winfo_reqheight() - 8, 0)) if my < sh else my - 20
-            w.geometry(f"+{x}+{y}")
-            show_over_game(w)
 
             def close(_e=None):
                 try:
@@ -20486,10 +21850,48 @@ class Overlay:
                 if link:
                     webbrowser.open(link)
                 close()
+            for row, f in later:
+                row.show(f, click, bg=NAV_BG, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=360)
+            w.update_idletasks()
+            try:
+                mx, my = pyautogui.position()
+            except Exception:
+                mx, my = 200, 200
+            sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+            x = min(max(mx + 24, 0), max(sw - w.winfo_reqwidth() - 8, 0)) if mx < sw else mx + 24
+            y = min(max(my - 20, 0), max(sh - w.winfo_reqheight() - 8, 0)) if my < sh else my - 20
+            w.geometry(f"+{x}+{y}")
+            show_over_game(w)
             for wd in [w, box] + list(box.winfo_children()):
                 wd.bind("<Button-1>", click)
             w.after(int(secs * 1000), close)
             self.pops.append(w)
+        keep_foreground(make)
+
+    def tag(self, text, color=TEXT, secs=1.4):
+        """One short line at the mouse for a moment. Clicks go through it, so the game still sees the mouse."""
+        old, self._tag = getattr(self, "_tag", None), None
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+
+        def make():
+            w = tk.Toplevel(self.app)
+            w.withdraw()
+            w.overrideredirect(True)
+            try:
+                w.attributes("-topmost", True)
+            except Exception:
+                pass
+            tk.Label(w, text=text, bg=CARD, fg=color, font=("Segoe UI Semibold", 11), padx=10, pady=5, highlightthickness=1,
+                     highlightbackground=color).pack()
+            w.update_idletasks()
+            w.geometry(f"+{self.app.winfo_pointerx() + 18}+{self.app.winfo_pointery() + 22}")
+            show_over_game(w, clickthrough=True)
+            w.after(int(secs * 1000), w.destroy)
+            self._tag = w
         keep_foreground(make)
 
     def close_pops(self):
@@ -20555,6 +21957,45 @@ class Overlay:
         except Exception:
             pass
         self.app.after(500, self._tick)
+
+
+class LuckCard(tk.Toplevel):
+    """A finished craft's luck card: the result, how lucky it was (an estimate), Copy for Discord."""
+
+    def __init__(self, app, c):
+        super().__init__(app)
+        self.app, self.c = app, c
+        self.title("Craft luck card")
+        self.configure(bg=ACCENT)
+        self.resizable(False, False)
+        try:
+            self.attributes("-topmost", True)
+        except Exception:
+            pass
+        old, app.luck = app.luck, self
+        if old is not None:                                 # one at a time
+            old.destroy()
+        inner = tk.Frame(self, bg=CARD, padx=22, pady=18)
+        inner.pack(padx=2, pady=2)
+        for text, color, font, gap in ((c.get("title"), MUTED, ("Segoe UI", 9), 0), (c["headline"], TEXT, ("Segoe UI Semibold", 20), 0),
+                                       (c.get("luck"), GREEN if c.get("good") else ORANGE, ("Segoe UI Semibold", 12), 4),
+                                       (c.get("sub"), MUTED, ("Segoe UI", 9), 4), (LK.APP_LINE, "#5f6570", ("Segoe UI", 8), 10)):
+            if text:
+                tk.Label(inner, text=text, bg=CARD, fg=color, font=font, wraplength=520, justify="left").pack(anchor="w", pady=(gap, 0))
+        bar = tk.Frame(inner, bg=CARD)
+        bar.pack(fill="x", pady=(12, 0))
+        ttk.Button(bar, text="Copy for Discord", style="Accent.TButton", command=self.copy).pack(side="left")
+        self.note = tk.Label(bar, text="", bg=CARD, fg=GREEN, font=("Segoe UI", 9))
+        self.note.pack(side="left", padx=10)
+        ttk.Button(bar, text="Close", command=self.destroy).pack(side="right")
+
+    def copy(self):
+        try:
+            self.app.clipboard_clear()
+            self.app.clipboard_append(LK.discord_text(self.c))
+            self.note.config(text="Copied: paste it on Discord.", fg=GREEN)
+        except Exception as e:
+            self.note.config(text=f"Couldn't copy: {e}", fg=RED)
 
 
 class PriceTab(ttk.Frame):
@@ -20635,11 +22076,13 @@ class PriceTab(ttk.Frame):
         self.r_detail.grid(row=3, column=0, sticky="w")
         self.r_merchant = tk.Label(f3, text="", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 11), anchor="w")
         self.r_merchant.grid(row=4, column=0, sticky="w", pady=(8, 0))
+        self.r_dmg = tk.Frame(f3, bg=CARD)
+        self.r_dmg.grid(row=5, column=0, sticky="w", pady=(6, 0))
         self.r_mods = ttk.Label(f3, text="", style="Muted.TLabel", wraplength=520, justify="left")
-        self.r_mods.grid(row=5, column=0, sticky="w", pady=(8, 0))
+        self.r_mods.grid(row=6, column=0, sticky="w", pady=(8, 0))
         self.r_open = ttk.Button(f3, text="Open on the trade site", state="disabled",
                                  command=lambda: webbrowser.open(self._link) if self._link else None)
-        self.r_open.grid(row=6, column=0, sticky="w", pady=(10, 0))
+        self.r_open.grid(row=7, column=0, sticky="w", pady=(10, 0))
         self._link = None
         cB, fB = app._card(left, "YOUR BUILD")
         cB.pack(fill="x", pady=(12, 0))
@@ -20651,6 +22094,9 @@ class PriceTab(ttk.Frame):
                                             "compare items with what you wear.", style="Muted.TLabel",
                                    wraplength=330, justify="left")
         self.build_lbl.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        tipped(fB, ttk.Checkbutton, "What the item does to your damage and survivability, under its price. Path of Building's engine works it out on this PC: it takes about "
+               "400 MB of memory while it runs, and stops after five minutes without a question. The Damage check page shows more.", text="Show what it does to my build",
+               variable=v["pc_damage"]).grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.build = None
         try:
             with open(BUILD_FILE, "r", encoding="utf-8") as f:
@@ -20708,6 +22154,7 @@ class PriceTab(ttk.Frame):
                     except OSError:
                         pass
                     self.build_code.set("")
+                    self.app.damage.new_build()
             self.after(0, done)
         threading.Thread(target=work, daemon=True).start()
 
@@ -20741,6 +22188,9 @@ class PriceTab(ttk.Frame):
         self._link = res.get("link")
         self.r_open.config(state="normal" if self._link else "disabled")
         self.r_name.config(text=res.get("name") or "Item")
+        later = Later("")
+        later.rows = []
+        (res.get("damage") or later).show(self.r_dmg, bg=CARD, font=("Segoe UI Semibold", 10), anchor="w", justify="left", wraplength=520)
         if res.get("error"):
             self.r_big.config(text="", fg=RED)
             self.r_detail.config(text=res["error"])
@@ -21513,6 +22963,34 @@ class Highlight:
             self.win = None
 
 
+def trade_price(app, item, league, rates, say):
+    """(what an item like this sells for in chaos or None, True when not everything about it was compared) from the trade site. say(secs)
+    is called when the site asks to wait. Raises TR.RateLimited when it asks for too long a pause."""
+    def look():
+        with app._trade_lock:
+            stats, names = app._trade_lists()
+            q, _u, left = TR.build_query(item, stats, 85, True, STATUS_OPTIONS.get(app.vars["pc_status"].get(), "securable"), names)
+            return TR.search_item(app.trade, q, league, 6) + (left,)
+    got = TR.patient(app.trade, look, say, app.stop_event.is_set)
+    s_ = TR.price_summary([TR.to_chaos(p, rates) for p in got[1]]) if got else None
+    # the price of any version, or of an item compared only in part
+    return s_["low"] if s_ else None, bool(got and (got[2] or got[3] or TR.price_note(item) or TR.no_rate_note(got[1], rates)))
+
+
+def trade_prices(app, items, league, say):
+    """Fills in "price" (and "other") of [{"item"}] from the trade site, one after the other. Returns "" or why some have none."""
+    rates = app._currency_rates(league)
+    for n, it in enumerate(items):
+        try:
+            it["price"], it["other"] = trade_price(app, it["item"], league, rates, say)
+        except TR.RateLimited:
+            left = len(items) - n
+            return f" {left} item{'s have' if left > 1 else ' has'} no price: the trade site asked for a long pause. Try again later."
+        except Exception:
+            it["price"] = None
+    return ""
+
+
 class StashTab(ttk.Frame):
     """Read a stash tab (or the inventory) from the screen: hover and copy every cell, price what is there,
     find recipe sets, highlight matches. With the unsafe switch on it can also move items for you."""
@@ -21824,21 +23302,11 @@ class StashTab(ttk.Frame):
                 continue
             if trade and item.get("rarity") in ("Rare", "Unique") and not item.get("unidentified") and \
                     not a.stop_event.is_set():
-                def look():
-                    with a._trade_lock:
-                        stats, names = a._trade_lists()
-                        q, _u, left = TR.build_query(item, stats, 85, True,
-                                                     STATUS_OPTIONS.get(a.vars["pc_status"].get(), "securable"), names)
-                        return TR.search_item(a.trade, q, league, 6) + (left,)
                 if unpriced:                             # the pause it asked for is too long: don't ask again
                     unpriced += 1
                     continue
                 try:
-                    got = TR.patient(a.trade, look, say, a.stop_event.is_set)
-                    s_ = TR.price_summary([TR.to_chaos(p, rates) for p in got[1]]) if got else None
-                    it["price"] = s_["low"] if s_ else None
-                    # the price of any version, or of an item compared only in part
-                    it["other"] = bool(got and (got[2] or got[3] or TR.price_note(item) or TR.no_rate_note(got[1], rates)))
+                    it["price"], it["other"] = trade_price(a, item, league, rates, say)
                 except TR.RateLimited:
                     unpriced = 1
                 except Exception:
@@ -22410,6 +23878,556 @@ class HotkeysTab(ttk.Frame):
             self.msg.config(text=note)
 
 
+class LiveHelper(tk.Toplevel):
+    """Safe's live helper: the player crafts by hand, and copies the item after an orb with his own Ctrl+Alt+C. It says what the item has
+    of his target and what comes next, and whether an orb he copies is the right one. One look at the clipboard for each of his key
+    presses, never by itself."""
+    KINDS = (("alt", "Alterations", "c_regex", None), ("essence", "Essence / Chaos", "e_regex", "e_settle"),
+             ("horti", "Horticrafting", "h_regex", "h_settle"), ("map", "Maps", "regex", None), ("plan", "Craft planner", "pl_regex", "pl_need"))
+    HOW = "In the game, press Ctrl+Alt+C on your item after each orb. On an orb, it tells you if that's the right one."
+
+    def __init__(self, app, kind="alt"):
+        super().__init__(app)
+        self.app, self.kind = app, kind
+        self.title("Live helper")
+        self.configure(bg=BG)
+        self.attributes("-topmost", True)                      # it is there to be seen over the game
+        self.geometry("480x520" + (app.vars["lh_pos"].get() if re.fullmatch(r"[+-]-?\d+[+-]-?\d+", app.vars["lh_pos"].get()) else ""))
+        self.minsize(400, 380)
+        out = tk.Frame(self, bg=BG, padx=16, pady=14)
+        out.pack(fill="both", expand=True)
+        head = tk.Frame(out, bg=BG)
+        head.pack(fill="x")
+        tk.Label(head, text="Live helper", bg=BG, fg=TEXT, font=("Segoe UI Semibold", 15)).pack(side="left")
+        ttk.Checkbutton(head, text="Voice", variable=app.vars["voice_on"], style="Bg.TCheckbutton").pack(side="right")
+        self.kind_var = tk.StringVar(value=dict((k, t) for k, t, *_x in self.KINDS)[kind])
+        kb = ttk.Combobox(head, textvariable=self.kind_var, state="readonly", width=16, values=[t for _k, t, *_x in self.KINDS])
+        kb.pack(side="right", padx=(0, 12))
+        kb.bind("<<ComboboxSelected>>", lambda e: self.start(next(k for k, t, *_x in self.KINDS if t == self.kind_var.get())))
+        self.status = tk.Label(out, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), justify="left", anchor="w", wraplength=440)
+        self.status.pack(fill="x", pady=(4, 10))
+        self.verdict = tk.Label(out, text="", bg=BG, fg=TEXT, font=("Segoe UI Semibold", 14), justify="left", anchor="w", wraplength=440)
+        self.verdict.pack(fill="x", pady=(0, 10))
+        edge = tk.Frame(out, bg=BORDER)
+        edge.pack(fill="x")
+        self.target = tk.Frame(edge, bg=CARD, padx=14, pady=12)
+        self.target.pack(fill="both", expand=True, padx=1, pady=1)
+        edge = tk.Frame(out, bg=ACCENT)
+        edge.pack(fill="x", pady=(12, 0))
+        box = tk.Frame(edge, bg=CARD, padx=14, pady=12)
+        box.pack(fill="both", expand=True, padx=1, pady=1)
+        tk.Label(box, text="DO THIS NEXT", bg=CARD, fg=ACCENT, font=("Segoe UI Semibold", 9)).pack(anchor="w")
+        self.next_lbl = tk.Label(box, text="", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 12), justify="left", anchor="w", wraplength=410)
+        self.next_lbl.pack(anchor="w", pady=(4, 8))
+        bar = tk.Frame(box, bg=CARD)
+        bar.pack(anchor="w")
+        tipped(bar, ttk.Button, "Copies your target as a search text. Paste it in the stash's search box (Ctrl+F) and craft with the item in the "
+               "stash: it lights up in the game when it's done, so you don't have to copy it after every orb. Your orbs look grey while a "
+               "search is on, but they still work.", text="Copy search text", command=self.light).pack(side="left")
+        self.switch = ttk.Button(bar, text="", command=self._switch)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.start(kind)
+        app.ears_look()
+
+    # ---------- the target ----------
+    def start(self, kind):
+        self.kind, self.seen, self.last_next, self.using, self.other = kind, "", None, None, ""
+        self.uses, self.augs, self.finished, self.got = 0, 0, False, None
+        self.kind_var.set(next(t for k, t, *_x in self.KINDS if k == kind))
+        self.status.config(text=self.HOW, fg=MUTED)
+        self.verdict.config(text="")
+        self.switch.pack_forget()
+        self._show(self.goal(), None, "Copy your item first.")
+
+    def goal(self):
+        """The target of the page as it is now: {"regex", "need", "terms", "raws", "floors", "prep"}."""
+        _k, _t, var, need = next(x for x in self.KINDS if x[0] == self.kind)
+        v = self.app.vars
+        rx = self.app._regex_now() if self.kind == "map" else str(v[var].get() or "")
+        prep = normalize_item_text if self.kind == "map" else craft_match_text
+        try:
+            terms = parse_terms(rx, prep)[0] if rx.strip() else []
+        except re.error:
+            terms = []
+        return {"regex": rx, "need": max(0, _ival(v[need], 0)) if need else 0, "terms": terms, "raws": [t.raw for t in terms if not t.neg], "prep": prep,
+                "floors": plan_floors(v["pl_floors"].get()) if self.kind == "plan" else {}}
+
+    def next_step(self, goal, text, got):
+        """([names of the orbs that fit], what to do in words) for the item as it is now."""
+        rarity = craft_rarity(text)
+        if got["done"]:
+            return [], ""
+        if re.search(r"^Corrupted\s*$", text, re.M):
+            return [], "another item, this one is corrupted"
+        if re.search(r"^Unidentified\s*$", text, re.M):
+            return ["Scroll of Wisdom"], "Scroll of Wisdom"
+        if self.kind == "alt":
+            if rarity == "Magic":
+                found, lvl = item_base(text), re.search(r"^Item Level: (\d+)", text, re.M)
+                sides = craft_side_map(horti_data()["names"][str(found[1])] if found else None, int(lvl.group(1)) if lvl else None)
+                if augment_fits(text, goal["terms"], {id(t): craft_term_sides(t, sides) for t in goal["terms"]}, magic_slots(slots_base(text))):
+                    return ["Orb of Augmentation", "Orb of Alteration"], "Orb of Augmentation"
+                return ["Orb of Alteration"], "Orb of Alteration"
+            name = {"Normal": "Orb of Transmutation", "Rare": "Orb of Scouring"}.get(rarity)
+            return ([name], name) if name else ([], "")
+        if self.kind == "plan":
+            return self.app.planner.next_use()
+        if self.kind == "map" and rarity == "Normal":
+            return ["Orb of Alchemy"], "Orb of Alchemy"
+        return ([self.using], self.using) if self.using else ([], "")
+
+    # ---------- what the player copied ----------
+    def heard(self, text):
+        n, name = orb_stack(text)
+        if n and name:
+            self.orb(name)
+        elif re.search(r"^-{8}\s*$", text or "", re.M):
+            self.read(text)
+
+    def orb(self, name):
+        """An orb, copied before it is used: does it fit?"""
+        goal = self.goal()
+        names = self.next_step(goal, self.seen, self.got)[0] if self.got else []
+        learn = self.kind in ("essence", "map") and not names
+        self.switch.pack_forget()
+        if learn and not (self.got and self.got["done"]):          # the first one is what he crafts with
+            self.using = name
+            self._tell(f"{name}. I'll watch for it.", GREEN)
+            return
+        words, right = VO.orb_words(name, names, bool(self.got and self.got["done"]), bool(self.got))
+        self._tell(words or f"{name}.", GREEN if right else RED if right is False else ORANGE)
+        if right is False and self.using and not self.got["done"]:
+            self.other = name
+            self.switch.config(text=f"Use {name} from now on")
+            self.switch.pack(side="left", padx=(12, 0))
+
+    def _switch(self):
+        self.using = self.last_next = self.other
+        self.switch.pack_forget()
+        self._tell(f"{self.using}. I'll watch for it.", GREEN, out_loud=False)
+
+    def read(self, text):
+        goal = self.goal()
+        if not goal["terms"]:
+            self._tell("There is no target yet. Make a regex on the page first.", ORANGE)
+            return
+        same, last = text == self.seen, self.seen
+        got = VO.judge(goal["terms"], text, goal["need"], goal["prep"], goal["floors"])
+        names, words = self.next_step(goal, text, got)
+        if last and not same and not self.finished:
+            grew = self.kind == "alt" and len(craft_item_sides(last)) == 1 and kept_mods(last, text)
+            self.uses, self.augs = self.uses + (not grew), self.augs + bool(grew)
+        said = VO.item_words(got, goal["raws"], words, self.last_next, same)
+        self.seen, self.got, self.last_next = text, got, words
+        self._tell(said, GREEN if got["done"] else ORANGE if got["bad"] else TEXT if not got["met"] else ACCENT)
+        self.status.config(text=f"Read {item_name(text)} at {time.strftime('%H:%M:%S')}." + (f" {plural(self.uses, 'reroll')} so far." if self.uses else ""), fg=MUTED)
+        self.switch.pack_forget()
+        self._show(goal, got, "Nothing: your item is done." if got["done"] else (words[:1].upper() + words[1:]) if words else "The same craft again.")
+        if got["done"] and not self.finished:
+            self.finished = True
+            if self.uses and self.kind in ("alt", "essence", "horti"):
+                self._luck(goal, last)
+
+    def _luck(self, goal, before):
+        """The craft luck card, counted from the copies."""
+        name = self.using or ""
+        if self.kind == "horti":
+            name = HORTI_CRAFTS[max(0, min(_ival(self.app.vars["h_craft"], 0), len(HORTI_CRAFTS) - 1))]["text"]
+        key = goal["regex"].strip() + (f"|at least {goal['need']}" if goal["need"] else "")
+        smart = None
+        if self.augs:
+            found, lvl = item_base(before), re.search(r"^Item Level: (\d+)", before, re.M)
+            sides = craft_side_map(horti_data()["names"][str(found[1])] if found else None, int(lvl.group(1)) if lvl else None)
+            smart = {"sides": {t.raw: craft_term_sides(t, sides) for t in goal["terms"]}, "pair": True, "open": True}
+        luck_after(self.app, self.kind, key, [{"with": name, "item": before, "tries": self.uses, "hits": 1, "won": True, "adv": has_adv_text(before), "smart": smart}],
+                   {"alt": "Alteration", "essence": "orb", "horti": "craft"}[self.kind], "", "Counted from your copies.")
+
+    # ---------- showing and saying it ----------
+    def _tell(self, words, color=TEXT, out_loud=True):
+        self.verdict.config(text=words, fg=color)
+        if out_loud:
+            self.app.say(words)
+
+    def _show(self, goal, got, next_text):
+        for w in self.target.winfo_children():
+            w.destroy()
+        tk.Label(self.target, text="YOUR TARGET", bg=CARD, fg=BLUE, font=("Segoe UI Semibold", 9)).pack(anchor="w")
+        if not goal["terms"]:
+            tk.Label(self.target, text="No regex yet.", bg=CARD, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w", pady=(4, 0))
+        for i, raw in enumerate(goal["raws"][:8]):
+            on = bool(got and i in got["met"])
+            row = tk.Frame(self.target, bg=CARD)
+            row.pack(fill="x", pady=(4, 0))
+            tk.Label(row, text="\u2713" if on else "\u2717" if got else "\u25cb", bg=CARD, fg=GREEN if on else RED if got else MUTED, width=2,
+                     font=("Segoe UI Semibold", 10)).pack(side="left")
+            what = VO.called(got["by"].get(i), raw) if on else raw + (f"  (tier {goal['floors'][raw]} or better)" if raw in goal["floors"] else "")
+            tk.Label(row, text=what[:70], bg=CARD, fg=TEXT if on else MUTED, font=("Segoe UI", 10)).pack(side="left")
+        avoid = [t.raw.lstrip("!") for t in goal["terms"] if t.neg]
+        if avoid:
+            tk.Label(self.target, text=("On it, but you avoid it: " if got and got["bad"] else "Avoided: ") + ", ".join(avoid)[:120], bg=CARD,
+                     fg=RED if got and got["bad"] else MUTED, font=("Segoe UI", 9), wraplength=410, justify="left").pack(anchor="w", pady=(6, 0))
+        if goal["need"] and goal["need"] < len(goal["raws"]):
+            tk.Label(self.target, text=f"{goal['need']} of them are enough.", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
+        self.next_lbl.config(text=next_text, fg=GREEN if got and got["done"] else TEXT)
+
+    def light(self):
+        """The target as a search text for the stash: the game itself shows the hit then."""
+        goal = self.goal()
+        rx, note = search_text(goal["terms"], goal["need"])
+        if not rx:
+            self._tell("There is no target yet. Make a regex on the page first.", ORANGE, out_loud=False)
+            return
+        if len(rx) > ST.BOX:
+            self._tell(f"The search text has {len(rx)} characters, and the game's search box takes {ST.BOX}.", ORANGE, out_loud=False)
+            return
+        self.app.clipboard_clear()
+        self.app.clipboard_append(rx)
+        self._tell("Copied. Paste it in your stash's search box. " + note, GREEN, out_loud=False)
+
+    def close(self):
+        try:
+            self.app.vars["lh_pos"].set("+" + self.geometry().split("+", 1)[1])
+        except Exception:
+            pass
+        self.destroy()
+        self.app.helper = None
+        self.app.ears_look()
+
+
+def search_text(terms, need=0):
+    """(the stash search for a target, a sentence on when the item lights up). The game can't count: with "at least N" of several stats it
+    lights up as soon as one is there."""
+    wanted, avoid = [t.raw for t in terms if not t.neg], [t.raw for t in terms if t.neg]
+    if not wanted and not avoid:
+        return "", ""
+    some = 0 < need < len(wanted)
+    parts = ["|".join(wanted)] if some else wanted
+    return (game_regex(" ".join(f'"{x}"' for x in parts + avoid)),
+            "The item lights up as soon as it has one of your stats: the game can't count them." if some else "The item lights up when it's done.")
+
+
+class SweepTab(ttk.Frame):
+    """Safe's page in place of the Stash tools: the player copies the items of a tab one by one, each gets its answer at the mouse, and one
+    search then lights up the ones worth keeping. Nothing is clicked or typed for him."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app, self.on, self.rows, self.prices, self.part = app, False, [], None, 0
+        v = app.vars
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(1, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
+        sec_label(hd, "tools").pack(anchor="w")
+        ttk.Label(hd, text="Stash sweep", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", wraplength=900, justify="left",
+                  text="Copy the items of a tab, one by one. One search then lights up the ones worth keeping.").pack(anchor="w")
+        left = tk.Frame(root, bg=BG)
+        left.grid(row=1, column=0, sticky="nw", padx=(0, 14))
+        c0, f0 = app._card(left, "THE SWEEP")
+        c0.pack(fill="x", pady=(0, 12))
+        for i, text in enumerate(("1. Press Start.", "2. In the game, point at each item and press Ctrl+Alt+C. The answer shows at your mouse.",
+                                  "3. Press Done, and paste the search in the stash's search box.")):
+            tk.Label(f0, text=text, bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=320).grid(
+                row=1 + i, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        self.btn = ttk.Button(f0, text="\u25b6 Start", style="Start.TButton", command=self.toggle)
+        self.btn.grid(row=5, column=0, sticky="ew", padx=(0, 6), pady=(4, 0))
+        b = ttk.Button(f0, text="New tab", command=self.clear)
+        b.grid(row=5, column=1, sticky="ew", pady=(4, 0))
+        Tooltip(b, "Forgets the items it has read, for the next stash tab.")
+        b = ttk.Button(f0, text="Copy the search", command=self.copy_search)
+        b.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        Tooltip(b, "The stash search that lights up the keepers. More of them than fit in one search: press again for the next.")
+        self.note = tk.Label(f0, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=320)
+        self.note.grid(row=7, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        c1, f1 = app._card(left, "KEEPERS")
+        c1.pack(fill="x")
+        ttk.Label(f1, text="Worth at least").grid(row=1, column=0, sticky="w")
+        ttk.Entry(f1, textvariable=v["sw_min_chaos"], width=6).grid(row=1, column=1, sticky="w", padx=(8, 4))
+        ttk.Label(f1, text="chaos").grid(row=1, column=2, sticky="w")
+        ttk.Label(f1, text="Rares with").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Spinbox(f1, textvariable=v["sw_min_top"], from_=0, to=6, width=4).grid(row=2, column=1, sticky="w", padx=(8, 4), pady=(8, 0))
+        ttk.Label(f1, text="or more tier 1 modifiers").grid(row=2, column=2, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(f1, text="Tier 2 counts as well", variable=v["sw_tier2"]).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(f1, text="Or it matches").grid(row=4, column=0, sticky="w", pady=(8, 0))
+        ttk.Entry(f1, textvariable=v["sw_regex"], width=24, font=("Consolas", 10)).grid(row=4, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(8, 0))
+        ttk.Label(f1, style="Muted.TLabel", wraplength=320, justify="left",
+                  text="One of these is enough; 0 or empty switches one off. Prices are poe.ninja's for currency, essences, fragments, cards and the "
+                       "like (an estimate). Rares and uniques have none until you press Price the rest.").grid(
+            row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        for k in ("sw_min_chaos", "sw_min_top", "sw_tier2", "sw_regex"):
+            v[k].trace_add("write", lambda *a: self.judge_again())
+        c2, f2 = app._card(root, "WHAT YOU COPIED")
+        c2.grid(row=1, column=1, sticky="new")
+        f2.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(f2, columns=("n", "item", "price", "why"), show="headings", height=18)
+        for c, t, w, anchor in (("n", "No.", 50, "e"), ("item", "Item", 300, "w"), ("price", "Price", 90, "e"), ("why", "Keep it?", 220, "w")):
+            self.tree.heading(c, text=t)
+            self.tree.column(c, width=w, anchor=anchor)
+        self.tree.grid(row=1, column=0, sticky="ew")
+        self.tree.tag_configure("keep", foreground=GREEN)
+        self.tree.tag_configure("no", foreground=MUTED)
+        bar = tk.Frame(f2, bg=CARD)
+        bar.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        self.rest_btn = tipped(bar, ttk.Button, "Asks the trade site what the rares and uniques without a price sell for. Slow: it allows only a few "
+                                                "searches a minute.", text="Price the rest", command=self.price_rest)
+        self.rest_btn.pack(side="left")
+        self.total = tk.Label(bar, text="", bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 10))
+        self.total.pack(side="left", padx=(12, 0))
+
+    # ---------- the sweep ----------
+    def toggle(self):
+        self.on = not self.on
+        self.app.ears_look()
+        self.btn.config(text="\u25a0 Done" if self.on else "\u25b6 Start", style="Stop.TButton" if self.on else "Start.TButton")
+        if self.on:
+            self._say("Listening. Copy the items with Ctrl+Alt+C.", GREEN)
+            if self.prices is None:
+                self._get_prices()
+        elif not self.rows:
+            self._say("No items were read.", MUTED)
+        else:
+            self.part = 0
+            self.copy_search()
+
+    def clear(self):
+        self.on, self.rows, self.part = False, [], 0
+        self.app.ears_look()
+        self.btn.config(text="\u25b6 Start", style="Start.TButton")
+        self._say("", MUTED)
+        self._fill()
+
+    def _say(self, text, color):
+        self.note.config(text=text, fg=color)
+
+    def _get_prices(self):
+        """poe.ninja's lists, asked for once when the first sweep starts."""
+        self.prices = {"Chaos Orb": 1.0}
+
+        def work():
+            got, failed = {}, []
+            try:
+                league = self.app._league()
+            except Exception as e:
+                league, failed = "", [str(e)]
+            for kind in NINJA_KINDS if league else ():
+                try:
+                    got.update(_ninja_exchange(league, kind))
+                except Exception as e:
+                    failed.append(str(e))
+            self.app.q.put(("sweep_prices", got, failed))
+        threading.Thread(target=work, daemon=True).start()
+
+    def got_prices(self, got, failed):
+        self.prices = dict(got, **{"Chaos Orb": 1.0}) if got else None
+        if not got:
+            self._say("There are no prices right now (poe.ninja didn't answer), so currency counts as unknown. Start again later to ask again.", ORANGE)
+        for r in self.rows:
+            r["price"] = self._price(r["item"]) if r["price"] is None else r["price"]
+        self.judge_again()
+
+    def _price(self, item):
+        name = ST.ninja_name(item) if item else None
+        each = (self.prices or {}).get(name) if name else None
+        return each * max(1, item.get("stack") or 1) if each else None
+
+    def _rules(self):
+        v, matches = self.app.vars, None
+        rx = str(v["sw_regex"].get() or "").strip()
+        if rx:
+            try:
+                terms = parse_terms(rx, craft_match_text)[0]
+                matches = lambda text: terms_match(terms, text, 0)
+            except re.error:
+                pass
+        return {"min_chaos": _num(v["sw_min_chaos"]) or 0.0, "min_top": max(0, _ival(v["sw_min_top"], 0)), "worst": 2 if v["sw_tier2"].get() else 1, "matches": matches}
+
+    def read(self, text):
+        """An item the player copied while the sweep is on."""
+        if not re.search(r"^-{8}\s*$", text or "", re.M):
+            return
+        if any(r["text"] == text for r in self.rows) and not orb_stack(text)[0]:
+            self.app.overlay.tag("Already read", MUTED)
+            return
+        row = ST.sweep_row(text, None, **self._rules())
+        price = self._price(row["item"])
+        if price is not None:
+            row = ST.sweep_row(text, price, **self._rules())
+        self.rows.append(row)
+        self._fill()
+        if row["keep"]:
+            self.app.overlay.tag(f"Keeper: {row['why']}  \u00b7  {len(self.rows)} read", GREEN)
+            self.app.say("Keeper.")
+        else:
+            self.app.overlay.tag(f"No  \u00b7  {len(self.rows)} read", MUTED)
+
+    def judge_again(self):
+        """The rules or a price changed: every item gets a new answer, nothing has to be copied again."""
+        rules = self._rules()
+        self.rows = [ST.sweep_row(r["text"], r["price"], **rules) for r in self.rows]
+        self._fill()
+
+    def _fill(self):
+        self.tree.delete(*self.tree.get_children())
+        for i, r in enumerate(self.rows, 1):
+            self.tree.insert("", 0, tags=("keep" if r["keep"] else "no",),
+                             values=(i, r["label"], f"{r['price']:,.1f} c" if r["price"] is not None else "?", r["why"] or "no"))
+        keep = [r for r in self.rows if r["keep"]]
+        known = [r["price"] for r in keep if r["price"] is not None]
+        self.total.config(text=(f"{plural(len(self.rows), 'item')}, {plural(len(keep), 'keeper')}" + (f", about {sum(known):,.0f} chaos" if known else "")
+                                + (f" and {len(keep) - len(known)} without a price" if len(keep) > len(known) else "")) if self.rows else "")
+
+    def copy_search(self):
+        parts = ST.keeper_searches(self.rows)
+        if not parts:
+            self._say("There are no keepers yet." if self.rows else "No items were read.", MUTED)
+            return
+        i, self.part = self.part % len(parts), self.part + 1
+        text, n = parts[i]
+        self.app.clipboard_clear()
+        self.app.clipboard_append(text)
+        self._say(f"Copied{f' (search {i + 1} of {len(parts)}, press again for the next)' if len(parts) > 1 else ''}. In the game: Ctrl+F, then Ctrl+V. "
+                  f"{plural(n, 'keeper')} will light up, and anything else with the same name.", GREEN)
+
+    def price_rest(self):
+        """Prices the rares and uniques on the trade site, one after the other."""
+        a = self.app
+        todo = [r for r in self.rows if r["price"] is None and r["item"] and r["item"].get("rarity") in ("Rare", "Unique") and not r["item"].get("unidentified")]
+        if not todo or getattr(self, "_busy", False):
+            self._say("Nothing to price." if not todo else "It is pricing already.", MUTED)
+            return
+        self._busy = True
+        self._say(f"Pricing {plural(len(todo), 'item')} on the trade site...", ACCENT)
+        items = [{"item": r["item"], "text": r["text"]} for r in todo]
+
+        def say(left):
+            a.q.put(("sweep_note", f"The trade site asks to wait: carrying on in {left} s."))
+
+        def work():
+            gap = ""
+            try:
+                gap = trade_prices(a, items, a._league(), say)
+            except Exception as e:
+                gap = f" {e}"
+            a.q.put(("sweep_priced", {x["text"]: x.get("price") for x in items}, gap))
+        threading.Thread(target=work, daemon=True).start()
+
+    def priced(self, got, gap):
+        self._busy = False
+        for r in self.rows:
+            if r["price"] is None:
+                r["price"] = got.get(r["text"])
+        self.judge_again()
+        n = sum(1 for p in got.values() if p is not None)
+        self._say(f"Priced {n} of {len(got)}.{gap}", GREEN if n else ORANGE)
+
+
+class TrustTab(ttk.Frame):
+    """"Is it safe?": what the app does and never does, a check of this copy, and the websites it contacts (poe1_trust.py)."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app, self.busy, self.rows = app, False, []
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        hd = tk.Frame(root, bg=BG)
+        hd.pack(anchor="w", pady=(0, 14))
+        tk.Label(hd, text="ABOUT THIS APP", bg=BG, fg=MUTED, font=("Segoe UI Semibold", 8)).pack(anchor="w")
+        ttk.Label(hd, text="Is it safe?", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(hd, style="Sub.TLabel", text="What this app does, what it never does, and how to check that yourself.").pack(anchor="w")
+        c1, f1 = app._card(root, "WHAT IT DOES AND DOESN'T DO")
+        c1.pack(fill="x", pady=(0, 12))
+        f1.columnconfigure(1, weight=1)
+        for r, (good, text) in enumerate(TU.facts(SAFE), 1):
+            tk.Label(f1, text="\u2713" if good else "!", bg=CARD, fg=GREEN if good else ORANGE, font=("Segoe UI Semibold", 11), width=2
+                     ).grid(row=r, column=0, sticky="nw", pady=3)
+            ttk.Label(f1, text=text, justify="left", wraplength=760).grid(row=r, column=1, sticky="w", pady=3)
+        c2, f2 = app._card(root, "IS YOUR DOWNLOAD THE REAL ONE?")
+        c2.pack(fill="x", pady=(0, 12))
+        bar = ttk.Frame(f2, style="Card.TFrame")
+        bar.grid(row=1, column=0, sticky="w")
+        tipped(bar, ttk.Button, "Asks GitHub for this version and compares it with the copy you are running.", text="Check my copy",
+               style="Accent.TButton", command=self.check).pack(side="left")
+        ttk.Button(bar, text="Open the download page", command=lambda: webbrowser.open(RELEASES_PAGE)).pack(side="left", padx=(10, 0))
+        self.note = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI", 10), justify="left", anchor="w", wraplength=780)
+        self.note.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.note.grid_remove()                                 # no gap until there is an answer
+        ttk.Label(f2, text=TU.DOUBT, style="Muted.TLabel", justify="left", wraplength=780).grid(row=3, column=0, sticky="w", pady=(6, 0))
+        c3, self.sites = app._card(root, "WEBSITES IT CONTACTS")
+        c3.pack(fill="x", pady=(0, 12))
+        self.sites.columnconfigure(2, weight=1)
+        foot = tk.Frame(root, bg=BG)
+        foot.pack(anchor="w")
+        self.copy_btn = tipped(foot, ttk.Button, "Copies this page as text, to show a friend.", text="Copy this page", command=self.copy)
+        self.copy_btn.pack(side="left")
+        tk.Label(foot, text=GGG_NOTICE, bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(14, 0))
+        self.fill()
+        self.bind("<Map>", lambda e: self.fill() if e.widget is self else None)
+
+    def fill(self):
+        """The websites, and how often each was asked since the app started. Filled again when the page is opened."""
+        for w in self.rows:
+            w.destroy()
+        self.rows, f, r = [], self.sites, 1
+        for row in TU.site_rows():
+            col, n = RED if row["unknown"] else TEXT, row["asked"]
+            a = tk.Label(f, text=row["name"], bg=CARD, fg=col, font=("Segoe UI Semibold", 10))
+            a.grid(row=r, column=0, sticky="nw", pady=(6, 0))
+            b = tk.Label(f, text=f"asked {n}x" if n else "not asked", bg=CARD, fg=col if n else MUTED, font=("Segoe UI", 9))
+            b.grid(row=r, column=1, sticky="nw", padx=16, pady=(7, 0))
+            c = tk.Label(f, text=row["why"], bg=CARD, fg=col, font=("Segoe UI", 10), justify="left", wraplength=560)
+            c.grid(row=r, column=2, sticky="w", pady=(6, 0))
+            d = tk.Label(f, text="It's told: " + row["sent"], bg=CARD, fg=MUTED, font=("Segoe UI", 9), justify="left", wraplength=560)
+            d.grid(row=r + 1, column=2, sticky="w")
+            self.rows += [a, b, c, d]
+            r += 2
+        e = tk.Label(f, text="Counted since you started the app. Like any website you visit, each one sees your internet address.",
+                     bg=CARD, fg=MUTED, font=("Segoe UI", 9), justify="left", wraplength=760)
+        e.grid(row=r, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        self.rows.append(e)
+        self.app._fit_later(50)
+
+    def check(self):
+        if self.busy:
+            return
+        self.busy = True
+        self.note.grid()
+        self.note.config(text="Asking GitHub...", fg=MUTED)
+
+        def work():
+            try:
+                if getattr(sys, "frozen", False):
+                    out = TU.check_exe(sys.executable, APP_VERSION, SAFE)
+                else:
+                    out = TU.check_folder(os.path.dirname(os.path.abspath(__file__)), APP_VERSION)
+            except Exception as e:
+                out = ("unknown", f"Couldn't check it: {e}")
+            self.app.q.put(("trust",) + tuple(out))
+        threading.Thread(target=work, daemon=True).start()
+
+    def checked(self, state, text):
+        self.busy = False
+        self.note.config(text=text, fg={"real": GREEN, "changed": RED}.get(state, ORANGE))
+        self.fill()
+
+    def as_text(self):
+        lines = [f"{APP_NAME} {APP_VERSION}: is it safe?", ""]
+        lines += [("+ " if good else "! ") + text for good, text in TU.facts(SAFE)] + ["", "Websites it contacts:"]
+        lines += [f"- {r['name']}: {r['why']} It's told: {r['sent']}" for r in TU.site_rows()]
+        return "\n".join(lines + ["", RELEASES_PAGE, GGG_NOTICE])
+
+    def copy(self):
+        self.app.clipboard_clear()
+        self.app.clipboard_append(self.as_text())
+        self.copy_btn.w.config(text="Copied")
+        self.after(1500, lambda: self.copy_btn.w.config(text="Copy this page"))
+
+
 class HomeTab(ttk.Frame):
     """Start page in the PoE2 Roller layout: a banner, one tile per page, and a strip of live numbers."""
     TILES = (("Map chaos", "Chaos-roll maps until one matches your regex"),
@@ -22419,6 +24437,7 @@ class HomeTab(ttk.Frame):
              ("Horticrafting", "Repeat a Horticrafting Station craft"),
              ("Essence / Chaos", "Essences or Chaos Orbs until the item matches"),
              ("Build crafter", "Craft the gear of a Path of Building build"),
+             ("Damage check", "What a new item does to your damage and defences"),
              ("Craft planner", "The cheapest way to the stats you want"),
              ("Recombinator", "Odds of combining two items"),
              ("Price check", "What an item sells for, over the game"),
@@ -22426,12 +24445,12 @@ class HomeTab(ttk.Frame):
              ("Flip finder", "Bulk buy low, sell high"),
              ("Hotkeys", "One key, one chat command"),
              ("Search regex", "Stash searches, pasted with one key"),
-             ("Stash tools", "Price a whole tab, recipe sets, find items"),
-             ("Settings", "Overlay, phone alerts and options"))
+             ("Stash tools", "Price a whole tab, recipe sets, find items"))
     SAFE_TEXTS = {"Map chaos": "Make a map search and see what it costs to roll", "Dashboard": "Cheaper targets, counted on real maps",
                   "Alteration crafting": "Odds and regex for Alterations on magic items", "Horticrafting": "Odds and lifeforce cost of a station craft",
                   "Essence / Chaos": "Odds and cost of an essence on your item", "Search regex": "Ready-made stash searches to copy",
-                  "Price check": "What an item sells for: copy it, press the key", "Settings": "Pop-ups, linked pages, profiles"}
+                  "Price check": "What an item sells for: copy it, press the key",
+                  "Stash tools": "Copy a tab's items: one search lights up the keepers"}
 
     def __init__(self, parent, app):
         super().__init__(parent, style="TFrame")
@@ -22900,6 +24919,14 @@ class DashboardTab(ttk.Frame):
         self.wi_note.config(text=note)
 
 
+def _whole(x):
+    """A saved tier as a whole number; 0 for anything else."""
+    try:
+        return max(0, int(x))
+    except (ValueError, TypeError):
+        return 0
+
+
 class BuildTab(ttk.Frame):
     """Build crafter: a Path of Building build's stages and gear, each rare's mods matched to their tiers in the game
     data, and Plan this item, which fills the Craft planner with them (one term and one tier floor per mod)."""
@@ -22977,13 +25004,47 @@ class BuildTab(ttk.Frame):
         self.box.grid(row=2, column=0, sticky="w", pady=(6, 0))
         for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("b", BLUE), ("r", RED)):
             self.box.tag_configure(tag, foreground=col)
+        c5, f5 = app._card(root, "CRAFT OR BUY")
+        c5.grid(row=6, column=0, sticky="ew", pady=(0, 12))
+        self.cost_f = ttk.Frame(f5, style="Card.TFrame")
+        self.cost_f.grid(row=1, column=0, sticky="w")
+        row = ttk.Frame(f5, style="Card.TFrame")
+        row.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        t_ = tipped(row, ttk.Button, "What crafting it costs on average (the planner tries every method, about a minute), what one like it sells for, "
+                    "and what crafting on the item of an earlier stage costs. It only reads the trade site.",
+                    text="Price this item", command=lambda: self.price_stage(only=self.item), state="disabled")
+        t_.pack(side="left")
+        self.price_btn = t_.w
+        self.have_var = tk.BooleanVar(value=False)
+        t_ = tipped(row, ttk.Checkbutton, "Tick it when you have this item: it's left out of the stage's total.", text="I have it", variable=self.have_var,
+                    command=self._toggle_have)
+        t_.pack(side="left", padx=(14, 0))
+        self.have_cb = t_.w
         bar = tk.Frame(root, bg=BG)
-        bar.grid(row=6, column=0, sticky="w")
+        bar.grid(row=7, column=0, sticky="w")
         self.plan_btn = ttk.Button(bar, text="Plan this item", style="Accent.TButton", command=self._to_planner,
                                    state="disabled")
         self.plan_btn.pack(side="left")
         self.status = ttk.Label(bar, text="", style="Muted.TLabel", wraplength=560, justify="left")
         self.status.pack(side="left", padx=(10, 0))
+        c6, f6 = app._card(root, "SAVE UP FOR THIS STAGE")
+        c6.grid(row=8, column=0, sticky="ew", pady=(16, 12))
+        f6.columnconfigure(0, weight=1)
+        row = ttk.Frame(f6, style="Card.TFrame")
+        row.grid(row=1, column=0, sticky="w")
+        t_ = tipped(row, ttk.Button, "For every rare here that you don't have yet: a craft estimate from the planner (about a minute each), one search on the "
+                    "trade site for the same base with every stat at your tiers, and one for the base. It only reads the trade site, one search at a time.",
+                    text="Price this stage", style="Accent.TButton", command=self.price_stage)
+        t_.pack(side="left")
+        self.stage_btn = t_.w
+        self.stop_btn = ttk.Button(row, text="Stop", command=self._price_stop)
+        self.price_lbl = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.price_lbl.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.save_f = ttk.Frame(f6, style="Card.TFrame")
+        self.save_f.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        self.save_f.columnconfigure(2, weight=1)
+        self._pricing = self._stop = False
+        self._reads, self._ups_cache = {}, None
         self.after(300, self._load_saved)
 
     # ---------- the build ----------
@@ -23003,7 +25064,8 @@ class BuildTab(ttk.Frame):
         except (ValueError, TypeError):
             return []
 
-    def _load(self, add=False):
+    def _load(self, add=False, failed=None):
+        """failed(text): told when it doesn't work, for another page that asked for it."""
         raw = self.code.get().strip()
         if not raw:
             self.build_lbl.config(text="Paste a Path of Building code or a pobb.in / pastebin link first.",
@@ -23013,14 +25075,23 @@ class BuildTab(ttk.Frame):
             add = False                                  # nothing to add to yet: it becomes the build
         self.build_lbl.config(text="Reading the build...", foreground=MUTED)
 
+        def wrong(text):
+            self._say_wrong(text)
+            if failed:
+                failed(text)
+
+        def use(code):
+            if not self._use(code, save=True) and failed:
+                failed(self._wrong)
+
         def work():
             try:
                 code = PB.fetch_code(raw)
             except Exception as e:
                 msg = f"Could not download it: {e}"
-                self.after(0, lambda m_=msg: self.build_lbl.config(text=m_, foreground=RED))
+                self.after(0, lambda m_=msg: wrong(m_))
                 return
-            self.after(0, lambda: self._ask_add(code) if add else self._use(code, save=True))
+            self.after(0, lambda: self._ask_add(code) if add else use(code))
         threading.Thread(target=work, daemon=True).start()
 
     def _ask_add(self, code):
@@ -23046,6 +25117,7 @@ class BuildTab(ttk.Frame):
         if self.build is None or not other.stages:
             return []
         added = self.build.add(other, title)
+        self._ups_cache = None
         self._added = getattr(self, "_added", {})
         for t in added:
             self._added[t] = code
@@ -23068,6 +25140,7 @@ class BuildTab(ttk.Frame):
         if self.build is None or code is None:
             return
         self.build.stages = [st for st in self.build.stages if st.title != t]
+        self._ups_cache = None
         still = set(getattr(self, "_added", {}).values())
         self.vars["bc_extra"].set(json.dumps([x for x in self._extras() if x["code"] in still]))
         self.build.active = 0
@@ -23075,16 +25148,21 @@ class BuildTab(ttk.Frame):
         self.stage_var.set(self.build.stages[0].title if self.build.stages else "")
         self._stage_picked()
 
+    def _say_wrong(self, text):
+        self._wrong = text
+        self.build_lbl.config(text=text, foreground=RED)
+
     def _use(self, code, save=True):
         try:
             b = PCB.PobBuild(code)
         except Exception as e:
-            self.build_lbl.config(text=f"Could not read that build: {e}", foreground=RED)
+            self._say_wrong(f"Could not read that build: {e}")
             return False
         if not b.stages:
-            self.build_lbl.config(text="That build has no items.", foreground=RED)
+            self._say_wrong("That build has no items.")
             return False
         self.build, self._added = b, {}
+        self._reads, self._ups_cache = {}, None
         n = len(b.stages)
         self.build_lbl.config(text=f"{b.cls or 'Build'}, level {b.level}: {n} stage{'s' if n != 1 else ''} "
                                    f"({', '.join(st.title for st in b.stages)}).", foreground=MUTED)
@@ -23102,6 +25180,7 @@ class BuildTab(ttk.Frame):
                     price._use_build(code)
                 except Exception:
                     pass
+            self.app.damage.new_build()
         if not save:                                   # coming back: the stages added last time
             for x in self._extras():
                 try:
@@ -23141,10 +25220,36 @@ class BuildTab(ttk.Frame):
                     0 if self.items else None)
         self.item_var.set(labels[pick] if pick is not None else "")
         self._item_picked()
+        self._show_save_up()
 
     # ---------- one item ----------
+    def _stage_of(self, it):
+        return next((st.title for st in (self.build.stages if self.build else ()) if any(x is it for x in st.items)), self.stage_var.get())
+
     def _key(self, it):
-        return f"{self.stage_var.get()}|{it.slot}|{it.name}|{it.base}"
+        return f"{self._stage_of(it)}|{it.slot}|{it.name}|{it.base}"
+
+    def _read(self, it):
+        """((item type, base type, base) or None, its modifiers, the lines that no modifier explains) of an item of the build."""
+        if id(it) not in self._reads:
+            found = PCB.find_base(it, self.index) if it.rarity in ("rare", "magic", "normal") else None
+            matches, left = [], []
+            if found:
+                ci, vi, base = found
+                matches, left = PCB.match_item(it, PCB.families(self.pools, ci, vi, it.influences), horti_max_affixes(self.pools["names"].get(str(ci), ""), base))
+            self._reads[id(it)] = (it, found, matches, left)
+        return self._reads[id(it)][1:]
+
+    def _picks(self, it):
+        """{fam key: tier floor} of an item's ticked modifiers: as it's on the page, or as it was saved. 0 in the settings = not ticked."""
+        if it is self.item and self.want_vars:
+            return self._floors()
+        saved, out = self._saved_floors().get(self._key(it), {}), {}
+        for mt in self._read(it)[1]:
+            k = _whole(saved.get(mt.key, mt.tier))
+            if k:
+                out[mt.key] = k
+        return out
 
     def _saved_floors(self):
         try:
@@ -23172,8 +25277,9 @@ class BuildTab(ttk.Frame):
             self.item_lbl.config(text="A unique item: buy it, there is nothing to craft.")
             self._done([])
             return
-        self.found = PCB.find_base(it, self.index)
+        self.found, self.matches, self.left = self._read(it)
         if not self.found:
+            self.matches, self.left = [], []
             self.item_lbl.config(text="Cluster jewels aren't read here yet. In the Craft planner, pick the jewel's size "
                                       "as the item type and its enchant as the base." if "Cluster Jewel" in it.base else
                                       f"The planner doesn't know the base \"{it.base}\" (a flask, a unique base or "
@@ -23185,9 +25291,7 @@ class BuildTab(ttk.Frame):
         infl = ", ".join(PCB.INFLUENCES[k] for k in sorted(it.influences)) or "no influence"
         self.item_lbl.config(text=f"{cn}, base {base}" + (f", item level {it.ilvl}" if it.ilvl else "")
                                   + f", {infl}.")
-        fams = PCB.families(self.pools, ci, vi, it.influences)
         caps = horti_max_affixes(cn, base)
-        self.matches, self.left = PCB.match_item(it, fams, caps)
         saved = self._saved_floors().get(self._key(it), {})
         hdr = ("", "Side", "Mod on the build's item", "Its tier", "Aim for", "Item level")
         for c, h in enumerate(hdr):
@@ -23195,10 +25299,11 @@ class BuildTab(ttk.Frame):
         r = 1
         for mt in self.matches:
             n = len(mt.fam.tiers)
-            want = tk.BooleanVar(value=True)
-            floor = tk.StringVar(value=PCB.floor_label(int(saved.get(mt.key, mt.tier))))
+            k = _whole(saved.get(mt.key, mt.tier))
+            want = tk.BooleanVar(value=bool(k))
+            floor = tk.StringVar(value=PCB.floor_label(min(k or mt.tier, max(n, 1))))
             self.want_vars[mt.key], self.floor_vars[mt.key] = want, floor
-            ttk.Checkbutton(self.mods_f, variable=want, command=self._changed).grid(row=r, column=0, sticky="w")
+            ttk.Checkbutton(self.mods_f, variable=want, command=lambda: self._changed(save=True)).grid(row=r, column=0, sticky="w")
             ttk.Label(self.mods_f, text=mt.side.title()).grid(row=r, column=1, sticky="w", padx=(0, 10))
             text = " / ".join(ln + (" (with another mod)" if ln in mt.shared else "") for ln in mt.lines) + \
                 (" (fractured)" if "fractured" in mt.flags else "")
@@ -23228,7 +25333,7 @@ class BuildTab(ttk.Frame):
         gone = influences_without_mods(ci, it.influences)
         if gone:
             warns.append(f"The app has no {' or '.join(gone)} mods yet, so this item's can't be planned.")
-        later = PCB.later_stage_note(self.build, self.stage_var.get(), it) if self.build else ""
+        later = self._later_note(it)
         if any("fractured" in mt.flags for mt in self.matches):
             warns.append("The build's item has a fractured mod: a base with it fractured saves crafting it (pick it "
                          "under Fractured mod in the planner if you have one).")
@@ -23253,15 +25358,19 @@ class BuildTab(ttk.Frame):
 
     def _changed(self, save=False):
         if save and self.item is not None:
-            d = self._saved_floors()
-            d[self._key(self.item)] = self._floors()
+            d, on = self._saved_floors(), self._floors()
+            d[self._key(self.item)] = {mt.key: on.get(mt.key, 0) for mt in self.matches}
             self.vars["bc_floors"].set(json.dumps(d))
+            self._ups_cache = None
+            self._show_cost()
+            self._show_save_up()
         self._show_box()
 
     def _done(self, warns):
         self.warn_lbl.config(text="\n".join("\u2022 " + w for w in warns))
         self.plan_btn.config(state="normal" if self.matches else "disabled")
         self._show_box()
+        self._show_cost()
 
     def box_lines(self):
         """[(text, tag)] of the item box for the current view."""
@@ -23339,7 +25448,7 @@ class BuildTab(ttk.Frame):
             return None
         ci, vi, base = self.found
         floors = self._floors()
-        need, _why = self._ilvl()
+        need = max(self._ilvl()[0], self._later_level(self.item)[0])
         lvl = max(need, 84)
         pl = self.app.planner
         pl.cls_var.set(self.pools["names"].get(str(ci), ""))
@@ -23351,13 +25460,22 @@ class BuildTab(ttk.Frame):
         for k in range(1, 7):
             self.vars[f"h_o_inf{k}"].set(k in self.item.influences)
         pool, label, _cn, _vi = pl._state()
+        terms, tfloors, missing, loose = self._terms(pool, label, self.matches, floors)
+        note = (f"Item level 84 (most endgame bases); these tiers roll from item level {need}: set your base's item "
+                "level in the planner." if need < lvl else "")
+        return {"class": pl.cls_var.get(), "base": base, "vi": vi, "ilvl": lvl, "need_ilvl": need, "note": note,
+                "influences": sorted(self.item.influences),
+                "regex": " ".join(f'"{t}"' for t in terms), "floors": tfloors, "missing": missing, "loose": loose}
 
+    @staticmethod
+    def _terms(pool, label, matches, floors):
+        """(terms, {term: tier floor}, modifiers the planner can't find, terms that find more than their modifier) for the wanted stats of an item."""
         def hits(term):
             """The pool entries (indices) the planner's own matching finds for a term."""
             sets_, _a, _d, _u = plan_wants(f'"{term}"', pool, label)
             return {pool.by_group[g] for g in sets_[0] if g in pool.by_group} if sets_ else set()
         terms, tfloors, missing, loose = [], {}, [], []
-        for mt in self.matches:
+        for mt in matches:
             if mt.key not in floors:
                 continue
             # the copy the item has: a Shaper mod, not the normal mod of the same group
@@ -23378,12 +25496,454 @@ class BuildTab(ttk.Frame):
             terms.append(term)
             if floors[mt.key] < len(mt.fam.tiers):
                 tfloors[term] = floors[mt.key]
-        note = (f"Item level 84 (most endgame bases); these tiers roll from item level {need}: set your base's item "
-                "level in the planner." if need < lvl else "")
-        return {"class": pl.cls_var.get(), "base": base, "vi": vi, "ilvl": lvl, "need_ilvl": need, "note": note,
-                "influences": sorted(self.item.influences),
-                "regex": " ".join(f'"{t}"' for t in terms), "floors": tfloors, "missing": missing, "loose": loose}
+        return terms, tfloors, missing, loose
 
+    # ---------- upgrade paths: an item of an earlier stage that a later stage can craft on ----------
+    @staticmethod
+    def _short(it):
+        """'ring (Gale Knot)'"""
+        return it.label.lower() + (f" ({it.name})" if it.name != it.base else "")
+
+    def _ups(self):
+        """{id(item): (earlier stage, its item)} of the loaded build (UP.upgrade_map)."""
+        if self.build is None:
+            return {}
+        if self._ups_cache is None:
+            def info(it):
+                picks = self._picks(it)
+                return {"has": picks, "floors": picks, "fractured": {mt.key for mt in self._read(it)[1] if "fractured" in mt.flags and mt.key in picks}}
+            self._ups_cache = UP.upgrade_map([(st.title, st.items) for st in self.build.stages], info)
+        return self._ups_cache
+
+    def _later(self, it):
+        """(stage, item) that this one can be crafted into later, or None."""
+        ups = self._ups()
+        return next(((st.title, x) for st in (self.build.stages if self.build else ()) for x in st.items if id(x) in ups and ups[id(x)][1] is it), None)
+
+    def _own_level(self, it):
+        """The lowest item level that can roll an item's wanted tiers."""
+        found, matches, _left = self._read(it)
+        picks = self._picks(it)
+        return PCB.auto_ilvl([mt for mt in matches if mt.key in picks], picks, base_levels().get(found[2], 1) if found else 1)[0]
+
+    def _later_level(self, it):
+        """(item level that the later items made from this one need, the one that needs it): made on a lower one it could never become them."""
+        best, who, nxt = 0, "", self._later(it)
+        while nxt is not None:
+            lvl = self._own_level(nxt[1])
+            if lvl > best:
+                best, who = lvl, f"{self._short(nxt[1])} of {nxt[0]}"
+            nxt = self._later(nxt[1])
+        return best, who
+
+    def _later_note(self, it):
+        if self.build is None:
+            return ""
+        nxt = self._later(it)
+        if nxt is None:
+            return PCB.later_stage_note(self.build, self._stage_of(it), it)
+        lvl = max(self._own_level(it), self._later_level(it)[0])
+        same = self._picks(nxt[1]).keys() == self._picks(it).keys()
+        return (f"{nxt[0]} wants the same base and stats: make it on item level {lvl} or higher and keep it, one craft can cover both." if same else
+                f"Make it on item level {lvl} or higher and keep it: the {self._short(nxt[1])} of {nxt[0]} can be crafted on it.")
+
+    # ---------- craft or buy: one estimate of the planner and two trade searches per item, only when the player asks ----------
+    def _plan_of(self, it, least=None):
+        """An item of the build as the planner takes it, without touching the planner's page. None when there is nothing on it to craft. least: an
+        item level it has at least; left out, the highest that a later stage needs which crafts on this very item."""
+        found, matches, _left = self._read(it)
+        picks = self._picks(it)
+        wanted = [mt for mt in matches if mt.key in picks]
+        if it.rarity != "rare" or not found or not wanted:
+            return None
+        ci, vi, base = found
+        need = max(self._own_level(it), self._later_level(it)[0] if least is None else least)
+        infl = base_influences(base, it.influences)
+        pool, label = plan_pool(ci, vi, max(need, 84), infl, base)
+        terms, floors, missing, _loose = self._terms(pool, label, wanted, picks)
+        regex, raws = " ".join(f'"{t}"' for t in terms), []
+        sets, avoid, details, _gone = plan_wants(regex, pool, label, raws)
+        return {"it": it, "ci": ci, "vi": vi, "cn": self.pools["names"].get(str(ci), ""), "base": base, "infl": infl, "need": need, "pool": pool, "label": label,
+                "regex": regex, "floors": floors, "missing": missing, "sets": sets, "raws": raws, "avoid": avoid, "details": details, "picks": picks,
+                "wanted": wanted, "sig": self._sig(it, need, picks)}
+
+    def _sig(self, it, need, picks):
+        """What a price was worked out for: other tiers, another item level, league or planner settings make it an old one."""
+        v = self.vars
+        return json.dumps([UP.COUNTING, it.base, max(need, 84), sorted(it.influences), sorted(picks.items()),
+                           [bool(v[k].get()) for k in ("pl_use_fossil", "pl_use_horti", "pl_use_essence", "pl_use_fracture", "pl_use_fix")],
+                           str(v["c_price_league"].get()).strip(), str(v["trade_league"].get() or "").strip()])
+
+    def _json(self, name, empty):
+        try:
+            d = json.loads(self.vars[name].get() or "")
+            return d if isinstance(d, type(empty)) else empty
+        except (ValueError, TypeError):
+            return empty
+
+    def _price_of(self, it):
+        """The saved price of an item, or None (never asked for, or worked out for something else)."""
+        p = self._json("bc_prices", {}).get(self._key(it))
+        picks = self._picks(it)
+        if not isinstance(p, dict) or not picks or p.get("sig") != self._sig(it, max(self._own_level(it), self._later_level(it)[0]), picks):
+            return None
+        if p.get("up"):                                      # worked out for that earlier item, at its tiers
+            early = self._ups().get(id(it), ("", None))[1]
+            if early is None or p["up"].get("sig") != self._sig(early, max(self._own_level(early), self._later_level(early)[0]), self._picks(early)):
+                p = {k: x for k, x in p.items() if k != "up"}
+        return p
+
+    def _have(self, it):
+        return self._key(it) in self._json("bc_done", [])
+
+    def _toggle_have(self, it=None):
+        it = it or self.item
+        if it is None:
+            return
+        done = set(self._json("bc_done", [])) ^ {self._key(it)}
+        self.vars["bc_done"].set(json.dumps(sorted(done)))
+        self._show_cost()
+        self._show_save_up()
+
+    def _price_jobs(self, items):
+        """What the thread needs for each item, read on the window's own thread."""
+        out = []
+        for it in items:
+            plan = self._plan_of(it)
+            if plan is None:
+                continue
+            cn, gone = plan["cn"], influences_without_mods(plan["ci"], it.influences)
+            sell = []
+            if plan["sets"] and not plan["missing"]:
+                want = plan_want_tiers(plan["sets"], plan["raws"], plan["floors"], plan_floor_accept(plan["pool"], plan["ci"], plan["vi"], plan["infl"]))
+                sell = plan_sell_labels(plan["pool"], plan["ci"], plan["vi"], plan["sets"], want, plan["raws"],
+                                        [labs for term, labs in plan["details"] if labs and not term.startswith("!")], None, None)
+            t = {"key": self._key(it), "label": self._item_label(it), "plan": plan, "sell": sell, "sig": plan["sig"], "cn": cn,
+                 "why_not": ("the planner can't find " + plan["missing"][0] if plan["missing"] else
+                             f"the app has no {' or '.join(gone)} modifiers yet" if gone else "")}
+            stage, early = self._ups().get(id(it), ("", None))
+            mine = self._plan_of(early) if early is not None else None
+            if mine is not None and not t["why_not"]:
+                later = self._plan_of(it, least=mine["need"])
+                t["up"] = {"stage": stage, "name": self._item_label(early), "sig": mine["sig"], "ilvl": max(mine["need"], later["need"]), "early": mine, "plan": later,
+                           "plain": bool(it.influences) and not early.influences}
+            out.append(t)
+        return out
+
+    def _job(self, plan, pr, **more):
+        want, marks, _lines, _low = plan_targets(plan["regex"], plan["floors"], plan["pool"], plan["label"], plan["ci"], plan["vi"], plan["infl"], plan["sets"],
+                                                 plan["raws"], more.pop("on", ()), item_tiers=more.pop("tiers", None))
+        return plan_job(self.vars, pr, plan["pool"], plan["label"], plan["ci"], plan["vi"], plan["cn"], plan["base"], plan["infl"], plan["sets"], want, plan["avoid"],
+                        len(plan["sets"]), marks, **more)
+
+    def price_stage(self, only=None):
+        """Prices every rare of the shown stage that the player doesn't have yet (or just one item), in the background, one after the other."""
+        st = self._stage()
+        if st is None or self._pricing:
+            return
+        items = [only] if only is not None else [it for it in st.items if not self._have(it)]
+        todo = self._price_jobs([it for it in items if it.rarity == "rare"])
+        if not todo:
+            self.price_lbl.config(text="Nothing here to price: no rare that the planner knows (uniques are bought, Price check looks them up).", foreground=ORANGE)
+            return
+        self._pricing, self._stop = True, False
+        self.stage_btn.config(state="disabled")
+        self.price_btn.config(state="disabled")
+        self.stop_btn.pack(side="left", padx=(8, 0))
+        self.price_lbl.config(text="Fetching prices from poe.ninja...", foreground=MUTED)
+        league, status = str(self.vars["c_price_league"].get()).strip(), STATUS_OPTIONS.get(self.vars["pc_status"].get(), "securable")
+
+        def ask():
+            try:
+                pr = planner_prices(league)
+            except Exception as e:
+                pr = {"errors": [str(e)], "fossil": {}, "reson": {}, "ess": {}, "frac": None, "life": None, "league": ""}
+            self.after(0, lambda: self._prices_in(todo, pr, status))
+        threading.Thread(target=ask, daemon=True).start()
+
+    def _prices_in(self, todo, pr, status):
+        """poe.ninja has answered: everything the search needs is put together here, on the window's own thread."""
+        use_life_prices(self.vars, pr.get("life"))
+        for t in todo:
+            if t["why_not"]:
+                continue
+            t["job"] = self._job(t["plan"], pr)
+            up = t.get("up")
+            if up:
+                pool, early, picks = up["plan"]["pool"], up["early"], up["early"]["picks"]
+                frac, mods, tiers, on = None, [], {}, []
+                for mt in early["wanted"]:
+                    i = pool.index_of(mt.fam.group, "P" if mt.side == "prefix" else "S", mt.fam.infl)
+                    if i is None:
+                        mods.append((None, "P" if mt.side == "prefix" else "S"))
+                    elif "fractured" in mt.flags:
+                        frac = pool.entries[i][0]
+                        on, tiers = [frac], {frac: picks[mt.key]}
+                    else:
+                        mods.append((i, picks[mt.key]))
+                up["job"], up["mods"] = self._job(up["plan"], pr, on=on, tiers=tiers, frac=frac, have_tiers=tiers), mods
+        threading.Thread(target=lambda: self._price_all(todo, status, pr.get("errors") or []), daemon=True).start()
+
+    def _price_all(self, todo, status, errors):
+        """The thread: the trade site and the planner for one item after the other."""
+        low_priority_thread()
+        say = lambda text: self.after(0, lambda: self.price_lbl.config(text=text, foreground=MUTED))
+        busy = ""
+        for n, t in enumerate(todo):
+            if self._stop:
+                break
+            head = f"Pricing {n + 1} of {len(todo)}, {t['label']}: "
+            res = {"t": int(time.time()), "sig": t["sig"], "craft": None, "bad": None, "unknown": [], "uses": {}, "how": "", "base": None, "buy": None, "sellers": 0,
+                   "why_buy": busy, "why_craft": t["why_not"], "link": ""}
+            if not busy:
+                say(head + "checking the trade site...")
+                try:
+                    self._ask_site(t, res, status, lambda secs, h=head: say(h + f"the trade site asks to wait {secs} s..."))
+                except TR.RateLimited:
+                    busy = res["why_buy"] = "the trade site asked for a long pause, try again later"
+                except Exception as e:
+                    res["why_buy"] = f"the trade site didn't answer ({str(e)[:80]})"
+            if self._stop:
+                break
+            if t.get("job"):
+                say(head + "finding the best way to craft it (this can take a minute)...")
+                try:
+                    self._craft_price(t, res, lambda stage, h=head: say(h + f"what crafting on the one from {stage} costs..."))
+                except Exception as e:
+                    log_error("pricing an item", type(e), e, e.__traceback__)
+                    res["why_craft"] = res["why_craft"] or f"the planner failed ({type(e).__name__})"
+            self.after(0, lambda k=t["key"], r=res: self._store_price(k, r))
+        self.after(0, lambda: self._price_done(errors))
+
+    def _ask_site(self, t, res, status, tick):
+        """What the base costs, and what a finished item like it sells for."""
+        app, plan = self.app, t["plan"]
+        with app._trade_lock:
+            stats, _names = app._trade_lists()
+            league = app._league()
+            rates = app._currency_rates(league)
+
+        def look(q):
+            def ask():
+                with app._trade_lock:
+                    return app.trade.search(q, league)
+            return TR.patient(app.trade, ask, tick, lambda: self._stop)
+        got = look(TR.base_query(plan["base"], t["cn"], max(plan["need"], 84), [HORTI_INFL[k] for k in plan["it"].influences], status))
+        s_ = TR.seller_summary(got[1], rates) if got else None
+        res["base"] = s_["low"] if s_ else None
+        if not t["sell"] or not got:
+            res["why_buy"] = t["why_not"] or "not checked"
+            return
+        q, _found, missing = TR.finished_query(plan["base"], t["cn"], t["sell"], len(t["sell"]), stats, status, 0, craft_data()[1])
+        if missing:
+            res["why_buy"] = "no trade search for " + missing[0]
+            return
+        got = look(q)
+        s_ = TR.seller_summary(got[1], rates) if got else None
+        res["link"] = TR.search_page(q, league)
+        if s_:
+            res["buy"], res["sellers"] = s_["low"], s_["sellers"]
+        else:
+            res["why_buy"] = "nobody sells one" if got and not got[0] else "no price that can be read"
+
+    def _craft_price(self, t, res, tell):
+        """The planner's cheapest way from a fresh base, and from the item of an earlier stage."""
+        job, B, whole = t["job"], res["base"] or 0.0, t["plan"]["base"]
+        job["base"] = B
+        opts = run_plan(job)
+        best = next((o for o in opts if o["exp"] is not None), None)
+        if best is None:
+            res["why_craft"] = "no way with a known price"
+        elif best.get("infl_ex"):                            # it needs bases without influence: the price that was asked for is of one that has it
+            alone = dict(best, ac=best["ac"] - B)
+            res.update(craft=best["exp"] - B * best["tries"], bad=plan_bad(alone, 0.0, job), how=f"{best['cat']}: {best['title']}", unknown=[f"a {whole} without influence"],
+                       uses=dict(plan_uses(best, job), **{f"{whole} without influence": best["tries"]}))
+        else:
+            res.update(craft=best["exp"], bad=plan_bad(best, B, job), how=f"{best['cat']}: {best['title']}",
+                       uses=dict(plan_uses(best, job), **{f"{whole} (the base)": best.get("tries", 1)}))
+            if res["base"] is None:
+                res["unknown"] = [f"the base ({whole})"]
+        up = t.get("up")
+        if not up or self._stop:
+            return
+        tell(up["stage"])
+        job = up["job"]
+        job["base"], frac = B, job["frac"]
+        ways = run_plan(job) if frac or up["ilvl"] != t["plan"]["need"] and max(up["ilvl"], 84) != max(t["plan"]["need"], 84) else opts
+        known, plain = res["base"] is not None, up["plain"]      # plain: the target's influence isn't on the earlier item, so starting over takes another base
+        over = plan_start_over(ways, B, job, new_bases=known) or plan_start_over(ways, B, job)        # no price for the base: a way without more of them
+        pool, marks = job["pool"], job["marks"]
+
+        def bits(i, k):
+            """The stats that a modifier of the earlier item meets for sure, at the worst tier it was made for."""
+            rows = (marks["mods"].get(pool.entries[i][0]) or {}).get(k) or ((1.0, 0),)
+            return functools.reduce(lambda x, y: x & y, (b for _w, b in rows))
+        starts = UP.ready_items(pool.entries, pool.excl, [mark_rows(marks, e) for e in pool.entries], [m_ if m_[0] is None else (m_[0], bits(*m_)) for m_ in up["mods"]],
+                                job["kd"], (job["mp"], job["ms"]), pool.by_group.get(frac) if frac else None, job["infl"][0] if plain else None)
+        r = plan_finish(job, over and over[0] + (B if plain else 0.0), starts, over and (lambda rnd: over[1](rnd) + (B if plain else 0.0)), plain)
+        out = {"cost": None, "bad": None, "unknown": [], "uses": {}, "again": None, "stage": up["stage"], "name": up["name"], "sig": up["sig"], "ilvl": up["ilvl"]}
+        if r and r["lost"] > .5 and not frac:
+            out["no"] = True                                 # most of them would be rerolled from the start: nothing of it stays
+        elif r:
+            bases = r["again"] * ((over[2]["tries"] - 1 if over[2].get("stages") else 0) + bool(plain))
+            uses = dict(plan_uses({"finish": r, "over": over[2]}, job), **{f"{whole} (the base)": bases})
+            out.update(cost=r["cost"], bad=r["bad"], again=r["again"], uses={k: n for k, n in uses.items() if n > 1e-9})
+            if bases > 1e-9 and not known:
+                out["unknown"] = [f"the base ({whole})"]
+        res["up"] = out
+
+    def _store_price(self, key, res):
+        d = self._json("bc_prices", {})
+        d[key] = res
+        for old in sorted(d, key=lambda k: (d[k] or {}).get("t", 0))[:-300]:                # old builds
+            d.pop(old)
+        self.vars["bc_prices"].set(json.dumps(d))
+        self._show_cost()
+        self._show_save_up()
+
+    def _price_done(self, errors):
+        stopped, self._pricing = self._stop, False
+        self.stage_btn.config(state="normal")
+        self.stop_btn.pack_forget()
+        self._show_cost()
+        self.price_lbl.config(text=("Stopped. " if stopped else "Done. ") + "Every price is an estimate: crafting comes from the planner and poe.ninja, buying from "
+                              "the trade site's cheapest sellers." + (" No price from poe.ninja for: " + "; ".join(errors)[:300] if errors else ""),
+                              foreground=ORANGE if errors else MUTED)
+
+    def _price_stop(self):
+        self._stop = True
+        self.price_lbl.config(text="Stopping after this step...", foreground=MUTED)
+
+    def _money(self, c):
+        return TR.fmt_chaos(c, div_chaos(self.vars))
+
+    def _money2(self, c):
+        """'about 12.4 div (2,480 chaos)': a total."""
+        d = div_chaos(self.vars)
+        return f"about {c / d:,.1f} div ({c:,.0f} chaos)" if d and c >= d else f"about {c:,.0f} chaos"
+
+    def price_lines(self, it):
+        """[(text, colour)] about one item: what crafting, buying and upgrading cost, and which is cheapest."""
+        p = self._price_of(it)
+        if not p:
+            return [("Not priced yet.", MUTED)]
+        m_, out = self._money, []
+        if UP.craft_known(p):
+            out.append((f"Craft: about {m_(p['craft'])} (9 in 10 cost less than {m_(p['bad'])}). {p.get('how', '')}", TEXT))
+        elif p.get("craft") is not None:
+            out.append((f"Craft: about {m_(p['craft'])} + unknown ({p['unknown'][0]} has no price). {p.get('how', '')}", ORANGE))
+        else:
+            out.append((f"Craft: unknown ({p.get('why_craft') or 'not worked out'})", ORANGE))
+        if UP.buy_known(p):
+            out.append((f"Buy: about {m_(p['buy'])}, {p['sellers']} sellers", TEXT))
+        elif p.get("buy") is not None:
+            out.append((f"Buy: unknown, only {p['sellers']} seller{'s' if p['sellers'] != 1 else ''} ({m_(p['buy'])} isn't a market price)", ORANGE))
+        else:
+            out.append((f"Buy: unknown ({p.get('why_buy') or 'not checked'})", ORANGE))
+        up = p.get("up")
+        if up and up.get("no"):
+            out.append((f"Upgrade the one from {up['stage']}: not worth it. Rerolling it from the start is cheaper than finishing it, so nothing of it would stay.", TEXT))
+        elif up and up.get("cost") is not None:
+            if not up["cost"] and not up["uses"]:
+                out.append((f"The one from {up['stage']} has it all: keep it. It has to be item level {up['ilvl']} or higher.", TEXT))
+            elif UP.upgrade_known(p):
+                out.append((f"Upgrade the one from {up['stage']}: about {m_(up['cost'])} more (9 in 10 cost less than {m_(up['bad'])}). {up['again'] * 100:.0f} of 100 go "
+                            f"wrong and are started over: that's in the price. It has to be item level {up['ilvl']} or higher.", TEXT))
+            else:
+                out.append((f"Upgrade the one from {up['stage']}: unknown ({up['unknown'][0]} has no price)", ORANGE))
+        elif up:
+            out.append((f"Upgrade the one from {up['stage']}: unknown (no way with a known price)", ORANGE))
+        how, _c = UP.item_choice(p)
+        if how == "upgrade":
+            out.append(("Cheapest: upgrade" if up["cost"] or up["uses"] else "Cheapest: keep it", GREEN))
+        elif how and (UP.buy_known(p) and p.get("craft") is not None or UP.upgrade_known(p)):
+            out.append(("Cheapest: buy it" if how == "buy" else "Cheapest: craft a new one" if UP.upgrade_known(p) else "Cheapest: craft it", GREEN))
+        return out
+
+    def _show_cost(self):
+        for w in self.cost_f.winfo_children():
+            w.destroy()
+        it = self.item
+        known = it is not None and it.rarity == "rare" and bool(self.found) and bool(self.matches)
+        self.price_btn.config(state="normal" if known and not self._pricing else "disabled")
+        self.have_cb.config(state="normal" if known else "disabled")
+        self.have_var.set(known and self._have(it))
+        if not known:
+            lines = [("Pick a rare item." if it is None or it.rarity != "unique" else "A unique is bought: Price check looks it up.", MUTED)]
+        else:
+            lines = self.price_lines(it)
+        for r, (text, col) in enumerate(lines):
+            tk.Label(self.cost_f, text=text, bg=CARD, fg=col, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=760).grid(row=r, column=0, sticky="w", pady=1)
+
+    def save_up_rows(self):
+        """[(item, label, price or None, has it)] of the shown stage's rares."""
+        st = self._stage()
+        return [(it, self._item_label(it), self._price_of(it), self._have(it)) for it in (st.items if st else ()) if it.rarity == "rare" and self._read(it)[1]]
+
+    def _show_save_up(self):
+        f, r = self.save_f, 0
+        for w in f.winfo_children():
+            w.destroy()
+        rows = self.save_up_rows()
+        short = [(self._short(it), p, d) for it, _label, p, d in rows]
+        t = UP.save_up(short)
+
+        def cell(text, col, column, span=1, wrap=0, bold=False):
+            w = tk.Label(f, text=text, bg=CARD, fg=col, font=("Segoe UI Semibold" if bold else "Segoe UI", 10), anchor="nw", justify="left", wraplength=wrap or None)
+            w.grid(row=r, column=column, columnspan=span, sticky="nw", padx=(0, 14), pady=1)
+            return w
+        for it, label, p, d in rows:
+            var = tk.BooleanVar(value=d)
+            cb = ttk.Checkbutton(f, variable=var, command=lambda x=it: self._toggle_have(x))
+            cb.var = var
+            cb.grid(row=r, column=0, sticky="w")
+            w = cell(label, GREEN if d else TEXT, 1, wrap=330)
+            w.bind("<Button-1>", lambda e, x=it: self._select(x))
+            how, cost = UP.item_choice(p)
+            word = {"craft": "craft it", "buy": "buy it", "upgrade": f"upgrade the one from {p['up']['stage']}" if p and p.get("up") and p["up"]["uses"] else
+                    f"keep the one from {p['up']['stage']}" if p and p.get("up") else ""}.get(how)
+            cell("you have it" if d else "not priced yet" if not p else "unknown" if how is None else f"{word}: {self._money(cost)}" if cost else word,
+                 GREEN if d else MUTED if not p else ORANGE if how is None else TEXT, 2, wrap=360)
+            r += 1
+        if not rows:
+            cell("No rare in this stage that the planner knows.", MUTED, 0, 3)
+            return
+
+        def line(name, text, col=TEXT, bold=False):
+            nonlocal r
+            cell(name, MUTED, 0, 2)
+            cell(text, col, 2, wrap=440, bold=bold)
+            r += 1
+        tk.Frame(f, bg=BORDER, height=1).grid(row=r, column=0, columnspan=3, sticky="ew", pady=6)
+        r += 1
+        if not any(p and not d for _it, _l, p, d in rows):
+            line("Total", "unknown: press Price this stage. Nothing is counted as free." if any(not d for *_x, d in rows) else "you have it all", MUTED)
+        else:
+            many = lambda n: f" + {n} item{'s' if n != 1 else ''} unknown" if n else ""
+            line("Cheapest mix", self._money2(t["mix"]) + many(len(t["unknown"])), ACCENT, True)
+            line("Bad run", self._money2(t["mix_bad"]) + ": if every craft goes badly. Each one alone costs less 9 times in 10.")
+            line("Craft all", self._money2(t["craft_all"][0]) + many(len(t["craft_all"][1])))
+            line("Buy all", self._money2(t["buy_all"][0]) + many(len(t["buy_all"][1])))
+            if t["upgrades"]:
+                line("Upgrades", ", ".join(f"{label} from {stage}" for label, stage in t["upgrades"]) + ". Only the extra work is counted, from an item with "
+                     "some unwanted modifiers on it. The item itself is in that stage's total.")
+                a_ = UP.alone(short)
+                line("Starting here", self._money2(a_["mix"]) + many(len(a_["unknown"])) + ", without the items of the earlier stages.")
+            parts = [f"{c:,.0f} {n}" if c >= 10 else f"{c:,.1f} {n}" for n, c in sorted(t["currencies"].items(), key=lambda x: -x[1]) if c >= .05]
+            if len(parts) > 8:
+                parts[8:] = [f"and {len(parts) - 8} more kinds"]
+            if t["buy_in_mix"]:
+                parts.append(f"{self._money(t['buy_in_mix'])} for the items to buy")
+            line("Collect", ", ".join(parts) if parts else "nothing to craft")
+        if t["unknown"]:
+            line("Unknown", ", ".join(t["unknown"]) + ". Not counted, and never counted as free.", ORANGE)
+
+    def _select(self, it):
+        if it in self.items:
+            self.item_var.set(self._labels[self.items.index(it)])
+            self._item_picked()
+
+    # ---------- to the planner's page ----------
     def _to_planner(self):
         fill = self.plan_fill()
         if not fill:
@@ -23399,7 +25959,12 @@ class BuildTab(ttk.Frame):
         except Exception:
             pass
         pl._reparse()
+        p, up = self._price_of(self.item), self._ups().get(id(self.item))
+        if p and p.get("base") is not None:
+            v["pl_base_cost"].set(f"{p['base']:.4g}")
         self.status.config(text=("Filled the Craft planner." + (" " + fill["note"] if fill["note"] else "")
+                                 + (f" You can craft on the one from {up[0]} instead of starting over: copy it in the game, and the planner starts from it."
+                                    if up else "")
                                  + (" Not found at that item level: " + "; ".join(fill["missing"])
                                     if fill["missing"] else "")
                                  + (" The planner shows these like other mods, so it counts those too: "
@@ -23408,6 +25973,387 @@ class BuildTab(ttk.Frame):
             self.app.tabs.select(pl)
         except Exception:
             pass
+
+
+class DamageTab(ttk.Frame):
+    """Damage check: what a new item does to the player's own build, and what each line of the gear gives, calculated by Path of Building's own
+    engine in a process of its own (poe1_engine). It starts when the page is looked at or an item is checked, and stops when nobody asks for five
+    minutes."""
+    TIP = ("Calculated by Path of Building's own engine, on this PC: nothing is sent anywhere. Damage is the skill you pick here, with the settings of your code "
+           "(enemy, charges, flasks). Survivability is Path of Building's effective hit pool: how much damage it takes to kill you, from all kinds together. "
+           "All of it is an estimate.")
+
+    def __init__(self, parent, app):
+        super().__init__(parent, style="TFrame")
+        self.app, self.vars = app, app.vars
+        self.engine, self.code, self.ready = None, "", False       # code: the build that the engine was given. ready: it has answered
+        self.slots, self.skills, self.unit, self.text, self.saved = {}, [], "", "", {}
+        scroll = ScrollFrame(self)
+        scroll.pack(fill="both", expand=True)
+        root = tk.Frame(scroll.inner, bg=BG)
+        root.pack(fill="both", expand=True, padx=18, pady=16)
+        root.columnconfigure(0, weight=1)
+        hd = tk.Frame(root, bg=BG)
+        hd.grid(row=0, column=0, sticky="w")
+        sec_label(hd, "plan").pack(anchor="w")
+        ttk.Label(hd, text="Damage check", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(root, style="Sub.TLabel", wraplength=760, justify="left", text="What an item does to the damage and defences of your own build, before you buy or "
+                  "craft it. Path of Building's engine works it out on this PC; every number is an estimate.").grid(row=1, column=0, sticky="w", pady=(0, 12))
+        c, f = app._card(root, "YOUR BUILD")
+        c.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        f.columnconfigure(0, weight=1)
+        self.entry = tk.StringVar()
+        ttk.Entry(f, textvariable=self.entry).grid(row=1, column=0, sticky="ew")
+        ttk.Button(f, text="Load", command=self._load).grid(row=1, column=1, padx=(6, 0))
+        self.note = ttk.Label(f, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.note.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        c, f = app._card(root, "WHAT A NEW ITEM DOES TO YOUR BUILD")
+        c.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        f.columnconfigure(0, weight=1)
+        bar = ttk.Frame(f, style="Card.TFrame")
+        bar.grid(row=1, column=0, sticky="w")
+        ttk.Label(bar, text="Main skill").pack(side="left")
+        self.skill_cb = ttk.Combobox(bar, state="disabled", width=44)
+        self.skill_cb.pack(side="left", padx=(10, 0))
+        self.skill_cb.bind("<<ComboboxSelected>>", lambda e: self._pick_skill())
+        InfoIcon(bar, self.TIP, bg=CARD).pack(side="left", padx=(8, 0))
+        t_ = tipped(bar, ttk.Button, "Copy an item in the game (Ctrl+Alt+C) or on the trade site, then press this. Price check shows the same numbers.",
+                    text="Compare my copied item", style="Accent.TButton", state="disabled", command=self._clip)
+        t_.pack(side="left", padx=(14, 0))
+        self.go = t_.w
+        self.box = tk.Frame(f, bg=CARD)
+        self.box.grid(row=2, column=0, sticky="ew")
+        c, f = app._card(root, "YOUR GEAR, LINE BY LINE")
+        c.grid(row=4, column=0, sticky="ew", pady=(0, 12))
+        f.columnconfigure(0, weight=1, uniform="en")
+        f.columnconfigure(1, weight=1, uniform="en")
+        bar = ttk.Frame(f, style="Card.TFrame")
+        bar.grid(row=1, column=0, columnspan=2, sticky="w")
+        ttk.Label(bar, text="Item").pack(side="left")
+        self.slot_cb = ttk.Combobox(bar, state="disabled", width=52)
+        self.slot_cb.pack(side="left", padx=(10, 0))
+        self.slot_cb.bind("<<ComboboxSelected>>", lambda e: self._show_slot())
+        t_ = tipped(bar, ttk.Button, "Opens the Craft planner with this item's base and stats, from the same build.", text="Plan this craft", state="disabled",
+                    command=self._plan_slot)
+        t_.pack(side="left", padx=(14, 0))
+        self.plan_btn = t_.w
+        self.lines_f, self.look_f = tk.Frame(f, bg=CARD), tk.Frame(f, bg=CARD)
+        self.lines_f.grid(row=2, column=0, sticky="new", pady=(12, 0), padx=(0, 24))
+        self.look_f.grid(row=2, column=1, sticky="new", pady=(12, 0))
+        self.index = PCB.base_index(horti_data())
+        c.bind("<Map>", lambda e: self.need(), add="+")             # only when the page is looked at: the engine takes 400 MB
+        self._reset()
+
+    # ---------- the build and its engine ----------
+    def _load(self):
+        """The Build crafter reads the code or link and keeps it; both pages use the same build."""
+        raw = self.entry.get().strip()
+        if not raw:
+            self.note.config(text="Paste a Path of Building code or a pobb.in / pastebin link first.", foreground=RED)
+            return
+        tab = self.app.build_tab
+        tab.code.set(raw)
+        self.entry.set("")
+        self.note.config(text="Reading the build...", foreground=MUTED)
+        tab._load(failed=lambda text: self.note.config(text=text, foreground=RED))
+
+    def _saved_code(self):
+        try:
+            with open(BUILD_FILE, "r", encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def new_build(self):
+        """The player loaded another build. The engine only hears of it when somebody looks or asks."""
+        self._reset()
+        if self.winfo_viewable():
+            self.need()
+
+    def _reset(self):
+        self.code, self.ready, self.slots, self.skills, self.text = "", False, {}, [], ""
+        for f in (self.box, self.lines_f, self.look_f):
+            self._empty(f)
+        for w in (self.skill_cb, self.slot_cb):
+            w.set("")
+            w.config(state="disabled", values=())
+        for w in (self.go, self.plan_btn):
+            w.config(state="disabled")
+        self.note.config(text="Paste a Path of Building code, or a pobb.in or pastebin link: your own character works best (import it in Path of Building). The Build "
+                              "crafter and Price check use the same build.", foreground=MUTED)
+
+    @staticmethod
+    def _empty(f):
+        for w in f.winfo_children():
+            w.destroy()
+
+    def _ask(self, method, *args, then):
+        """Asks the engine; then(answer, error) runs in the window's own loop. An answer that belongs to an earlier build is dropped."""
+        code = self.code
+        method(*args, lambda r, err: self.app.q.put(("engine", lambda: then(r, err) if code == self.code else None)))
+
+    def need(self):
+        """Starts the engine with the loaded build, once. True when there is a build and the engine can be asked (questions wait in line)."""
+        code = self._saved_code()
+        if not code:
+            return False
+        if code == self.code:
+            return True
+        lack = EN.missing()
+        if lack:
+            self.note.config(foreground=ORANGE, text="The damage check needs one more library (lupa). Close the program and start it with Start_RollsOfExile1.bat: it gets it "
+                             "by itself." if lack == "library" else "The damage check's files aren't here: get the program once more from GitHub.")
+            return False
+        try:
+            xml = PB.decode(code)
+        except Exception as e:
+            self.note.config(text=f"Could not read that build: {e}", foreground=RED)
+            return False
+        self._reset()
+        self.code, self.saved = code, EN.saved_numbers(xml)
+        if self.engine is None:
+            self.engine = EN.Engine()
+        self.note.config(text="Starting Path of Building's engine: a few seconds...", foreground=MUTED)
+        self._ask(self.engine.load, xml, then=self._loaded)
+        self._ask(self.engine.ask, "skills", {}, then=self._got_skills)
+        return True
+
+    def close(self):
+        if self.engine is not None:
+            self.engine.close()
+
+    def _loaded(self, r, err):
+        if err:
+            self.note.config(text=f"Path of Building's engine can't read this build: {err[:200]}", foreground=RED)
+            return
+        n, apart = EN.check(self.saved, r["now"])
+        names = dict({k: name.lower() for k, name, _u in EN.ROWS}, TotalEHP="survivability", CombinedDPS="damage")
+        said = "" if not n else " It gives the same numbers as your code." if not apart else (
+            " It counts a little differently from the version that made your code: " + ", ".join(f"{names[k]} {b:,.0f} instead of {x:,.0f}" for k, x, b in apart[:3])
+            + ". Comparisons are still like with like.")
+        if r["uncounted"]:
+            said += f" Not counted: what {' and '.join(r['uncounted'])} changes on your tree (its table is too big for this program), so the numbers are a little off."
+        self.ready = True
+        self.note.config(text=f"Path of Building {self.engine.version} is ready.{said}", foreground=ORANGE if r["uncounted"] else MUTED)
+        self.unit = " a hit" if r["average"] else ""
+        self.go.config(state="normal")
+        self.slots = r["slots"]
+        self.slot_cb.config(state="readonly" if self.slots else "disabled", values=[f"{s_}: {i['name']}" for s_, i in sorted(self.slots.items())])
+        if self.slots:
+            self.slot_cb.current(0)
+            self._show_slot()
+
+    def _got_skills(self, r, err):
+        if err:
+            return
+        self.skills = [x for x in r["skills"] if EN.damage(x["now"]) > 0 or x["index"] == r["main"]]
+        self.skill_cb.config(state="readonly", values=[f"{x['label']}   \u00b7   {short_number(EN.damage(x['now']))}{' a hit' if x['average'] else ' a second'}" for x in self.skills])
+        want = self.vars["dmg_skill"].get()
+        i = next((i for i, x in enumerate(self.skills) if x["label"] == want), None)
+        if i is not None and self.skills[i]["index"] != r["main"]:
+            self.skill_cb.current(i)
+            self._pick_skill()
+        elif self.skills:
+            self.skill_cb.current(next((i for i, x in enumerate(self.skills) if x["index"] == r["main"]), 0))
+
+    def _pick_skill(self):
+        i = self.skill_cb.current()
+        if not 0 <= i < len(self.skills):
+            return
+        x = self.skills[i]
+        self.vars["dmg_skill"].set(x["label"])
+        self.unit = " a hit" if x["average"] else ""
+        self._ask(self.engine.pick_skill, x["index"], then=lambda r, err: None)
+        self._show_slot()
+        if self.text:
+            self._compare(self.text)
+
+    # ---------- a new item ----------
+    def _line(self, box, text, col=MUTED, size=9, pad=(10, 0)):
+        tk.Label(box, text=text, bg=CARD, fg=col, font=("Segoe UI", size), justify="left", anchor="w", wraplength=760).pack(fill="x", pady=pad)
+
+    def _clip(self):
+        text = clip_text()
+        if "Rarity:" not in text:
+            self._empty(self.box)
+            self._line(self.box, "There is no item on the clipboard. Hover one in the game, press Ctrl+Alt+C, then press this button.", ORANGE)
+            return
+        self._compare(text)
+
+    def _compare(self, text):
+        self.text = text
+        if not self.need():
+            return
+        self.text = text                                      # need() forgets it when the build is another one
+        self._empty(self.box)
+        self._line(self.box, "Calculating for your build...")
+
+        def show(r, err):
+            self._empty(self.box)
+            if err or r.get("unknown"):
+                self._line(self.box, f"Couldn't calculate it: {err[:200]}" if err else "Path of Building doesn't know this item.", ORANGE)
+            elif r["cluster"]:
+                self._line(self.box, "Cluster jewels aren't compared: their own passives would have to be put on the tree first. Path of Building itself can do it.")
+            elif not r["places"]:
+                self._line(self.box, "Flasks and tinctures aren't compared." if r["type"] in ("Flask", "Tincture") else "Your build has no place for this item.")
+            else:
+                self._result(r)
+        self._ask(self.engine.ask, "item", {"text": text}, then=show)
+
+    @staticmethod
+    def _color(p):
+        return MUTED if p is None or abs(p) < 0.05 else GREEN if p > 0 else RED
+
+    @staticmethod
+    def _by_gain(r):
+        """The places an item fits, the best one first."""
+        return sorted(r["places"], key=lambda p: -sum(x or 0 for x in EN.verdict(r["now"], p["new"])))
+
+    def _result(self, r):
+        for p in self._by_gain(r)[:4]:
+            head = tk.Frame(self.box, bg=CARD)
+            head.pack(fill="x", pady=(12, 0))
+            tk.Label(head, text=slot_name(p["slot"]), bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 11)).pack(side="left")
+            tk.Label(head, text=f"instead of {p['old']}" if p["old"] else "nothing there yet", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(8, 0))
+            head = tk.Frame(self.box, bg=CARD)
+            head.pack(fill="x", pady=(2, 0))
+            for name, x in zip(("Damage" + self.unit, "Survivability"), EN.verdict(r["now"], p["new"])):
+                tk.Label(head, text=name, bg=CARD, fg=MUTED, font=("Segoe UI", 10)).pack(side="left", padx=(0, 6))
+                tk.Label(head, text=EN.percent(x), bg=CARD, fg=self._color(x), font=("Segoe UI Semibold", 13)).pack(side="left", padx=(0, 24))
+            ch = EN.rows(r["now"], p["new"])
+            if ch:
+                self._line(self.box, "   \u00b7   ".join(f"{n} {a:,}{u} \u2192 {b:,}{u}" for n, a, b, u in ch), TEXT, pad=(2, 0))
+            for w in EN.warnings(r["now"], p["new"]):
+                self._line(self.box, w, ORANGE, pad=(2, 0))
+        if r["left"]:
+            self._line(self.box, "Path of Building doesn't count: " + "; ".join(r["left"]) + ".", pad=(8, 0))
+
+    def ask_item(self, text):
+        """For a price check (called from its thread): what the item does to the build, as rows that come when the engine has them. None without a build
+        or without the engine."""
+        if not self._saved_code() or EN.missing():
+            return None
+        later = Later("Your build: calculating...")
+
+        def ask():
+            rows = []
+            try:
+                if self.need():
+                    code = self.code
+                    self.engine.ask("item", {"text": text}, lambda r, err: self.app.q.put(("engine", lambda: later.set(self._short(r) if r and code == self.code else []))))
+                    return
+            except Exception:
+                log_error("damage check", *sys.exc_info())
+            later.set(rows)
+        self.app.q.put(("engine", ask))
+        return later
+
+    def _short(self, r):
+        """[(text, colour)]: the best place for an item in one line, and the first thing you'd lose there."""
+        if not r["places"]:
+            return []
+        p = self._by_gain(r)[0]
+        d, x = EN.verdict(r["now"], p["new"])
+        return [(f"Your build ({slot_name(p['slot'])}): damage {EN.percent(d)}, survivability {EN.percent(x)}", self._color((d or 0) + (x or 0)))] + [
+            (w, ORANGE) for w in EN.warnings(r["now"], p["new"])[:1]]
+
+    # ---------- the gear ----------
+    def _slot_now(self):
+        i = self.slot_cb.current()
+        return sorted(self.slots)[i] if 0 <= i < len(self.slots) else None
+
+    def _show_slot(self):
+        slot = self._slot_now()
+        self._empty(self.lines_f), self._empty(self.look_f)
+        if not slot or self.engine is None:
+            return
+        it = self.slots[slot]
+        self.plan_btn.config(state="normal" if self._build_item(slot) is not None else "disabled")
+
+        def same(f):
+            return lambda r, err: f(r, err) if self._slot_now() == slot else None
+        tk.Label(self.lines_f, text="Calculating...", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+        self._ask(self.engine.ask, "lines", {"slot": slot}, then=same(self._show_lines))
+        found = self.index.get(it["base"])
+        if not found:                                         # a base that only a unique has
+            return
+        stats = self.stats_for(it["base"], *found)
+        self._ask(self.engine.ask, "worth", {"slot": slot, "base": f"Rarity: RARE\nNew Item\n{it['base']}\nItem Level: 84\nImplicits: 0", "lines": [EN.middle(x[1]) for x in stats]},
+                  then=same(lambda r, err: self._show_look(r, err, stats, it["base"])))
+
+    @staticmethod
+    def stats_for(base, ci, vi):
+        """[(side, text)]: the best tier of every modifier this base can roll at item level 84, without influence."""
+        pool, label = plan_pool(ci, vi, 84, base_influences(base, ()), base)
+        out = []
+        for i in range(pool.n):
+            rows = label.rolls(i)
+            if rows:
+                out.append((pool.entries[i][1], min(rows)[2]))
+        return out
+
+    def _table(self, box, title, tip, head, rows):
+        """rows: [(text, colour, [(text, colour)])]"""
+        box.columnconfigure(0, weight=1)
+        t = tk.Frame(box, bg=CARD)
+        t.grid(row=0, column=0, sticky="w")
+        tk.Label(t, text=title, bg=CARD, fg=TEXT, font=("Segoe UI Semibold", 10)).pack(side="left")
+        InfoIcon(t, tip, bg=CARD).pack(side="left", padx=(8, 0))
+        for j, h in enumerate(head):
+            tk.Label(box, text=h, bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=j + 1, sticky="e", padx=(14, 0))
+        for i, (text, col, cells) in enumerate(rows, 1):
+            tk.Label(box, text=text, bg=CARD, fg=col, font=("Segoe UI", 9), justify="left", anchor="w", wraplength=330).grid(row=i, column=0, sticky="ew", pady=(4, 0))
+            for j, (x, c) in enumerate(cells):
+                tk.Label(box, text=x, bg=CARD, fg=c, font=("Segoe UI Semibold", 9)).grid(row=i, column=j + 1, sticky="ne", padx=(14, 0), pady=(4, 0))
+
+    def _show_lines(self, r, err):
+        self._empty(self.lines_f)
+        if err or not r["lines"]:
+            tk.Label(self.lines_f, text=f"Couldn't calculate it: {err[:160]}" if err else "No lines on it to compare.", bg=CARD, fg=MUTED, font=("Segoe UI", 9),
+                     wraplength=330, justify="left").grid(row=0, column=0, sticky="w")
+            return
+        rows = []
+        for x in r["lines"]:
+            d, y = EN.verdict(x["new"], r["now"])
+            rows.append((" ".join(x["line"].split()), MUTED if x["extra"] else TEXT, [(EN.percent(v), self._color(v)) for v in (d, y)], -(abs(d or 0) + abs(y or 0))))
+        self._table(self.lines_f, "What each line gives you", "Your item as it is, against the same item without that one line. The lines at the bottom do the least for "
+                    "this build: those are the ones to replace. Grey lines aren't counted by Path of Building.", ("Damage", "Survival"),
+                    [x[:3] for x in sorted(rows, key=lambda x: x[3])])
+
+    def _show_look(self, r, err, stats, base):
+        self._empty(self.look_f)
+        if err or not r["worth"]:
+            return
+        rows = []
+        for which, name in ((0, "DAMAGE"), (1, "SURVIVAL")):
+            top = EN.ranking(r["now"], r["worth"], stats, which)[:5]
+            rows += [(name, ACCENT, [])] + ([(text.replace(" / ", "  /  "), BLUE if side == "P" else PLAN_C, [(EN.percent(p), GREEN)]) for p, side, text in top]
+                                            or [("Nothing on this base helps here.", MUTED, [])])
+        self._table(self.look_f, f"What to look for on a new {base}", "Every modifier this base can roll at item level 84 (without influence), each one alone at the middle of its "
+                    "best tier, on this item without its own lines. Blue: prefixes, purple: suffixes, up to three of each. Together they add up a little differently.",
+                    ("",), rows)
+
+    def _build_item(self, slot):
+        """The rare that the Build crafter has in this slot of the shown stage, or None."""
+        tab = self.app.build_tab
+        it = next((i for i in tab.items if i.slot == slot), None)
+        mine = self.slots.get(slot) or {}
+        return it if it is not None and it.rarity == "rare" and it.name in mine.get("name", "") and tab._read(it)[1] else None
+
+    def _plan_slot(self):
+        it = self._build_item(self._slot_now())
+        if it is not None:
+            self.app.build_tab._select(it)
+            self.app.build_tab._to_planner()
+
+
+def short_number(n):
+    return f"{n:,.0f}" if n < 10_000 else f"{n / 1000:,.0f}k" if n < 1_000_000 else f"{n / 1_000_000:,.1f}M"
+
+
+def slot_name(slot):
+    """Path of Building's name of a place in the player's words."""
+    return "Jewel socket" if re.match(r"Jewel \d+$", slot) else {"Weapon 1": "Weapon", "Weapon 2": "Off hand"}.get(slot, slot)
 
 
 class PlannerTab(ttk.Frame):
@@ -23491,6 +26437,7 @@ class PlannerTab(ttk.Frame):
                        "\"!attack speed\". Each quoted term is one wanted stat (a term starting with ! is avoided).").grid(
             row=1, column=0, columnspan=3, sticky="w")
         ttk.Entry(f2, textvariable=v["pl_regex"]).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        share_buttons(f2, "this plan: the item and the stats you want", self.copy_code, self.paste_code).grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.parse_lbl = ttk.Label(f2, text="", style="Muted.TLabel", wraplength=760, justify="left")
         self.parse_lbl.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.floor_f = ttk.Frame(f2, style="Card.TFrame")       # one tier floor per wanted stat
@@ -23580,6 +26527,26 @@ class PlannerTab(ttk.Frame):
         for tag, col in (("h", ACCENT), ("m", MUTED), ("g", GREEN), ("r", RED)):
             self.out.tag_configure(tag, foreground=col)
         self._put([("Type your wanted stats, then press Find the best way.", "m")])
+        c6, f6 = app._card(root, "LOOT FILTER")
+        c6.grid(row=10, column=0, sticky="ew", pady=(12, 0))
+        if SAFE:
+            helper_card(app, root, "plan").grid(row=9, column=0, sticky="ew", pady=(12, 0))
+        ttk.Label(f6, style="Muted.TLabel", wraplength=760, justify="left",
+                  text="Makes a copy of your loot filter that shows the base you're crafting on in big text with a gold border, a sound and "
+                       "a star on the minimap.").grid(row=1, column=0, sticky="w")
+        fr = ttk.Frame(f6, style="Card.TFrame")
+        fr.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(fr, text="Your filter").pack(side="left")
+        self.fl_var = tk.StringVar(value="")
+        self.fl_box = ttk.Combobox(fr, textvariable=self.fl_var, state="readonly", width=34, values=self._filters())
+        self.fl_box.pack(side="left", padx=(8, 0))
+        self.fl_box.bind("<Button-1>", lambda e: self.fl_box.config(values=self._filters()))
+        Tooltip(self.fl_box, "The filter files in the game's folder (Documents, My Games, Path of Exile). Yours is never changed: the copy is "
+                             "\"<name> + RollsOfExile1\". A filter you follow on the website isn't a file here: save it as a file first.")
+        tipped(fr, ttk.Button, "Writes the copy with the base and item level above. Press it again after you picked another base.",
+               text="Write filter", style="Accent.TButton", command=self.write_filter).pack(side="left", padx=(10, 0))
+        self.fl_note = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=760, justify="left")
+        self.fl_note.grid(row=3, column=0, sticky="w", pady=(6, 0))
         self._load_class(keep_base=True)
         v["pl_regex"].trace_add("write", lambda *a: self._reparse_later())
         v["pl_ilvl"].trace_add("write", lambda *a: self._reparse_later())
@@ -23623,69 +26590,10 @@ class PlannerTab(ttk.Frame):
         except (ValueError, tk.TclError):
             ilvl = 84
         vi = max(0, self.base_cb.current())
-        pool = HortiPool(self._ci(), vi, ilvl, self._infl(), self.base_cb.name())
-        stub = HortiOddsWindow.__new__(HortiOddsWindow)
-        stub.pool, stub._text = pool, {}
-        for r in self.by_class.get(self.cls_var.get(), []):
-            if r[6] and len(r[6]) > 2:
-                key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
-                for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
-                    stub._text.setdefault(k_, r[6][0])
-        # each mod's affix names and texts, keyed like its label: mods that share an affix name (influence mods:
-        # every Shaper suffix is "of Shaping") are told apart by their text, so a term can't reach the others
-        names = {}
-        for r in self.by_class.get(self.cls_var.get(), []):
-            if r[6] and len(r[6]) > 2:
-                vals = []
-                for t_ in craft_all(r):
-                    for v_ in (craft_term_of(t_), t_[0]):
-                        if v_ and v_ not in vals:
-                            vals.append(v_)
-                key = (r[4], r[3]) if r[4].startswith("AfflictionNotable") else (r[6][2], r[3])
-                for k_ in (key, (r[6][2], r[3], HortiOddsWindow._ntext(r[6][0]))):
-                    lst = names.setdefault(k_, [])
-                    lst += [v_ for v_ in vals if v_ not in lst]
-        # labels and search words come from each mod's own game text: the craft list's text is found by affix name,
-        # which influence mods share ("of Shaping"), and it leaves out a hybrid's other line
-        own = pool_own_texts(self._ci(), vi)
-
-        def lab(i):
-            """A mod's label: its best tier on this base, every line of a hybrid (game data), else the craft list's."""
-            e = pool.entries[i]
-            mine = own.get((pool.data_group[i], e[1], e[5]))
-            return re.sub(r"\s+", " ", mine[0]) if mine else HortiOddsWindow._label(stub, i)
-
-        def extra(i):
-            """The words a search also finds a mod by: its own affix names and tier texts (game data)."""
-            e = pool.entries[i]
-            mine = own.get((pool.data_group[i], e[1], e[5]))
-            return (mine[2] + mine[1]) if mine else names.get(HortiOddsWindow._key(e), [])
-        lab.extra, lab.rolls, lab.essences = extra, plan_rolls(pool, self._ci(), vi), plan_essences(self.cls_var.get(), self._ci(), vi)
-        return pool, lab, self.cls_var.get(), vi
+        return plan_pool(self._ci(), vi, ilvl, self._infl(), self.base_cb.name()) + (self.cls_var.get(), vi)
 
     def _floor_accept(self, pool, vi):
-        """accept(groups, k, term) for plan_want_tiers: Tk of a stat is a roll (PCB.value_floor), so a hybrid's small
-        share of it can't meet a high floor. Groups without game text keep tier numbers."""
-        try:
-            fams = {f.key: f for f in PCB.families(horti_data(), self._ci(), vi, self._infl())}
-        except Exception:
-            return None
-
-        def accept(groups, k, raw):
-            try:
-                rx = parse_terms(f'"{raw}"', craft_match_text)[0][0].rx
-            except Exception:
-                return {g: set(range(1, k + 1)) for g in groups}
-            fm = {}
-            for g in groups:
-                i = pool.by_group.get(g)
-                if i is not None:
-                    f = fams.get(f"{pool.data_group[i]}|{pool.entries[i][1]}|{pool.entries[i][5]}")
-                    if f is not None:
-                        fm[g] = f
-            got = PCB.value_floor(fm, k, rx)
-            return {g: got.get(g, set(range(1, k + 1))) for g in groups}
-        return accept
+        return plan_floor_accept(pool, self._ci(), vi, self._infl())
 
     def _take(self, var):
         self.vars["pl_regex"].set(self.vars[var].get())
@@ -23699,6 +26607,92 @@ class PlannerTab(ttk.Frame):
             except tk.TclError:
                 pass
         return base_influences(self.base_cb.name(), out)
+
+    def next_use(self):
+        """([orbs that fit], in words) for the best way of the last plan; ([], "") without one, or when the item or the stats changed since."""
+        sig, best = getattr(self, "_best_use", None) or (None, None)
+        if not best or sig[:5] != self._plan_sig()[:5]:
+            return [], ""
+        if best["cat"] == "Essence":
+            return [best["essence"]], best["essence"]
+        if best["cat"] == "Chaos Orbs":
+            return ["Chaos Orb"], "Chaos Orb"
+        if best["cat"] == "Influence Exalt":
+            return [f"{best['infl_ex']}'s Exalted Orb"], f"{best['infl_ex']}'s Exalted Orb"
+        if best.get("once") and best["risk"] > best["p"]:
+            return [], ""
+        if best.get("finish") or best.get("once"):
+            first = best["once"] if best.get("once") else best["finish"]["first"]
+            name = {"exalt": "Exalted Orb", "annul": "Orb of Annulment", "conqueror": f"{HORTI_INFL[max(self._infl() or (0,))]}'s Exalted Orb"}.get(first)
+            return [name] if name else [], name or ("one modifier rerolled at the bench" if first == "bench" else first)
+        if best["cat"] == "Fossil":
+            names = [x.split(":")[0] for x in best.get("extra", ())]
+            return [RESONATORS.get(len(names), "")] + names, "your fossils"
+        return [], best["title"] if best["cat"] == "Horticrafting" else ""
+
+    # ---------- loot filter ----------
+    NO_FILTER = "None (only this base)"
+
+    def _filters(self):
+        return FL.list_filters(FL.filter_folder()) + [self.NO_FILTER]
+
+    def write_filter(self):
+        mine = self.fl_var.get()
+        if not mine:
+            self.fl_note.config(text="Pick your filter first.", foreground=RED)
+            return
+        base, ilvl = self.base_cb.name(), max(1, min(100, _ival(self.vars["pl_ilvl"], 84)))
+        try:
+            path = FL.write("" if mine == self.NO_FILTER else mine, base, ilvl, () if base in EVERY_INFLUENCE else self._infl())
+        except Exception as e:
+            self.fl_note.config(text=f"Couldn't write the filter: {e}.", foreground=RED)
+            return
+        self.fl_note.config(text=f"Wrote \"{os.path.basename(path)[:-7]}\": {base}, item level {ilvl} or more. Pick it in the game's options under "
+                                 "Item Filter. If it's picked already, press the reload button there.", foreground=GREEN)
+
+    # ---------- share codes ----------
+    def copy_code(self):
+        v = self.vars
+        if not v["pl_regex"].get().strip():
+            self.status.config(text="Type the stats you want first: there is nothing to share yet.", foreground=RED)
+            return
+        self.clipboard_clear()
+        self.clipboard_append(ST.make_code("plan", {
+            "cls": self.cls_var.get(), "base": self.base_cb.name(), "ilvl": _ival(v["pl_ilvl"], 84), "need": _ival(v["pl_need"], 0),
+            "regex": v["pl_regex"].get(), "floors": plan_floors(v["pl_floors"].get()), "infl": sorted(self._infl())}))
+        self.status.config(text="Share code copied: paste it anywhere. Others use Paste share code.", foreground=GREEN)
+
+    def paste_code(self):
+        try:
+            d = ST.read_code(clip_text(), "plan")
+            rx, cls = d.get("regex"), d.get("cls")
+            if not isinstance(rx, str) or not rx.strip() or len(rx) > 2000 or not isinstance(cls, str) or cls not in self.cidx:
+                raise ValueError("The code has no plan in it that this version knows.")
+            try:
+                parse_terms(rx)
+            except re.error:
+                raise ValueError("The code has no plan in it that this version knows.") from None
+        except ValueError as e:
+            self.status.config(text=str(e), foreground=RED)
+            return
+
+        def num(key, lo, hi, other):
+            x = d.get(key)
+            return x if type(x) is int and lo <= x <= hi else other
+        v = self.vars
+        self._clear_item()                                   # the plan is for a new item, not for the one read in before
+        v["pl_floors"].set(json.dumps(plan_floors(json.dumps(d.get("floors") if isinstance(d.get("floors"), dict) else {}))))
+        v["pl_need"].set(num("need", 0, 6, 0))
+        v["pl_ilvl"].set(num("ilvl", 1, 100, 84))
+        for i in range(1, 7):
+            v[f"h_o_inf{i}"].set(isinstance(d.get("infl"), list) and i in d["infl"])
+        self.cls_var.set(cls)
+        self._class_changed()
+        self.base_cb.choose(str(d.get("base") or ""))
+        self._base_picked()
+        v["pl_regex"].set(rx.strip())
+        self._reparse()
+        self.status.config(text="Plan loaded from the code. Press Find the best way.", foreground=GREEN)
 
     # ---------- linked tabs / automation ----------
     def pull(self):
@@ -23817,15 +26811,9 @@ class PlannerTab(ttk.Frame):
     def _targets(self, pool, label, vi, sets, raws):
         """(accepted tiers of the wanted groups, marks for the simulation, the lines about terms that take only some rolls, groups on
         the item whose own roll doesn't meet the regex)."""
-        regex, floors = self.vars["pl_regex"].get(), plan_floors(self.vars["pl_floors"].get())
-        parts, accept = plan_parts(regex, pool, label), self._floor_accept(pool, vi)
-        want = plan_want_tiers(sets, raws, floors, accept, parts)
         on = list(self.have) + [g for g in (self.frac_group,) if g and g not in self.have]
-        marks = plan_marks(regex, pool, label, sets, raws, floors, accept, on, str(self.item_box.get("1.0", "end")), getattr(self, "have_tiers", None))
-        marks["part"] = marks["part"] or any(ts is not None for by_group in parts.values() for ts in by_group.values())
-        low = {g for g in on if g in marks["on"] and not marks["on"][g][0][1] & ((1 << marks["n"]) - 1)
-               and any((parts.get(raw) or {}).get(g) is not None for raw in raws)}
-        return want, marks, plan_part_lines(sets, raws, plan_want_tiers(sets, raws, floors, accept), parts), low
+        return plan_targets(self.vars["pl_regex"].get(), plan_floors(self.vars["pl_floors"].get()), pool, label, self._ci(), vi, self._infl(), sets, raws,
+                            on, str(self.item_box.get("1.0", "end")), getattr(self, "have_tiers", None))
 
     # ---------- tier floors ----------
     def _tier_levels(self, group, vi):
@@ -24099,7 +27087,7 @@ class PlannerTab(ttk.Frame):
         self._busy = True
         self._run_sig = self._plan_sig()
         self.go.config(state="disabled")
-        self.status.config(text="Fetching prices from poe.ninja...")
+        self.status.config(text="Fetching prices from poe.ninja...", foreground=MUTED)
         self.big.config(text="Working it out...")
         self._put([("Fetching prices, then trying every method. This can take a minute.", "m")])
         league = str(self.vars["c_price_league"].get()).strip()
@@ -24128,18 +27116,8 @@ class PlannerTab(ttk.Frame):
         pr = box.get("prices") or {"errors": [str(box.get("err"))], "fossil": {}, "reson": {}, "ess": {},
                                   "frac": None, "life": None, "league": ""}
         v = self.vars
-        life = pr.get("life")
-        if life:                                       # fill the lifeforce / divine boxes like the odds windows do
-            if life.get("D"):
-                v["c_price_div"].set(f"{life['D']:.4g}")
-            div = str(v["h_price_unit"].get()) == "div" and life.get("D")
-            for k in "WVPRS":
-                if k in life:
-                    v["h_price_" + k].set(f"{life['D'] / life[k]:.5g}" if div
-                                          else f"{life[k] * (1000 if k in 'WVP' else 1):.4g}")
+        use_life_prices(v, pr.get("life"))
         pool, label, cn, vi = self._state()
-        base = _num(v["pl_base_cost"]) or 0.0
-        d = horti_data()["c"][str(self._ci())]
         have = [] if getattr(self, "_scratch", False) else [g for g in self.have if g in pool.by_group]
         floors = plan_floors(v["pl_floors"].get())
         want, marks, self._part_lines, low = self._targets(pool, label, vi, sets, getattr(self, "_set_raws", []))
@@ -24157,30 +27135,13 @@ class PlannerTab(ttk.Frame):
         # everything the sell price needs, as it was when this plan was worked out
         self._spec = {"cls": self.cls_var.get(), "base": str(self.base_var.get()).split("  (")[0].strip(),
                       "ilvl": ilvl_, "wanted": sell, "need": need, "regex": v["pl_regex"].get(), "v": 2}
-        job = dict(pool=pool, ci=self._ci(), vi=vi, cn=cn, sets=sets, want=want, avoid=avoid, need=need, marks=marks, have_low=sorted(low), have_unread=sorted(marks["unread"]),
-                   floors={r: floors[r] for r in getattr(self, "_set_raws", []) if r in floors},
-                   have_tiers={g: t for g, t in (getattr(self, "have_tiers", None) or {}).items()
-                               if (g in have or g == frac_) and g not in low},
-                   have_crafted=[g for g in (getattr(self, "have_crafted", None) or []) if g in have],
-                   have=have, frac=(None if getattr(self, "_scratch", False) else
-                                    (self.frac_group if (self.frac_group in pool.by_group or str(self.frac_group).startswith("VEILED:")) else None)),
-                   kd=horti_k_dist(cn, self.base_cb.name()), mp=horti_max_affixes(cn, self.base_cb.name())[0],
-                   ms=horti_max_affixes(cn, self.base_cb.name())[1], base_name=self.base_cb.name(),
-                   fossil_price=pr["fossil"], reson_price={n: pr["reson"][n] for n in pr["reson"]},
-                   ess_price=pr["ess"], frac_price=pr["frac"], base=base,
-                   horti_unit={i: horti_chaos(v, c["cost"], 1) for i, c in enumerate(HORTI_CRAFTS)},
-                   infl=sorted(self._infl()),
-                   labels={g: label(pool.by_group[g]) + (f" [{HORTI_INFL[pool.entries[pool.by_group[g]][5]]}]"
-                                                         if pool.entries[pool.by_group[g]][5] else "")
-                           for g in want if g in pool.by_group},
-                   fix=(None if not v["pl_use_fix"].get() else
-                        {"miss": max(1, _ival(v["pl_fix_miss"], 1)), "max_ex": max(0, _ival(v["pl_fix_exa"], 2)),
-                         "max_ann": max(1, _ival(v["pl_fix_ann"], 6))}),
-                   annul_price=(_num(v["pl_ann_price"]) or pr.get("annul")),
-                   exalt_price=(_num(v["pl_exa_price"]) or pr.get("exalt")),
-                   infl_price=(_num(v["pl_inf_price"]) or (pr.get("infl_exalt") or {})),
-                   use={"fossil": bool(v["pl_use_fossil"].get()), "horti": bool(v["pl_use_horti"].get()),
-                        "essence": bool(v["pl_use_essence"].get()), "fracture": bool(v["pl_use_fracture"].get())})
+        job = plan_job(v, pr, pool, label, self._ci(), vi, cn, self.base_cb.name(), self._infl(), sets, want, avoid, need, marks, _num(v["pl_base_cost"]) or 0.0,
+                       have_low=sorted(low), have_unread=sorted(marks["unread"]),
+                       floors={r: floors[r] for r in getattr(self, "_set_raws", []) if r in floors},
+                       have_tiers={g: t for g, t in (getattr(self, "have_tiers", None) or {}).items() if (g in have or g == frac_) and g not in low},
+                       have_crafted=[g for g in (getattr(self, "have_crafted", None) or []) if g in have], have=have,
+                       **(own_item(str(self.item_box.get("1.0", "end"))) if have else {}),
+                       frac=frac_ if (frac_ in pool.by_group or str(frac_).startswith("VEILED:")) else None)
         self._prices = pr
         self._res = None
         self._steps = [0]
@@ -24293,29 +27254,35 @@ class PlannerTab(ttk.Frame):
         pr = self._prices
         lines = []
         item_lines = [(ln, "r") for ln in plan_weak_lines(job, lambda g: (job.get("labels") or {}).get(g) or g)] + \
-            base_note(job.get("base_name")) + influence_gap(job["ci"], job.get("infl") or ()) + list(getattr(self, "_part_lines", ()))
+            base_note(job.get("base_name")) + influence_gap(job["ci"], job.get("infl") or ()) + list(getattr(self, "_part_lines", ())) + \
+            ([] if job.get("done_for") else plan_infl_lines(job))
         if job["use"]["fracture"] and job.get("infl") and not job.get("frac"):
             item_lines.append(("Fracturing Orbs can't be used on influenced items, so there is no route with one.", "m"))
         lines += item_lines
+        if job.get("done_for"):
+            item_lines.append((f"Your item is {job['done_for']}, so no orb works on it: this plan needs another one.", "r"))
+            lines = list(item_lines)
         if getattr(self, "_scratch", False):
             lines.append(("Your item already has these stats, so this is how to craft a new copy of it from scratch "
                           "(starting from a fresh rare base, not from your item).", "m"))
             lines.append(("", ""))
         if not opts:
-            self.big.config(text="No method can make this")
-            self._put([("None of the methods can make that result with these stats and this item level. Try "
-                        "fewer stats, a lower 'Need at least', or a different base.", "h")] + item_lines)
+            self.big.config(text="No way found")
+            self._put([("None of the methods made that result in thousands of pretend crafts: with these stats and this item level it's "
+                        "impossible, or so rare that it isn't worth trying. Try fewer stats, a lower 'Need at least', or a different base.", "h")] + item_lines)
             return
         priced = [o for o in opts if o["exp"] is not None]
         best = priced[0] if priced else opts[0]
+        risky = bool(best.get("once")) and best["risk"] > best["p"]          # it spoils the item more often than it finishes it: not what to do
         verb = {"Fossil": "Use fossils. ", "Chaos Orbs": "Just use Chaos Orbs. ", "Horticrafting": "Use Horticrafting: ",
-                "Essence": "Use the essence: ", "Fracture route": "", "Influence Exalt": "Use the influence orb: "}[best["cat"]]
-        self.big.config(text=f"Your best bet: {verb}{best['title']}")
+                "Essence": "Use the essence: ", "Fracture route": "", "Influence Exalt": "Use the influence orb: ", "Your item": "Craft on your item with "}[best["cat"]]
+        self.big.config(text="No good way found" if risky else f"Your best bet: {verb}{best['title']}")
         if job.get("floors"):
             lines.append(("Aiming for: " + "; ".join(f'"{r}" {PCB.floor_label(k)}' for r, k in job["floors"].items())
                           + ". Better tiers count too.", "m"))
         self._best_exp = best["exp"]
         self._best_title = f"{best['cat']}: {best['title']}"
+        self._best_use = (self._plan_sig(), best)
         self._need = job.get("need")
         self._priced = dict(self._spec, cost=self._best_exp, how=self._best_title) if getattr(self, "_spec", None) else None
         try:
@@ -24330,6 +27297,10 @@ class PlannerTab(ttk.Frame):
             lines.append((f"About {self._money(best['exp'])} on average"
                           + (f", {best['p'] * 100:.3g}% per attempt (1 in {1 / best['p']:,.1f})" if best.get("p") else "")
                           + ".", "g"))
+        elif best.get("once"):
+            lines.append((f"{best['p'] * 100:.3g}% that {best['title'] if risky else 'it'} finishes your item (1 in {1 / best['p']:,.1f}).", "m" if risky else "g"))
+            if best["risk"] >= .005:
+                lines.append((f"{best['risk'] * 100:.0f} of 100 times it takes one of the stats you want away.", "r"))
         else:
             lines.append((f"{best['p'] * 100:.3g}% per attempt (1 in {1 / best['p']:,.1f}). No price was found for "
                           f"this method, so it is ranked by chance only.", "g"))
@@ -24337,7 +27308,8 @@ class PlannerTab(ttk.Frame):
             lines.append(("   " + x, ""))
         if best.get("ac") is not None:
             lines.append((f"   Each attempt costs {self._money(best['ac'])}"
-                          + (" including the orbs of the fix-up." if best.get("fix") and best["fix"].get("exp") else "."), ""))
+                          + (" including the orbs of the fix-up." if best.get("fix") and best["fix"].get("exp") else
+                             " including the item it's used on." if best.get("infl_ex") and job.get("base") else "."), ""))
         lines += self._fix_lines(best, True)
         if self.vars["pl_show_fast"].get():
             pf = plan_fastest(opts)
@@ -24362,7 +27334,7 @@ class PlannerTab(ttk.Frame):
                 "Chaos Orbs": "Open the Essence / Chaos tab and tick Chaos spam: your wanted stats are already there.",
                 "Fossil": ""}.get(best["cat"], "")
         lines.append(("", ""))
-        lines.append(("Do this, in order:", "h"))
+        lines.append(("If you try it anyway:" if risky else "Do this, in order:", "h"))
         hnames = {i: c["text"] + (f" ({c['model'][1]})" if c["model"] and c["model"][1] else "")
                   for i, c in enumerate(HORTI_CRAFTS)}
         hi = best.get("horti_i")
@@ -24382,8 +27354,9 @@ class PlannerTab(ttk.Frame):
             if o["cat"] in seen:
                 continue
             seen.add(o["cat"])
-            cost = self._money(o["exp"]) if o["exp"] is not None else "no price"
-            odds = f"{o['p'] * 100:.3g}% per attempt" if o.get("p") else "two-step route"
+            cost = self._money(o["exp"]) if o["exp"] is not None else "a miss can't be priced" if o.get("once") else "no price"
+            odds = (f"{o['p'] * 100:.3g}% per attempt" if o.get("p") else f"{100 - o['finish']['again'] * 100:.0f}% without starting over" if o.get("finish")
+                    else "two-step route")
             lines.append((f"{o['cat']}: {o['title']}", "g" if o is best else ""))
             lines.append((f"   {cost}, {odds}", ""))
             lines += self._fix_lines(o, False)
@@ -24392,7 +27365,7 @@ class PlannerTab(ttk.Frame):
         lines.append(("", ""))
         lines.append(("Runners up:", "h"))
         for o in opts[:10]:
-            cost = self._money(o["exp"]) if o["exp"] is not None else "no price"
+            cost = self._money(o["exp"]) if o["exp"] is not None else f"{o['p'] * 100:.3g}%" if o.get("once") else "no price"
             lines.append((f"  {cost}   {o['cat']}: {o['title']}", ""))
         if pr.get("errors"):
             lines.append(("", ""))
@@ -24661,6 +27634,11 @@ class CraftOddsWindow(tk.Toplevel):
             want = [r for r in rows if states.get(craft_row_key(r)) == "want"]
             fin = [r for r in want if craft_row_key(r) in fk]
             res = craft_calc(rows, alt_states, ntiers, mode, ilvl, sub, fin)
+            # Fast mode uses Alterations only when one stat is wanted: the numbers are for what a run does
+            quick = "s_alts" in res and "alts" in res and not SAFE and bool(ed.app.vars["fast_alt"].get()) and ed.app.vars["c_mode"].get() != "inventory" and (
+                mode != "all" or len(want) - len(fin) < 2)
+            if quick:
+                res = {k: v for k, v in res.items() if not k.startswith("s_")}
         except Exception as e:
             self.big.config(text="")
             self.note.config(text=f"Could not work this out: {e}")
@@ -24723,6 +27701,8 @@ class CraftOddsWindow(tk.Toplevel):
                          + ("can't have modifiers." if ed.cls == "Amulets" else "takes only prefixes or only suffixes."))
         if mode == "all" and len(want) > 1:
             notes.append("AND needs one prefix and one suffix on the same item, which is why it is much rarer.")
+        if quick:
+            notes.append("Fast mode is ticked: with one wanted stat it uses Alterations only, so Smart augment isn't in these numbers.")
         self.note.config(text=" ".join(notes), foreground=MUTED)
 
 
@@ -29913,7 +32893,8 @@ if SAFE:
             if _n in _cls.__dict__:
                 setattr(_cls, _n, _refuse)
     learn_icon = find_icons = _refuse
-    HomeTab.TILES = tuple((page_name(n), HomeTab.SAFE_TEXTS.get(n, d)) for n, d in HomeTab.TILES if page_name(n))
+    HomeTab.TILES = (*((page_name(n), HomeTab.SAFE_TEXTS.get(n, d)) for n, d in HomeTab.TILES if page_name(n)),
+                     ("Settings", "Pop-ups, linked pages, profiles"))         # it fills the last row here
 
 
 if __name__ == "__main__":

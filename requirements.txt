@@ -2,4 +2,5 @@ pyautogui
 pyperclip
 pynput
 pillow
+lupa
 pyinstaller

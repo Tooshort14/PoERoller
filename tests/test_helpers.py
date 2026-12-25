@@ -114,7 +114,7 @@ own.item(RING)
 own.judge(RING, True)                                     # matched before any orb was used: not a result of this run
 for hit in (False, True, False):
     rolled_("Orb of Alteration", hit)
-rolled_("Orb of Alteration", False, changed=False)        # the same item again, and the next orb works: a roll can come twice (1 in 11 on a Blessed Orb)
+rolled_("Orb of Alteration", False, changed=False)        # the same item again, and the next orb works: a click that missed, no Alteration was used
 rolled_("Orb of Alteration", False)
 for _ in range(4):
     rolled_("Orb of Alteration", False, changed=False)    # nothing changes any more: no orbs or lifeforce left, so these were no tries
@@ -126,17 +126,39 @@ own.item(RING.replace("84", "60"))
 rolled_("Chaos Orb", False)
 rolled_("Chaos Orb", False, changed=False)                # the last one of these did nothing, then another orb is used
 rolled_("Orb of Alteration", True)
+own.item(RING)
+for hit, changed in ((False, True), (False, False), (True, True)):
+    rolled_("Blessed Orb", hit, changed)                  # here the same roll can come twice (1 in 11): it counts
 rows_ = [(r["with"], m.results_item(r["item"]), r["tries"], r["hits"]) for r in own.rows if r["tries"]]
-check(rows_ == [("Orb of Alteration", item_, 5, 1), ("Chaos Orb", "Coral Ring, item level 60", 1, 0),
-                ("Orb of Alteration", "Coral Ring, item level 60", 1, 1)], f"own results: tries and hits per orb and item ({rows_})")
+check(rows_ == [("Orb of Alteration", item_, 4, 1), ("Chaos Orb", "Coral Ring, item level 60", 1, 0),
+                ("Orb of Alteration", "Coral Ring, item level 60", 1, 1), ("Blessed Orb", item_, 3, 1)], f"own results: tries and hits per orb and item ({rows_})")
+# a pause starts a new row, because the item can be another one: the run still uses smart Augmentations (numbers review 2026-12-25: the luck card then
+# said "average 64" for a target that takes 32)
+smart_, sv_own = {"sides": {"x": ("P",)}, "pair": True, "open": True}, own
+own = m.OwnRuns(Slot_)
+own.item(RING)
+own.smart = smart_
+own.tried("Orb of Alteration")
+Slot_.waits += 1                                    # paused right after the first orb
+own.judge(RING + "two", False)
+rolled_("Orb of Alteration", True)
+own.item(RING.replace("84", "60"))                  # the next item
+rolled_("Orb of Alteration", False)
+check([(r["tries"], r.get("smart")) for r in own.done()] == [(1, smart_), (1, smart_)], f"own results: every row knows about smart Augmentations ({own.done()})")
+own = sv_own
 lines_ = m.results_note("essence", '"life"|at least 1', own.rows + [dict(own.rows[0])], "orb", "the fix-up")
-check(len(lines_) == 3 and lines_[0].startswith(f"Your own results for this target with Orb of Alteration and the fix-up on {item_}: 2 in 10 orbs")
+check(len(lines_) == 4 and lines_[0].startswith(f"Your own results for this target with Orb of Alteration and the fix-up on {item_}: 2 in 8 orbs")
       and lines_[1] == "Your own results for this target with Chaos Orb and the fix-up on Coral Ring, item level 60: none in 1 orb so far.", f"own results: one line each ({lines_})")
 check(m.results_get("essence", '"life"|at least 1') == (0, 0) and m.results_get("essence", '"life"|at least 1', f"with Chaos Orb and the fix-up on Coral Ring, item level 60") == (1, 0),
       "own results: filed under the orb and the item")
 check(m.results_note("alt", "x", [{"with": "", "item": "", "tries": 2, "hits": 0}], "Alteration") == ["Your own results for this target: none in 2 Alterations so far."],
       "own results: nothing known about the orb and the item")
 check(m.results_note("alt", "x", [], "Alteration") == [], "own results: nothing tried, no line")
+check(m.results_open("alt", "x") == (2, 1), "tries since the last hit: the run before")
+m.results_add("alt", "x", 7, 0), m.results_add("alt", "x", 3, 0, "with another orb"), m.results_add("alt", "y", 3, 0)
+check(m.results_open("alt", "x") == (9, 2), f"... with this target, orb and item only ({m.results_open('alt', 'x')})")
+m.results_add("alt", "x", 4, 1)
+check(m.results_open("alt", "x") == (0, 0) and m.results_get("alt", "x") == (13, 1), "after a hit they start anew")
 # a regex that the item regex editor made before 2026-12-23: a piece can be in other modifiers too, and the regex is saved
 boots_ = m.craft_data()[0]["Boots"]
 speed_ = m.craft_regex(boots_, {m.craft_row_key(next(r for r in boots_ if r[4] == "MovementVelocity")): "want"}, 1)[0]

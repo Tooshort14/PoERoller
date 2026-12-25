@@ -198,7 +198,7 @@ st2 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "p": 0.08, "exp": 1
 check("steps: essence plan", 1.0 if len(st2) == 2 and "Deafening Essence of Zeal" in st2[0] and "Cast Speed" in st2[0] and "Ctrl+Alt+C" in st2[1] else 0.0, 1.0, 0)
 st3 = m.plan_next_steps({"cat": "Essence", "title": "Use X", "p": 0.08, "exp": 12.0, "essence": "E", "mod": "M", "extra": []}, "", mn, None, "Shaper and Elder")
 check("steps: influence note first", 1.0 if len(st3) == 3 and st3[0].startswith("Your item is Shaper and Elder influenced") else 0.0, 1.0, 0)
-st4 = m.plan_next_steps({"cat": "Influence Exalt", "title": "T", "p": 0.2, "exp": 100.0, "infl_ex": "Hunter", "extra": []}, "", mn)
+st4 = m.plan_next_steps({"cat": "Influence Exalt", "title": "T", "p": 0.2, "exp": 100.0, "infl_ex": "Hunter", "tries": 5.0, "extra": []}, "", mn)
 check("steps: influence exalt named", 1.0 if "Hunter's Exalted Orb" in st4[0] and "5 tries" in st4[0] else 0.0, 1.0, 0)
 # --- Craft planner tier floors (T1 only, T3 or better...)
 raws = []
