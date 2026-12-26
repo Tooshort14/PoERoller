@@ -196,6 +196,16 @@ for SCALE[0] in SCALES:
         check(len(lib.tree.get_children()) > 14 and not unseen, ("Search regex: every search is in sight", unseen))
         lib._copy()
         check("Pick a search" in str(lib.note.cget("text")), ("Search regex: Copy without a pick says what to do", lib.note.cget("text")))
+        press = next(w for w in all_of(lib) if w.winfo_class() == "TButton" and str(w.cget("text")) == "Copy")
+        check(max(press.winfo_rooty(), lib.note.winfo_rooty()) < lib.tree.winfo_rooty(), "Search regex: the buttons and their answer stay in sight above the long list")
+        had, app.presets = app.presets, [(f"map {i}", f"regex {i}") for i in range(30)]
+        lib.fill()
+        wait(app, 300)
+        unseen = [lib.tree.set(i, "name") for i in lib.tree.get_children() if not lib.tree.bbox(i)]
+        check(len(lib.tree.get_children()) > 45 and not unseen, ("Search regex: with many saved searches, too", unseen))
+        app.presets = had
+        lib.fill()
+        wait(app, 200)
         # two monitors, the program on the right one: a tip opens beside its button there. Tk only knows the main monitor, so it jumped over to that one
         if sw >= 2600:
             half, real_mon = sw // 2, m._monitor
@@ -232,6 +242,14 @@ for SCALE[0] in SCALES:
                 check(mine[0] <= left and right <= mine[1], ("a window of a window opens there too", at, (left, right), mine))
                 t.destroy()
                 wait(app, 100)
+                small = m.CompactView(app)
+                wait(app, 300)
+                left, right = small.winfo_rootx(), small.winfo_rootx() + small.winfo_width()
+                check(mine[0] <= left and right <= mine[1], ("the compact view opens there, too", at, (left, right), mine))
+                small.destroy()
+                wait(app, 200)
+                app.deiconify()
+                wait(app, 200)
             app.geometry(was)
             wait(app, 300)
             m._monitor = real_mon

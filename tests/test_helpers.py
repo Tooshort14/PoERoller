@@ -395,4 +395,14 @@ for i in (0, 2, 4):                          # not there: nothing, never another
     check(m.find_icons("c_alt_x", "stash") == [], f"Find for an orb that isn't there: {m.find_icons('c_alt_x', 'stash')}")
 check(each_ < 4, f"Find takes {each_:.1f} s")
 m._icon_file, m._game_rect = sv_icon, sv_rect
+# "Lifeforce you have": a swap's lifeforce is for each one in the stack, so the note counts items, not crafts ("a stack of 10 is 0 crafts")
+swap_, one_ = next(c for c in m.HORTI_CRAFTS if c.get("each")), next(c for c in m.HORTI_CRAFTS if not c.get("each"))
+for craft_, n_, says_ in ((swap_, 100, "Enough lifeforce for 100 items: 10 swaps of a stack of 10. The run stops before it runs out."),
+                          (swap_, 12, "Enough lifeforce for 12 items: 1 swap of a stack of 10. The run stops before it runs out."),
+                          (swap_, 3, "Enough lifeforce for 3 items. The run stops before it runs out."),
+                          (swap_, 1, "Enough lifeforce for 1 item. The run stops before it runs out."),
+                          (one_, 3, "Enough lifeforce for 3 crafts; the run stops there."),
+                          (one_, 1, "Enough lifeforce for 1 craft; the run stops there."),
+                          (swap_, 0, "Not enough lifeforce for even one craft."), (one_, None, "")):
+    check(m.have_text(craft_, n_) == says_, f"lifeforce note for {n_}: {m.have_text(craft_, n_)!r}")
 print("ALL PASSED")

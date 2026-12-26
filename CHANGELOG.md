@@ -16,7 +16,7 @@ Fixed:
 - Map chaos: when you count open prefixes or suffixes and the copies don't name the modifiers, the run stops at the first map that fits your regex. It couldn't count, and rolled over it. An unidentified map is skipped then.
 - When another program keeps Ctrl+Alt+C from the game, the price check, the Stash tools and a map run that counts prefixes and suffixes read with Ctrl+C, as the other pages do.
 - Stash tools: when nothing in a tab could be read, it says so. It said "Done", with 0 items.
-- Search regex: the list shows all searches. The last ones were out of sight, and nothing said so. "Copy" without a pick says what to do.
+- Search regex: the list shows all searches, and the buttons are above it. The last ones were out of sight, and nothing said so. "Copy" without a pick says what to do.
 - Two monitors: tips and the windows of the app open on the monitor where the app is, not on the main one.
 - When the trade site asks for a long pause, the message says how long. It said "try again in a minute" when it was 10 minutes.
 - Craft planner: it says what a Chaos Orb does to a side that is locked at the bench, and that a small lock picks at random which modifiers it keeps when that side has more than it covers.

@@ -177,7 +177,7 @@ NEWS_KEY = "whats_new_seen_safe" if SAFE else "whats_new_seen"      # each versi
 WHATS_NEW = [
     ("Fixed in 1.6.1", [
         "Horticrafting: 8 of the 12 element swaps and the divination card gamble named the wrong lifeforce, and a swap of a whole stack was counted "
-        "as if there was one in it. The page shows the right costs now.",
+        "as if there was one in it. The page shows the right costs now, and a run stops before a craft that would pass your budget.",
         "Damage check: it goes by your own resistance cap (it always took 75%), and says what comes out of your off hand for a new weapon.",
         "Item regex editor: with \"Shorten names\", six stats on Shaper's and Elder's rune daggers, sceptres, wands and rings could stop on the "
         "wrong item. Make those regexes again.",
@@ -6873,8 +6873,8 @@ def _build_horti_crafts():
             ("Transform a Support Gem to a random Support Gem of the same colour", {"V": 500, "R": 1}))      # in poedb's list; the empty station didn't show it (3.30.0f, 2026-12-25)
     for tx, c_ in misc:
         L.append(_hc("Change stacks, cards, gems and maps", tx, c_, None,
-                     "No odds: the possible results and their chances are not published. "
-                     "The Start loop still repeats it until the item text matches.", tx.startswith(("Change a stack of", "Change Fragments of"))))
+                     "No odds: the possible results and their chances are not published."
+                     + ("" if SAFE else " The Start loop still repeats it until the item text matches."), tx.startswith(("Change a stack of", "Change Fragments of"))))
     return L
 
 
@@ -6992,6 +6992,18 @@ def horti_cost_text(cost, times=1):
 def craft_cost_text(c):
     """'300 Wild, 300 Primal', '30 Primal for each one in the stack'."""
     return horti_cost_text(c["cost"]) + (" for each one in the stack" if c.get("each") else "")
+
+
+def have_text(craft, n):
+    """What the lifeforce that was typed in is enough for. n: crafts, or items in a stack for a swap that costs for each one."""
+    if n is None:
+        return ""
+    if not n:
+        return "Not enough lifeforce for even one craft."
+    if craft.get("each"):
+        return (f"Enough lifeforce for {n:,} item{'s' if n != 1 else ''}" + (f": {n // 10:,} swap{'s' if n > 19 else ''} of a stack of 10" if n > 9 else "")
+                + ". The run stops before it runs out.")
+    return f"Enough lifeforce for {n:,} craft{'s' if n != 1 else ''}; the run stops there."
 
 
 def horti_have(cost, vars_):
@@ -7737,9 +7749,7 @@ class HortiTab(ttk.Frame):
         try:
             c = HORTI_CRAFTS[max(0, min(self.craft_cb.current(), len(HORTI_CRAFTS) - 1))]
             n = horti_affordable(c["cost"], self.vars)
-            self.have_note.config(text="" if n is None else "Not enough lifeforce for even one craft." if not n else
-                                  f"Enough lifeforce to change {n:,} in all: a stack of 10 is {plural(n // 10, 'craft')}. The run stops when it's used up." if c.get("each") else
-                                  f"Enough lifeforce for {n:,} craft{'s' if n != 1 else ''}; the run stops there.")
+            self.have_note.config(text=have_text(c, n))
         except (tk.TclError, AttributeError):
             pass
 
@@ -10794,8 +10804,9 @@ class CompactView(tk.Toplevel):
         self.b_stop = ttk.Button(ctl, text=hk_text("stop"), style="Stop.TButton", command=app.stop)
         self.b_stop.pack(side="left", fill="x", expand=True)
         ttk.Button(pad, text="Show the full window", command=self._full).pack(fill="x", pady=(8, 0))
-        sw = self.winfo_screenwidth()
-        self.geometry(f"+{max(sw - round(420 * ui_scale(self)), 0)}+60")
+        left, top, right, _low = (monitor_at(app, app.winfo_rootx() + app.winfo_width() // 2, app.winfo_rooty() + app.winfo_height() // 2)
+                                  if app.winfo_viewable() else (0, 0, self.winfo_screenwidth(), 0))
+        self.geometry(f"+{max(right - round(420 * ui_scale(self)), left)}+{top + 60}")
         self.protocol("WM_DELETE_WINDOW", self._close)
         self._job = None
         self._tick()
@@ -23391,11 +23402,11 @@ class LibraryTab(ttk.Frame):
         for c, t, w in (("group", "Kind", 110), ("name", "Search", 330), ("rx", "Regex", 420)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=round(w * ui_scale(self)), anchor="w")
-        self.tree.grid(row=1, column=0, sticky="ew")
+        self.tree.grid(row=3, column=0, sticky="ew")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._sel())
         self.tree.bind("<Double-1>", lambda e: self._copy())
-        bar = tk.Frame(f1, bg=CARD)
-        bar.grid(row=2, column=0, sticky="w", pady=(10, 0))
+        bar = tk.Frame(f1, bg=CARD)                                    # above the list: below it, a small window hid the buttons and what they say
+        bar.grid(row=1, column=0, sticky="w")
         ttk.Button(bar, text="Copy", style="Accent.TButton", command=self._copy).pack(side="left")
         ttk.Button(bar, text="Refresh my saved regexes", command=self.fill).pack(side="left", padx=(8, 0))
         self.key_lbl = tk.Label(bar, text="", bg=FIELD, fg=ACCENT, width=8, pady=3, font=("Segoe UI Semibold", 10))
@@ -23404,7 +23415,7 @@ class LibraryTab(ttk.Frame):
             self.key_lbl.pack(side="left")
             ttk.Button(bar, text="Set key", command=lambda: app.xhk_capture("regex", self.refresh)).pack(side="left", padx=(6, 0))
         self.note = ttk.Label(f1, text="", style="Muted.TLabel")
-        self.note.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.note.grid(row=2, column=0, sticky="w", pady=(6, 8))
         self.items = []
         self.fill()
         self.refresh()
@@ -23415,7 +23426,7 @@ class LibraryTab(ttk.Frame):
         self.items = own + list(REGEX_LIBRARY)
         for i, (g, n, rx) in enumerate(self.items):
             self.tree.insert("", "end", iid=str(i), values=(g, n, rx.replace("\n", " ")))
-        self.tree.config(height=min(len(self.items), 40))              # all of them: nothing showed that there were more
+        self.tree.config(height=len(self.items))                       # all of them: nothing showed that there were more
 
     def refresh(self, note=None):
         self.key_lbl.config(text=hk_show(self.app.xhk.get("regex", "")) or "-")

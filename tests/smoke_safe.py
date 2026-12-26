@@ -341,5 +341,7 @@ check(m.APP_VERSION in m.WHATS_NEW[0][0], f"What's new starts with this version 
 full_seen = a.whats_new_seen
 a.show_whats_new()
 check(a.whats_new_seen == m.WHATS_NEW_ID and json.load(open(m.CONFIG_FILE, encoding="utf-8")).get("whats_new_seen") == "2026-12-20", "seen here, the full version still shows its own")
+run_words = [c["text"] for c in m.HORTI_CRAFTS if "Start" in (c["note"] or "")]
+check(not run_words, f"the station crafts' notes don't speak of a run in Safe: {run_words[:2]}")
 print(f"{ok} checks passed")
 os._exit(0)
