@@ -107,6 +107,8 @@ def facts(safe):
         (True, "It never reads the game's memory and never changes the game's files."),
         (True, "It has no login. It never asks for a password, a login cookie or your email."),
         (True, "It sends nobody your settings, logs or files. They stay on this PC, unless you post a bug report yourself."),
+        (True, "It reads the game's log file, for the Map tracker, and your loot filter when you press \"Save filter...\" in the Craft planner. It asks "
+               "you where to save the copy, and puts nothing into the game's folder by itself. Yours isn't changed.") if safe else
         (True, "It reads the game's log file, for the Map tracker. When you press \"Write filter\" in the Craft planner, it reads your loot filter "
                "and writes a new one into the game's filter folder. Yours isn't changed."),
         (True, "The damage check runs Path of Building's own engine on this PC. Your build and your items aren't sent anywhere for it."),

@@ -191,9 +191,11 @@ for safe in (True, False):
     text = " ".join(t for _good, t in facts)
     if safe:
         check("0 clicks" in text and "0 keys" in text and all(g for g, _t in facts), facts)
+        check("asks you where to save" in text and "nothing into the game's folder" in text and "Write filter" not in text, ("the loot filter: only where the player says", text))
     else:
         check("clicks" in facts[0][1] and facts[0][0] is False and "own risk" in facts[0][1], ("the full version says it first", facts[0]))
         check(not re.search(r"\b\d[\d,]* (clicks|keys)", text), ("the full version shows no count", text))
+        check('"Write filter"' in text and "into the game's filter folder" in text, ("the loot filter goes into the game's folder", text))
     check("memory" in text and "password" in text, text)
     check("Path of Building" in text and "sent" in text.split("Path of Building")[1], "the damage check stays on this PC")
 print(ok, "checks passed")

@@ -27037,7 +27037,7 @@ class PlannerTab(ttk.Frame):
             helper_card(app, root, "plan").grid(row=9, column=0, sticky="ew", pady=(12, 0))
         ttk.Label(f6, style="Muted.TLabel", wraplength=grown(760), justify="left",
                   text="Makes a copy of your loot filter that shows the base you're crafting on in big text with a gold border, a sound and "
-                       "a star on the minimap.").grid(row=1, column=0, sticky="w")
+                       "a star on the minimap." + (" You choose where to save it." if SAFE else "")).grid(row=1, column=0, sticky="w")
         fr = ttk.Frame(f6, style="Card.TFrame")
         fr.grid(row=2, column=0, sticky="w", pady=(8, 0))
         ttk.Label(fr, text="Your filter").pack(side="left")
@@ -27048,8 +27048,9 @@ class PlannerTab(ttk.Frame):
         Tooltip(self.fl_box, "The filter files in the game's folder (Documents, My Games, Path of Exile), and the filters you follow on the website: "
                              "each is listed once you have picked it in the game (Options, Game, Item Filter). "
                              "Yours is never changed: the copy is \"<name> + RollsOfExile1\".")
-        tipped(fr, ttk.Button, "Writes the copy with the base and item level above. Press it again after you picked another base.",
-               text="Write filter", style="Accent.TButton", command=self.write_filter).pack(side="left", padx=(10, 0))
+        tipped(fr, ttk.Button, "Asks where to save the copy, made with the base and item level above. Press it again after you picked another base." if SAFE else
+               "Writes the copy with the base and item level above. Press it again after you picked another base.",
+               text="Save filter..." if SAFE else "Write filter", style="Accent.TButton", command=self.write_filter).pack(side="left", padx=(10, 0))
         self.fl_note = ttk.Label(f6, text="", style="Muted.TLabel", wraplength=grown(760), justify="left")
         self.fl_note.grid(row=3, column=0, sticky="w", pady=(6, 0))
         self._load_class(keep_base=True)
@@ -27147,13 +27148,26 @@ class PlannerTab(ttk.Frame):
             self.fl_note.config(text="Pick your filter first.", foreground=RED)
             return
         base, ilvl = self.base_cb.name(), max(1, min(100, _ival(self.vars["pl_ilvl"], 84)))
+        what, there = ("" if mine == self.NO_FILTER else mine, base, ilvl, () if base in EVERY_INFLUENCE else self._infl()), True
         try:
-            path = FL.write("" if mine == self.NO_FILTER else mine, base, ilvl, () if base in EVERY_INFLUENCE else self._infl())
+            if SAFE:                          # nothing goes into the game's folder unless the player picks that folder himself
+                name, data = FL.make(*what)
+                path = filedialog.asksaveasfilename(parent=self.winfo_toplevel(), title="Where to save the filter", initialfile=name, defaultextension=".filter",
+                                                    filetypes=[("Item filter", "*.filter")])
+                if not path:
+                    return
+                FL.save(path, data)
+                home = FL.filter_folder()
+                there = bool(home) and os.path.normcase(os.path.realpath(os.path.dirname(path))) == os.path.normcase(os.path.realpath(home))
+            else:
+                path = FL.write(*what)
         except Exception as e:
             self.fl_note.config(text=f"Couldn't write the filter: {e}.", foreground=RED)
             return
-        self.fl_note.config(text=f"Wrote \"{os.path.basename(path)[:-7]}\": {base}, item level {ilvl} or more. Pick it in the game's options under "
-                                 "Item Filter. If it's picked already, press the reload button there."
+        self.fl_note.config(text=f"Wrote \"{os.path.splitext(os.path.basename(path))[0]}\": {base}, item level {ilvl} or more. "
+                                 + ("Pick it in the game's options under Item Filter. If it's picked already, press the reload button there." if there else
+                                    "The game looks for filters in Documents, My Games, Path of Exile: put the file there, then pick it in the game's options under "
+                                    "Item Filter. If it's picked already, press the reload button there.")
                                  + (" The game updates the filter you follow, but not this copy: write it again after an update."
                                     if mine in FL.followed(FL.filter_folder()) else ""), foreground=GREEN)
 

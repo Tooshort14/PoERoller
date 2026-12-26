@@ -1,6 +1,7 @@
 """
 Loot filter add-on (no window): a copy of the player's own item filter that shows the base he crafts on first. His filter is never
-changed: the copy is "<name> + RollsOfExile1.filter" in the game's folder, picked in the game's options under Item Filter.
+changed: the copy is "<name> + RollsOfExile1.filter", picked in the game's options under Item Filter. The full version puts it into the
+game's folder; the Safe version saves it where the player says, and puts nothing into that folder by itself (owner, 2026-12-25).
 
 Rules of the blocks: https://www.pathofexile.com/item-filter/about (read 2026-12-24). The first block that fits an item decides, so ours is on top.
 """
@@ -89,17 +90,22 @@ def without_ours(data):
     return data[:a] + (data[b + len(END):].lstrip(b"\r\n") if b >= 0 else b"")
 
 
-def write(base_filter, base, ilvl, influences=(), folder=None):
-    """Writes "<name of base_filter> + RollsOfExile1.filter" (base_filter: one of list_filters(); "": a filter with only our block). Returns its path. The
-    player's text goes in byte for byte, whatever letters are in it. Raises when a file of that name isn't one of ours."""
-    folder = folder or filter_folder()
+def the_folder():
+    folder = filter_folder()
     if not folder:
         raise OSError("the game's folder My Games\\Path of Exile wasn't found in your documents")
+    return folder
+
+
+def make(base_filter, base, ilvl, influences=(), folder=None):
+    """(file name, content) of the copy: "<name of base_filter> + RollsOfExile1.filter" (base_filter: one of list_filters(); "": a filter with only our
+    block). The player's text goes in byte for byte, whatever letters are in it. Nothing is written."""
     mine = block(base, ilvl, influences)
     if not mine:
         raise ValueError("no base")
     original, name = b"", base_filter
     if base_filter:
+        folder = folder or the_folder()
         file = next((f for f in os.listdir(folder) if f.lower() == (base_filter + ".filter").lower()), None)
         theirs = None if file else followed(folder).get(base_filter)
         name, path = theirs or (base_filter, os.path.join(folder, file or base_filter + ".filter"))
@@ -109,13 +115,24 @@ def write(base_filter, base, ilvl, influences=(), folder=None):
         if original[:2] in (b"\xff\xfe", b"\xfe\xff"):
             original = original.decode("utf-16").encode("utf-8")
         original = without_ours(original[3:] if original.startswith(b"\xef\xbb\xbf") else original)
-    path = os.path.join(folder, (name + SUFFIX if name else ALONE) + ".filter")
+    return (name + SUFFIX if name else ALONE) + ".filter", mine.encode("utf-8") + b"\n" + original
+
+
+def save(path, data):
+    """Writes the copy. Raises when there is a file already that isn't one of ours, such as the player's own filter."""
     if os.path.exists(path):
         with open(path, "rb") as f:
             if MARK.encode() not in f.read():
                 raise OSError(f"there is a file {os.path.basename(path)} already that this app didn't make")
     tmp = path + ".tmp"
     with open(tmp, "wb") as f:
-        f.write(mine.encode("utf-8") + b"\n" + original)
+        f.write(data)
     os.replace(tmp, path)
     return path
+
+
+def write(base_filter, base, ilvl, influences=(), folder=None):
+    """make() and save() into the game's folder. Returns the path."""
+    folder = folder or the_folder()
+    name, data = make(base_filter, base, ilvl, influences, folder)
+    return save(os.path.join(folder, name), data)

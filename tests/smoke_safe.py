@@ -294,6 +294,38 @@ for name, copy in (("Alteration odds", a.safe_craft._copy), ("Search regex", a.l
     a.vars["c_regex"].set(rx_real)
     check(copied == [NEW_RX], f"{name}: copied for the game: {copied}")
 
+# ----- the loot filter: the full version puts the copy into the game's folder. This one asks where to save it and puts nothing there by itself: Grinding Gear
+# Games is against programs that touch the game's files (owner, 2026-12-25)
+import tempfile
+game_, other_, pl, said_, asked_, to_ = tempfile.mkdtemp(), tempfile.mkdtemp(), a.planner, {}, [], [""]
+sv_folder, m.FL.filter_folder = m.FL.filter_folder, lambda: game_
+open(os.path.join(game_, "Mine.filter"), "w").write("Hide\n")
+pl.fl_note.config = lambda **k: said_.update(k)
+m.filedialog.asksaveasfilename = lambda **k: asked_.append(k) or to_[0]
+check(any(t_ == "Save filter..." for t_, _c in BUTTONS) and not any(t_ == "Write filter" for t_, _c in BUTTONS), "its button says that it saves a file")
+pl.fl_var.set(""), pl.write_filter()
+check(not asked_ and said_["foreground"] == m.RED, "none picked yet: it says so, and asks nothing")
+pl.cls_var.set("Rings"), pl._class_changed(), pl.base_cb.choose("Opal Ring"), pl._base_picked(), a.vars["pl_ilvl"].set(83)
+said_.clear(), pl.fl_var.set("Mine"), pl.write_filter()
+check(len(asked_) == 1 and asked_[0]["initialfile"] == "Mine + RollsOfExile1.filter" and "initialdir" not in asked_[0] and os.listdir(game_) == ["Mine.filter"] and not said_,
+      f"it asks where, and saves nothing when he cancels ({asked_}, {os.listdir(game_)}, {said_})")
+to_[0] = os.path.join(other_, "Mine + RollsOfExile1.filter")
+pl.write_filter()
+made_ = open(to_[0], encoding="utf-8").read()
+check('"Opal Ring"' in made_ and "ItemLevel >= 83" in made_ and made_.endswith("Hide\n") and os.listdir(game_) == ["Mine.filter"], f"saved where he says, and nothing in the game's folder ({os.listdir(game_)})")
+check(said_["foreground"] == m.GREEN and "My Games" in said_["text"] and "Item Filter" in said_["text"], f"... and it says where the game looks for it ({said_})")
+to_[0] = os.path.join(game_, "Craft.filter")
+pl.write_filter()
+check(sorted(os.listdir(game_)) == ["Craft.filter", "Mine.filter"] and "My Games" not in said_["text"] and '"Craft"' in said_["text"], f"the game's folder, when he picks it himself ({said_})")
+to_[0] = os.path.join(game_, "Mine.filter")
+pl.write_filter()
+check(said_["foreground"] == m.RED and open(to_[0]).read() == "Hide\n", f"his own filter is never written over, not even when he picks it ({said_})")
+m.FL.filter_folder, to_[0] = lambda: None, os.path.join(other_, "alone.filter")
+pl.fl_var.set(pl.NO_FILTER), pl.write_filter()
+check(open(to_[0], encoding="utf-8").read().startswith(m.FL.MARK) and said_["foreground"] == m.GREEN, "a PC without the game's folder: only his base")
+m.FL.filter_folder = sv_folder
+m.filedialog.asksaveasfilename = lambda *a_, **k: ""
+
 # ----- updates: only its own file
 import io
 for names, want in ((("MapChaosRoller.exe", "RollsOfExile1.exe", "RollsOfExile1.exe.sha256"), None),
