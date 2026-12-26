@@ -42,6 +42,17 @@ lines = [json.dumps({"event": "open"}),
          json.dumps({"event": "message", "time": 102, "message": " status "}),
          "not json"]
 check(m.ntfy_commands(lines, 60) == [(100, "stop"), (102, "status")], f"commands {m.ntfy_commands(lines, 60)}")
+# what the station takes (poedb.tw/us/Horticrafting and the PoE wiki's list of Harvest crafts, both read 2026-12-25, 3.30): a swap costs 300 of the lifeforce of
+# each of its two elements. Here Cold is Primal and Lightning is Vivid, the other way round than for a reforge: the app had 8 of the 12 wrong
+swap_ = {"Fire": "W", "Cold": "P", "Lightning": "V"}
+for c_ in m.HORTI_CRAFTS:
+    hit_ = re.fullmatch(r"Change a modifier that grants (\w+) (Resistance|Damage) into a similar-tier modifier that grants (\w+) \2", c_["text"])
+    if hit_:
+        want_ = dict({swap_[hit_[1]]: 300, swap_[hit_[3]]: 300}, **({"R": 1} if hit_[2] == "Damage" else {}))
+        check(c_["cost"] == want_, f"{c_['text']}: {c_['cost']}, not {want_}")
+check(sum("similar-tier" in c_["text"] for c_ in m.HORTI_CRAFTS) == 12, "all twelve swaps")
+check(next(c_["cost"] for c_ in m.HORTI_CRAFTS if c_["text"].startswith("Sacrifice up to half a stack of Divination Cards")) == {"W": 1000, "V": 1000, "P": 1000}, "the divination card gamble takes 1,000 of each")
+check([next(c_["cost"] for c_ in m.HORTI_CRAFTS if c_["model"] == ("reforge", t_)) for t_ in ("fire", "cold", "lightning")] == [{"W": 50}, {"V": 50}, {"P": 50}], "a reforge takes the other two")
 # the regex library entries must compile and match what they say
 samples = {"Any 3 linked sockets": "Sockets: R-G-B B", "Any 4 linked sockets": "Sockets: R-R-G-B",
            "Red, green and blue linked (chromatic recipe)": "Sockets: B-R-G", "Movement speed": "30% increased Movement Speed",
@@ -217,7 +228,8 @@ for cls_, en_ in [(c, "") for c in ("Boots", "Rings", "Wands", "Jewels", "Body A
         old_ = m.craft_regex(rows_, key_, 2)[0]
         m.craft_weights()["n"] = sv_w
         find_ = m.parse_terms(old_, lambda t: t)[0][0].rx if old_ else None
-        bad_ = [n for n in more_ if find_ and find_.search(n) and n not in {m.craft_term_of(t).lower() for t in m.craft_ts(r, 2)}]
+        bad_ = [n for n in more_ if find_ and find_.search(n) and n not in {m.craft_term_of(t).lower() for t in m.craft_ts(r, 2)}
+                and not (r[4] == "MinionGrantsConvocation" and "convocation" in n)]          # the sheet's "Grants Convocation lvl 1" is the game's "Grants Level 1 Convocation"
         stale_ += bool(bad_)
         if bool(bad_) != bool(m.craft_loose(old_, cls_)):
             missed_.append((cls_, old_, bad_[:2], m.craft_loose(old_, cls_)))

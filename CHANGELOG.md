@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.6.1
+
+Fixed:
+
+- **Horticrafting: the lifeforce of the element swaps.** Eight of the twelve (fire to cold resistance, for example) named the wrong kind: in a swap Cold is Primal and Lightning is Vivid, the other way round than in a reforge. The divination card gamble takes 1,000 of all three kinds; the app counted Wild only. "Cost per craft", "Lifeforce used" and how many crafts you can afford were wrong there.
+- **Horticrafting: swapping a stack** (essences, fossils, oils, catalysts, Delirium Orbs, fragments and others) takes its lifeforce for each one in the stack. The app counted it once, so with 9 essences and 3,000 lifeforce it said 100 swaps instead of 11. "Lifeforce used", your limits and the budget go by the stack now, and the run stops before a swap that your lifeforce doesn't cover.
+- Horticrafting: a run stops before a craft that would pass your budget. With a budget of 600 chaos and crafts at 500 it made two.
+- **Damage check: your own resistance cap.** It always took 75% for the maximum. With a cap of 80% it said nothing when an item left you at 76%, and at 74% it said "1% under the cap" instead of 6%. It also says when the cap itself gets lower.
+- Damage check: when a weapon can't go with what is in your off hand, it says what comes off. With a bow the shield was still counted, and so was the off hand when a wand met another kind of weapon (those two can't be held together): the item looked much better than it is.
+- "Shorten names" in the item regex editor: six stats on Shaper's and Elder's rune daggers, sceptres, wands and rings got a piece that a gem modifier has too, so a run could stop on the wrong item ("tru" is also in "Controlled Destruction"). Make those regexes again. The game data is that of 3.30.0f now; no odds changed.
+- **Another orb on the position after a pause ends the run.** Orb spam takes any orb and Essence crafting any essence, so they used the new one on your item. Map chaos and Alteration crafting did it when the pause began while the run was waiting for an orb's answer.
+- **Test read and Test positions stay out of a run.** Pressed during a run on another page, they moved the mouse to their own item in the middle of it, and an orb of the run could land there. Now there is no test during a run, and starting a run, or the stop key, calls a waiting test off.
+- Test read and Test positions press the copy keys only while the game is in front (with "Only run while Path of Exile is the active window" ticked, as it is at first). Another program, or the app itself, got them before. Test read waits up to 12 seconds for the game.
+- Map chaos: when you count open prefixes or suffixes and the copies don't name the modifiers, the run stops at the first map that fits your regex. It couldn't count, and rolled over it. An unidentified map is skipped then.
+- When another program keeps Ctrl+Alt+C from the game, the price check, the Stash tools and a map run that counts prefixes and suffixes read with Ctrl+C, as the other pages do.
+- Stash tools: when nothing in a tab could be read, it says so. It said "Done", with 0 items.
+- Search regex: the list shows all searches. The last ones were out of sight, and nothing said so. "Copy" without a pick says what to do.
+- Two monitors: tips and the windows of the app open on the monitor where the app is, not on the main one.
+- When the trade site asks for a long pause, the message says how long. It said "try again in a minute" when it was 10 minutes.
+- Craft planner: it says what a Chaos Orb does to a side that is locked at the bench, and that a small lock picks at random which modifiers it keeps when that side has more than it covers.
+
 ## 1.6.0
 
 - **New page: Damage check.** What an item does to the damage and survivability of your own build before you buy or craft it, for every place it fits, with what you would lose (resistances under the cap, missing attributes or mana). It also shows what each line of your gear gives you, and which modifiers help most on a new item. Path of Building's own engine (Community fork 2.69.1, MIT licence) works it out on your PC; nothing is sent. Price check has the same line under the price; you can switch it off there. The engine takes about 400 MB of memory while it runs and stops after five minutes. It gives the numbers of your code for normal builds; what a Glorious Vanity or the abyss jewels change on the tree isn't counted, and the page says so. The download is about 14 MB bigger for it. All numbers are estimates.

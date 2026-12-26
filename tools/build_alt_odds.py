@@ -199,12 +199,27 @@ def build(repoe, sheet, no_tags):
     return out
 
 
+def changes(old, new):
+    """What a rebuild would change, line by line."""
+    new = json.loads(json.dumps(new))                      # numbers as keys become text, as in the packed one
+    out = [f"game version: {old['v']} -> {new['v']}"]
+    for key, what in (("r", "rows of the list"), ("t", "item types with their total weights"), ("g", "item types with their shared groups"), ("b", "item types with their bases"),
+                      ("s", "item types with names that two modifiers share"), ("i", "rows with their group")):
+        a, b = old[key], new[key]
+        out.append(f"{what}: {sum(a.get(k) != b.get(k) for k in set(a) | set(b))} of {len(b)} change")
+    more = {k: set(new["n"].get(k, [])) ^ set(old["n"].get(k, [])) for k in set(old["n"]) | set(new["n"])}
+    names = sorted({x for v in more.values() for x in v})
+    out.append(f"names that a short regex must not hit: {len(names)} new or gone, in {sum(map(bool, more.values()))} item types" + (f", for example {', '.join(names[:3])}" if names else ""))
+    return out
+
+
 def main(argv):
     text = open(APP, encoding="utf-8").read()
     no_tags = ast.literal_eval(re.search(r"^BASE_NO_TAGS = (\{.*?\})", text, re.S | re.M).group(1))
     table = build(argv[0], packed("_CRAFT_DATA_B64", text), no_tags)
     print("game data", table["v"], "-", len(table["r"]), "rows with weights")
     if "--check" in argv:
+        print("\n".join(changes(packed("_CRAFT_W_B64", text), table)))
         return table
     blob = base64.b64encode(zlib.compress(json.dumps(table, separators=(",", ":")).encode(), 9)).decode()
     lines = "\n".join(f'    "{blob[i:i + 100]}"' for i in range(0, len(blob), 100))

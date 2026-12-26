@@ -315,7 +315,7 @@ b2 = PC.PobBuild(PB.encode(XML.replace('<ItemSet id="1" title="Leveling"><Slot n
                                         '<ItemSet id="1" title="Leveling"><Slot name="Ring 1" itemId="1"/>')))
 check("later stage note", PC.later_stage_note(b2, "Leveling", b2.stages[0].items[1]),
       "Early maps wants the same base and mods: one craft can cover both.")
-check("data version noted", PC.DATA_VERSION, "3.30.0.6")
+check("data version noted", PC.DATA_VERSION, "3.30.0.9.2")
 
 # --- the item box. Ring life: T1 (100-114) item level 44, T2 (85-99) item level 36
 life = next(f for f in PC.families(pools, *PC.find_base(ring, index)[:2]) if f.key == "IncreasedLife|P|0")

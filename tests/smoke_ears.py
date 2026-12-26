@@ -90,6 +90,17 @@ check(press(magic(LIFE)) == ([], 0), "a copy in another program: nothing is read
 FRONT[0] = True
 got, reads = press(magic(FIRE), late=0.2)
 check(reads == 1 and "Magma" in got[0][1], "a game that needs a moment")
+# with the helper and a sweep on, nothing looks at the clipboard by itself: not in a job for later either. Something new is there (a password, from another program), and
+# no key was pressed (the promise of "Is it safe?"; a timer would have passed every other test, 2026-12-25)
+W.clipboard_get = lambda self, *x, **k: READS.append(1) or CLIP[0]
+CLIP[0], COUNT[0], was_reads_ = "a password", COUNT[0] + 1, len(READS)
+KEYS.clear()
+for round_ in range(3):
+    jobs_, AFTER[:] = list(AFTER), []
+    for ms_, call_, x_ in jobs_:
+        if call_ and getattr(call_, "__name__", "") not in ("_poll", "_close"):
+            call_(*x_)
+check(len(READS) == was_reads_ and "password" not in str(SAID), f"no look at the clipboard without a key ({len(READS) - was_reads_})")
 a._key_filter(0x100, None)                                                                  # a broken message never stops the keyboard
 check(m.pyautogui.tried == [], f"nothing was pressed ({m.pyautogui.tried})")
 
@@ -268,11 +279,11 @@ check(sw.rows[3]["price"] == 77.0 and sw.rows[3]["keep"] and sw.rows[2]["price"]
 
 
 def busy(*x):
-    raise m.TR.RateLimited(500)
+    raise m.TR.RateLimited("the trade site asks to wait 10 minutes")
 
 
 m.trade_price = busy
-check("2 items have no price" in m.trade_prices(a, [{"item": {}}, {"item": {}}], "x", None), "the trade site asks for too long a pause: it says so")
+check("2 items have no price: the trade site asks to wait 10 minutes." in m.trade_prices(a, [{"item": {}}, {"item": {}}], "x", None), "the trade site asks for too long a pause: it says so, and how long")
 sw.clear()
 check(sw.rows == [] and not sw.on, "New tab forgets everything")
 check(m.pyautogui.tried == [] and USED == [], f"nothing was clicked, typed or looked at ({m.pyautogui.tried}, {USED})")

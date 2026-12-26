@@ -222,6 +222,20 @@ try:
     check(False, "patient: a very long wait gives up")
 except T.RateLimited:
     check(True, "patient: a very long wait gives up")
+# the site can lock an address for 10 minutes: the app said "try again in a minute" then (found 2026-12-25)
+import urllib.error
+def said_429(retry_after):
+    def refuse(req, timeout=0):
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": retry_after}, None)
+    c_, out = T.TradeClient("1", opener=refuse, sleep=lambda s: None, clock=lambda: 5000.0), []
+    for _ in (1, 2):                              # the second time the app doesn't even ask
+        try:
+            c_._req("https://www.pathofexile.com/api/trade/search/X", {})
+        except T.RateLimited as e:
+            out.append(str(e))
+    return out
+check(said_429("600") == ["too many price checks: the trade site asks to wait 10 minutes", "the trade site asks to wait 10 minutes"], f"a long lock is called long ({said_429('600')})")
+check(said_429("61")[0].endswith("to wait 61 seconds") and said_429("1")[0].endswith("to wait 1 second") and said_429("nonsense")[0].endswith("to wait 60 seconds"), f"a short one short ({said_429('61')}, {said_429('1')})")
 vals_ = {"Mirror of Kalandra": 303582, "Divine Orb": 236, "Orb of Fusing": 0.5, "Exalted Orb": 12, "Chaos Orb": 1, "Odd": 9}
 check(T.flip_candidates(vals_, {k: k for k in vals_ if k != "Odd"}, 2, 500, 12) == [("Divine Orb", 236), ("Exalted Orb", 12)],
       "flip candidates: between the two values, on the trade site, not Chaos itself")

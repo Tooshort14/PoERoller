@@ -105,6 +105,7 @@ def offline(*a, **k):
 urllib.request.urlopen = offline
 import time
 import chaos_map_ui as m
+SHIPPED = m.Slot.AGAIN                        # what players get: smoke_fast.py runs with it, on a pretend clock
 m.Slot.AGAIN = 0.021                          # the waits for a late answer are real ones here
 # the program's own clock runs 40 times as fast in this file: nearly all of its time is waiting for the pretend game
 FAST, clock0 = 40, time.time()
@@ -228,7 +229,7 @@ def drain(kind="done"):
             out.append(msg)
 
 
-def roll(game, **more):
+def roll(game, terms='"pack size"', **more):
     GAME[0] = game
     m._real_click = game.click
     a.stop_event.clear()
@@ -237,7 +238,7 @@ def roll(game, **more):
     cfg = {"hold": HOLD[0], "chaos": ORB, "map": MAP, "max_rolls": 20, "stall": 3, "dmin": 0.0, "dmax": 0.0, "countdown": 0,
            "mode": "single", "inv1": (0, 0), "inv2": (110, 40), "cols": 12, "rows": 5, "per_map": 20, "slots": set(),
            "debug": False, "pre": "Any", "suf": "Any", "wp": "Off", "ws": "Off", "wmode": "Either", "wpieces": []}
-    a._run(m.parse_terms('"pack size"')[0], dict(cfg, **more))
+    a._run(m.parse_terms(terms)[0], dict(cfg, **more))
     return game.orbs
 
 
@@ -245,6 +246,13 @@ HIT = "12% increased Pack Size"
 check(roll(Game("bad 1", "bad 2", "bad 3", HIT, "ruined")) == 3, "stops on the map that matches, not one orb later")
 check(roll(Game(HIT, "ruined")) == 0, "a map that already matches costs nothing")
 check(roll(Game(*[f"bad {i}" for i in range(30)]), max_rolls=5) == 5, "the orb limit is kept")
+# prefixes and suffixes are counted, but no copy names them: a map that fits the regex can be the finished one. It was rolled over, up to the limit (found 2026-12-25)
+for more_ in ({}, {"mode": "inventory", "inv1": MAP, "inv2": (MAP[0] + 110, MAP[1] + 40), "slots": {(0, 0)}}):
+    drain()
+    g = Game("bad 1", "bad 2", HIT, "ruined")
+    n_ = roll(g, pre="1", **more_)
+    end_ = str(drain("done")[-1:])
+    check(n_ == 2 and "can't be counted" in end_ and "No orb" not in end_, f"a map that may be finished gets no more orbs ({n_}, {end_!r})")
 
 # gear left in a selected slot is not a map: no orb is spent on it (live 2026-12-21: a rare jewel in the first slot
 # would have been rerolled). Logbooks and heist contracts are rolled like maps, so they stay allowed
@@ -493,6 +501,58 @@ for k_, v_ in (("h_price_unit", "chaos"), ("h_price_W", "10"), ("c_price_exalt",
     a.vars[k_].set(v_)
 hg, txt = horti_go(HortiGame(*NEVER, item=MAP), one_exalt("unfixable"), budget=10.0)
 check(hg.crafts == 0 and "Budget reached" in txt, f"horti: the fix-up's exalt reaches the budget, no craft after it ({hg.crafts}, {txt[-200:]})")
+# a swap of a stack costs its price for each one in it ("Cost is proportional to stack size", poedb and the PoE wiki): the app counted it once, so with nine essences
+# and 3,000 lifeforce it said enough for 100 swaps instead of 11 (numbers review 2026-12-25)
+ESS_ = "Item Class: Stackable Currency\nRarity: Currency\n{}\n"
+stacks_ = lambda *x: [f"Deafening Essence of {n_}\n--------\nStack Size: {k_}/5,000" for n_, k_ in x]
+class DeadButton(HortiGame):
+    """The craft button does nothing at some clicks (or "all"). A swap always gives another kind, so a stack that is still the same took no lifeforce."""
+    def __init__(self, *lines, dead=(), **k):
+        super().__init__(*lines, **k)
+        self.dead, self.clicks = dead, 0
+
+    def click(self, *args, button="left", **k):
+        if button == "left" and self.near(self.btn):
+            self.clicks += 1
+            if self.dead == "all" or self.clicks in self.dead:
+                return
+        super().click(*args, button=button, **k)
+
+
+def stack_run(*x, dead=(), **more):
+    n_hist = len(m.history_load())
+    g_, t_ = horti_go(DeadButton(*stacks_(*x), text=ESS_, dead=dead), regex='"essence of wrath"', craft="Change a stack of Essences into a different type of the same tier", cost={"P": 30}, **dict(dict(each=True, have={}), **more))
+    return g_.crafts, m.history_load()[n_hist:][-1]["life"], t_
+n_, life_, txt = stack_run(("Greed", 9), ("Hatred", 9), ("Wrath", 9))
+check((n_, life_) == (2, {"P": 540}) and "Lifeforce used: 540 Primal" in txt, f"two swaps of nine essences: 540 lifeforce ({n_}, {life_}, {txt[-300:]})")
+n_, life_, txt = stack_run(("Greed", 9), ("Hatred", 5), ("Wrath", 5))
+check((n_, life_) == (2, {"P": 420}), f"a stack that got smaller costs less ({n_}, {life_})")
+n_, life_, txt = stack_run(("Greed", 9), ("Hatred", 9), ("Anger", 9), ("Wrath", 9), have={"P": 500.0})
+check((n_, life_) == (1, {"P": 270}) and "enough for another swap" in txt, f"it stops when the lifeforce he typed in is used up ({n_}, {life_}, {txt[-300:]})")
+n_, life_, txt = stack_run(("Greed", 9), dead="all", have={"P": 540.0})
+check((n_, life_) == (0, {"P": 0}) and "STALLED" in txt and "enough for another swap" not in txt, f"a button that does nothing uses no lifeforce ({n_}, {life_}, {txt[-300:]})")
+n_, life_, txt = stack_run(("Greed", 9), ("Hatred", 9), ("Wrath", 9), dead=(1,))
+check((n_, life_) == (2, {"P": 540}) and "after 2 crafts" in txt, f"one click of three that did nothing isn't counted ({n_}, {life_}, {txt[-300:]})")
+n_, life_, txt = stack_run(("Greed", 20), ("Hatred", 5), dead=(1, 3, 4, 5, 6, 7, 8))
+check((n_, life_) == (1, {"P": 600}) and "STALLED" in txt, f"... whatever the stack's size was then ({n_}, {life_}, {txt[-300:]})")
+n_, life_, txt = stack_run(("Greed", 9), ("Hatred", 9), ("Wrath", 9), each=False)
+check((n_, life_) == (2, {"P": 60}), f"other crafts cost what they cost ({n_}, {life_})")
+sv_price, m.horti_chaos = m.horti_chaos, lambda v, cost, times=1: sum(cost.values()) * times / 30
+n_, life_, txt = stack_run(("Greed", 9), ("Hatred", 9), ("Anger", 9), ("Wrath", 9), budget=18)
+check(n_ == 2 and "Budget reached: 18.0 of 18.0" in txt, f"the budget counts the whole stack ({n_}, {txt[-300:]})")
+# one swap can cost more than all others together: it isn't clicked when it would pass the budget (numbers review 2026-12-25, second look)
+for budget_, stop_ in ((17, 1), (8, 0)):
+    n_, life_, txt = stack_run(("Greed", 9), ("Hatred", 9), ("Anger", 9), ("Wrath", 9), budget=budget_)
+    check(n_ == stop_ and "budget" in txt and "9.0 chaos" in txt, f"a budget of {budget_} chaos at 9 for a swap ({n_}, {txt[-300:]})")
+m.horti_chaos = sv_price
+sv_P, _ = a.vars["h_price_P"].get(), a.vars["h_price_P"].set("35")
+n_, life_, txt = stack_run(("Greed", 10), ("Hatred", 10), ("Anger", 10), ("Wrath", 10), budget=21)
+check(n_ == 2 and "21.0 of 21.0" in txt, f"two swaps at 10.5 chaos fit into a budget of 21 ({n_}, {txt[-300:]})")
+a.vars["h_price_P"].set(sv_P)
+hg, txt = horti_go(HortiGame(*NEVER, item=MAP), cost={"W": 50000}, budget=600.0)
+check(hg.crafts == 1 and "Another craft would pass your budget: about 500.0 chaos, with 500.0 of 600.0 spent." in txt, f"no craft is dearer than what is left of the budget ({hg.crafts}, {txt[-300:]})")
+check(sorted(c_["text"].split(" into ")[0] for c_ in m.HORTI_CRAFTS if c_.get("each")) == sorted(["Change a stack of " + x_ for x_ in ("Fossils", "Oils", "Catalysts", "Essences", "Timeless Splinters or a Timeless Emblem",
+      "Delirium Orbs", "League-Specific Astrolabes", "Shaper Fragments", "Elder Fragments", "Conqueror Fragments")] + ["Change Fragments of Terror / Emptiness / Shape / Knowledge"]), "the eleven crafts that cost by the stack")
 hg, txt = horti_go(HortiGame(*NEVER, item=MAP), one_exalt("unread"))
 check(hg.crafts == 0 and "ERROR" in txt, f"horti: an item the fix-up couldn't read is not crafted on ({hg.crafts}, {txt[-200:]})")
 check(not m.essence_reforges_rare("Item Class: Stackable Currency\nRarity: Currency\nWailing Essence of Greed\n"),
@@ -827,6 +887,18 @@ m.game_in_focus = lambda: focus_.append(1) or len(focus_) < 6
 said_.clear()
 st_.scan()
 check(0 < len(reads_) < 144 and any("active window" in t for t in said_), f"the game lost: reading stops ({len(reads_)})")
+# nothing came back from any cell: it said "Done" in green, with 0 items (the PoE2 app had the same, 2026-12-25)
+m.game_in_focus = lambda: True
+said_.clear(), reads_.clear()
+st_.scan()
+check(len(reads_) == 144 and "Nothing could be read" in said_[-1] and "Done" not in " ".join(said_), f"no cell gave an item: it says so ({len(reads_)}, {said_[-2:]})")
+sv_cells, m.ST.filled_cells, sv_pic, pg.screenshot = m.ST.filled_cells, lambda *x: set(), getattr(pg, "screenshot", None), lambda **k: None
+a.vars["st_skip_empty"].set(True)
+said_.clear(), reads_.clear()
+st_.scan()
+check(not reads_ and "looks empty" in said_[-1], f"a tab that looks empty ({len(reads_)}, {said_[-2:]})")
+a.vars["st_skip_empty"].set(False)
+m.ST.filled_cells, pg.screenshot = sv_cells, sv_pic
 m.game_in_focus, m.quick_copy, m.threading.Thread, m.GAME_WAIT_S = sv_f, sv_q, sv_t, sv_wait
 # the price check: what it asks the trade site, and what it tells the player
 SITE_ = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "trade_site.json"), encoding="utf-8"))
@@ -991,6 +1063,43 @@ check(copy_() == ("", "ctrl+alt+c"), "Ctrl+Alt+C worked a moment ago: an empty s
 pg.keyDown = lambda k: (keys_seen_.append(k), clip.update(text=ADV_) if k == "c" else None)
 m.COPY_WAY.update(plain=False, ok=0.0)
 check(copy_() == (ADV_, "ctrl+alt+c") and m.time.time() - m.COPY_WAY["ok"] < 5 and not m.COPY_WAY["plain"], "as always when the game gets them")
+# once the app knows that only Ctrl+C works here, everything that copies uses it: Stash tools and the price check still pressed Ctrl+Alt+C, and a map run
+# that counts prefixes read nothing (found with the PoE2 app's fixes, 2026-12-25)
+pg.keyDown, slot_[0] = swallowed_, ADV_
+m.COPY_WAY.update(plain=True, ok=0.0)
+keys_seen_.clear()
+check(m.quick_copy(a) == ADV_ and keys_seen_ == ["ctrl", "c"], f"Stash tools read with the keys that work ({keys_seen_})")
+m.COPY_WAY.update(plain=False, ok=0.0)
+for want_ in (["ctrl", "alt", "c", "ctrl", "c"], ["ctrl", "c"]):
+    keys_seen_.clear()
+    check(m.quick_copy(a) == ADV_ and keys_seen_ == want_, f"Stash tools find out by themselves that only Ctrl+C works ({keys_seen_})")
+slot_[0] = ""
+for ok_, want_ in ((0.0, ["ctrl", "alt", "c", "ctrl", "c"]), (900.0, ["ctrl", "alt", "c", "ctrl", "c"]), (5.0, ["ctrl", "alt", "c"])):
+    m.COPY_WAY.update(plain=False, ok=ok_ and m.time.time() - ok_)
+    keys_seen_.clear()
+    check(m.quick_copy(a) == "" and keys_seen_ == want_ and not m.COPY_WAY["plain"], f"... and an empty cell gets one try when Ctrl+Alt+C worked {ok_:.0f} s ago ({keys_seen_})")
+slot_[0] = ADV_
+m.COPY_WAY.update(plain=False, ok=0.0)
+m.keys_taken = lambda shift: True
+keys_seen_.clear()
+check(m.quick_copy(a) == ADV_ and keys_seen_ == ["ctrl", "c"], f"... also when Windows says that all others are taken ({keys_seen_})")
+m.keys_taken = lambda shift: False
+priced_, sv_parse = [], m.TR.parse_item
+m.TR.parse_item = lambda text: priced_.append(text) or None
+for plain_ in (False, True):                          # nothing was read before: the price check finds out by itself
+    m.COPY_WAY.update(plain=plain_, ok=0.0)
+    keys_seen_.clear()
+    a.price_check()
+    check(priced_[-1:] == [ADV_] and "+".join(keys_seen_) == ("ctrl+c" if plain_ else "ctrl+alt+c+ctrl+c"), f"the price check reads with them, too ({plain_}, {keys_seen_}, {priced_[-1:]})")
+m.TR.parse_item = sv_parse
+m.COPY_WAY.update(plain=False, ok=0.0)
+MAP_ADV_ = "Item Class: Maps\nRarity: Rare\nX\nCrypt Map\n--------\nItem Level: 84\n--------\n{ Prefix Modifier \"A\" }\n12% increased Pack Size\n{ Suffix Modifier \"of B\" }\nMonsters reflect\n"
+slot_[0] = MAP_ADV_
+drain("match")
+g = Game("x")
+keys_seen_.clear()
+roll(g, pre="1", suf="1")
+check(g.orbs == 0 and [x[1] for x in drain("match")] == [MAP_ADV_], f"a map run that counts prefixes and suffixes ({g.orbs}, {'+'.join(keys_seen_[:9])})")
 m.COPY_WAY.update(was_way)
 pg.keyDown, m.keys_taken, m.shift_down = sv_down, sv_taken, sv_shift
 asked_keys_ = []
@@ -1035,7 +1144,7 @@ class Busy_(Site_):
         if self.n == 2:
             self.wait_until = time.time() + self.pause
         if time.time() < self.wait_until:
-            raise m.TR.RateLimited("wait")
+            raise m.TR.RateLimited("the trade site asks to wait 10 minutes")
         return 9, [{"amount": 5, "currency": "chaos"}], "id"
 def tab_(pause):
     a.trade, a.trade.pause = Busy_(), pause
@@ -1050,7 +1159,7 @@ sv_cfg, st_.scan_note.config = st_.scan_note.config, (lambda **k: said_.append(k
 sv_trade, a.trade = a.trade, None
 a.stop_event.clear()
 check(tab_(0.2) == [5.0] * 3 and any("carrying on in" in t for t in said_), f"stash prices: a short limit is waited out ({said_})")
-check(tab_(3600) == [5.0, None, None] and "2 items have no price" in st_.price_gap, f"a long one ends the pricing and says so ({st_.price_gap})")
+check(tab_(3600) == [5.0, None, None] and "2 items have no price: the trade site asks to wait 10 minutes." in st_.price_gap, f"a long one ends the pricing and says so, and how long ({st_.price_gap})")
 # "vendor" only for a price of the item itself: not for another version of a unique, one with unread modifiers, or money
 a.trade = Site_()
 m._ninja_exchange = lambda *x: {"Orb of Alteration": 0.2, "Divine Orb": 200.0}
@@ -1684,6 +1793,14 @@ end_ = map_go(g, **bag_)
 check(g.orbs == 6 and "3 Chaos Orbs in a row" in end_ and "1 match(es), 6 chaos" in end_, f"... and a match starts the count again ({g.orbs}, {end_!r})")
 a.vars["dry_stop"].set(0)
 a._dry_note()
+# an unidentified map can't be counted either. In the inventory it's skipped like a corrupted one, and the maps after it get their orbs
+named_ = lambda n, more="": "\n".join(f'{{ Prefix Modifier "P{i}" }}\n{10 + i}% more Monster Life' for i in range(n)) + more
+g = Bag(("Unidentified\n--------\nCorrupted",), ("Unidentified",), (named_(3), named_(3, " a"), named_(1), "ruined"))
+end_ = map_go(g, terms='"!reflect"', pre="2", mode="inventory", slots={(0, 0), (0, 1), (0, 2)})
+check(g.orbs == 2 and "1 match(es), 0 gave up, 2 skipped" in end_, f"unidentified maps are skipped when prefixes are counted ({g.orbs}, {end_!r})")
+g = Game("Unidentified")
+end_ = map_go(g, terms='"!reflect"', pre="2")
+check(g.orbs == 0 and "Identify it first" in end_, f"... and alone it says what to do ({g.orbs}, {end_!r})")
 # "Your own results" belong to the target, the orb and the item: the same regex with 6 essences and 8 Eldritch Embers became
 # "none in 14 orbs" (in the game, 2026-12-23), and a regex typed during the run got the results of the one it was started with
 CORAL_ = "Item Class: Rings\nRarity: Rare\nDoom Loop\nCoral Ring\n--------\nItem Level: 84\n--------\n{}\n"
@@ -1831,6 +1948,47 @@ for pause_ in (True, False):
             n_, all_ = picks()
             check(g.orbs == 3 and not g.lifted and all_ and n_ <= 2 and not g.stuck and found(end_), f"{name_}, orb in hand, away at read {at_} (paused: {pause_}): goes on "
                   f"({g.orbs}, {n_} right-clicks, lifted={g.lifted}, Shift stayed down: {g.stuck}, {end_!r})")
+# the orbs are gone after a pause (he moved them, or used them up): their cell is looked at again before the next right-click. A right-click on an
+# empty cell holds nothing, and the click after it lifts the item
+class Gone(Game):
+    def __init__(self, *lines, at=2, **k):
+        super().__init__(*lines, **k)
+        self.copies, self.pause_at, self.were = 0, at, None
+
+    def copy(self):
+        super().copy()
+        self.copies += 1
+        if self.copies == self.pause_at:
+            a.pause_event.set()
+
+    def back(self):                               # see player_back: he resumes a moment later
+        self.stack, self.were = 0, self.orbs
+
+
+for hold_ in (True, False):
+    HOLD[0] = hold_
+    for at_ in range(2, 7):
+        for name_, g, go_ in pages(*NEVER, cls=Gone, at=at_):
+            end_ = go_(g)
+            check(not g.lifted and g.orbs == g.were and not keys_down, f"{name_}, orb in hand: {hold_}, the orbs are gone after a pause at read {at_}: nothing is clicked "
+                  f"({g.orbs - g.were} more, lifted={g.lifted}, {end_!r}, {keys_down})")
+
+
+class Other(Gone):
+    """He puts another orb there in the pause. Orb spam and the Essence page take any orb, so they used that one on the item (numbers review 2026-12-25)."""
+    def back(self):
+        self.were, self.stack, self.name = self.orbs, 7, "Deafening Essence of Horror" if "Essence" in self.name else "Divine Orb"
+
+
+ess_page_ = lambda at: ("Essences", Other(*NEVER, name="Deafening Essence of Greed", at=at), lambda g: ess_end(g, chaos=False))
+for hold_ in (True, False):
+    HOLD[0] = hold_
+    for at_ in range(2, 7):
+        for name_, g, go_ in pages(*NEVER, cls=Other, at=at_) + (ess_page_(at_),):
+            end_ = go_(g)
+            check(not g.lifted and g.orbs == g.were and g.name in end_ and not keys_down, f"{name_}, orb in hand: {hold_}, another orb lies there after a pause at read {at_}: it isn't used "
+                  f"({g.orbs - (g.were or 0)} more, lifted={g.lifted}, {end_!r}, {keys_down})")
+HOLD[0] = True
 # another item put in during the pause: the same promises as without Shift
 for key_ in (False, True):
     for at_ in range(1, 7):
@@ -3923,6 +4081,123 @@ a._close()
 check(len(asked_) == 1 and not gone_, f"the X still asks ({asked_}, {gone_})")
 m.subprocess.Popen, m.messagebox.askyesno, a.destroy, a.after, a.craft.worker, a.update_btn.config, m.launch_swap, a.update_label.config = sv_up
 a.vars["confirm_close"].set(False)
+# Test read and Test positions press the copy keys, too, and those go to the window in front: with the game not there the program itself got them, or a
+# browser, where Ctrl+Shift+C opens a tool (the PoE2 app had the same, 2026-12-25)
+sv_front3, front_, sv_guard3, sv_wait3, typed_ = m.game_in_focus, [False], a.vars["focus_guard"].get(), m.TEST_WAIT_S, []
+sv_down3, pg.keyDown = pg.keyDown, lambda k: (typed_.append(k), key_down(k))
+m.game_in_focus, m.TEST_WAIT_S = lambda: front_[0], 2
+a.vars["focus_guard"].set(True)
+for k_, v_ in (("c_regex", '"maximum life"'), ("h_regex", '"maximum life"'), ("e_regex", '"maximum life"'), ("c_item_x", MAP[0]), ("c_item_y", MAP[1]), ("h_item_x", MAP[0]), ("h_item_y", MAP[1]),
+               ("e_item_x", MAP[0]), ("e_item_y", MAP[1])):
+    a.vars[k_].set(v_)
+sv_xy, a._slot_xy, sv_rx, a._check_regex = a._slot_xy, lambda r, c: MAP, a._check_regex, lambda *x, **k: True
+
+
+def pressed_test(page_, there):
+    """What a Test read says, and the keys it pressed. there: the game comes to the front half a second after the button."""
+    GAME[0], front_[0] = Game("+80 to maximum Life", text=MAGIC_), False
+    typed_.clear()
+    while not a.q.empty():
+        a.q.get_nowait()
+    if there:
+        threading.Timer(3.5 / FAST, lambda: front_.__setitem__(0, True)).start()
+    before_ = set(threading.enumerate())
+    page_.test_read()
+    for t_ in set(threading.enumerate()) - before_:
+        t_.join(20)
+    out = []
+    while not a.q.empty():
+        out.append(" ".join(str(x) for x in a.q.get_nowait()))
+    return out, list(typed_)
+
+
+for name_, page_ in (("Map chaos", a), ("Alteration", a.craft), ("Horticrafting", a.horti), ("Essence", a.essence)):
+    out_, keys_ = pressed_test(page_, False)
+    check(not keys_ and any("no key was pressed" in x for x in out_), f"{name_}, Test read, the game isn't in front: no key ({keys_}, {out_})")
+    out_, keys_ = pressed_test(page_, True)
+    check("c" in keys_ and any("maximum Life" in x or "PASS" in x for x in out_), f"{name_}, Test read: it waits for the game and reads ({keys_}, {out_})")
+front_[0] = False
+typed_.clear()
+check("no key was pressed" in m.position_read_check(a, True) and not typed_, f"Test positions: no key in another window either ({typed_})")
+front_[0], GAME[0] = True, Game("+80 to maximum Life", text=MAGIC_)
+GAME[0].mouse = MAP
+check("OK, read" in m.position_read_check(a, False) and "c" in typed_, f"... and in the game it reads ({typed_})")
+# a Test button moves the mouse: during a run on another page it went to that page's item in the middle of the run, and an orb of the run landed there
+# (found 2026-12-25). So there is no test during a run, a run that starts calls a waiting test off, and so does the stop key
+moves_, sv_move3, on_move_ = [], pg.moveTo, [lambda: None]
+pg.moveTo = lambda x=None, y=None, *_a, **_k: (sv_move3(x, y), moves_.append((x, y)), on_move_[0]())
+alive_ = types.SimpleNamespace(is_alive=lambda: True)
+four_pages = (("Map chaos", a), ("Alteration", a.craft), ("Horticrafting", a.horti), ("Essence", a.essence))
+
+
+def test_button(page_, button, looks=(True,)):
+    """What a Test button says, the keys it pressed and where the mouse went. looks: is the game in front, at each look (the last one stays); a function does something first."""
+    GAME[0], looks = Game("+80 to maximum Life", text=MAGIC_), list(looks)
+
+    def in_front():
+        now = looks.pop(0) if len(looks) > 1 else looks[0]
+        return now() if callable(now) else now
+    m.game_in_focus = in_front
+    typed_.clear(), moves_.clear()
+    sv_log, said = page_._log, []
+    page_._log = lambda text, *_c: said.append(str(text))
+    while not a.q.empty():
+        a.q.get_nowait()
+    before_ = set(threading.enumerate())
+    try:
+        getattr(page_, button)()
+    finally:
+        page_._log = sv_log
+    for t_ in set(threading.enumerate()) - before_:
+        t_.join(20)
+    while not a.q.empty():
+        said.append(" ".join(str(x) for x in a.q.get_nowait()))
+    return " | ".join(said), list(typed_), list(moves_)
+
+
+for run_name, run_page in four_pages + (("Stash tools", a.stash),):
+    if run_page is a.stash:
+        a.stash._busy = True
+    else:
+        sv_worker, run_page.worker = run_page.worker, alive_
+    for name_, page_ in four_pages:
+        for button_ in ("test_read", "test_positions"):
+            out_, keys_, went_ = test_button(page_, button_)
+            check(not keys_ and not went_ and "Stop the run first" in out_, f"{name_}, {button_} during a run of {run_name}: the mouse stays where the run needs it ({keys_}, {went_}, {out_[-200:]})")
+    if run_page is a.stash:
+        a.stash._busy = False
+    else:
+        run_page.worker = sv_worker
+started_ = lambda: setattr(a.horti, "worker", alive_)
+for name_, page_ in four_pages:
+    for why_, call_off, want_ in (("a run is started", started_, "a run was started"), ("the stop key is pressed", a.stop_event.set, "Test stopped")):
+        out_, keys_, went_ = test_button(page_, "test_read", (lambda: call_off() and None, True))
+        a.horti.worker = None
+        check(not keys_ and not went_ and want_ in out_, f"{name_}, Test read waits for the game, and {why_}: it's called off ({keys_}, {went_}, {out_[-200:]})")
+        on_move_[0] = lambda: len(moves_) == 2 and call_off()
+        out_, keys_, went_ = test_button(page_, "test_positions")
+        a.horti.worker, on_move_[0] = None, lambda: None
+        check(len(went_) == 2 and want_ in out_, f"{name_}, {why_} during Test positions: no step more ({went_}, {out_[-200:]})")
+    out_, keys_, went_ = test_button(page_, "test_read", (True, False))
+    check("c" not in keys_ and "no key was pressed" in out_, f"{name_}, Test read: another window comes to the front right before the keys ({keys_}, {out_[-200:]})")
+    out_, keys_, went_ = test_button(page_, "test_positions")
+    check(len(went_) >= 2 and "finished" in out_, f"{name_}, Test positions goes to each place ({went_}, {out_[-200:]})")
+a.stop_event.clear()
+pg.moveTo, m.game_in_focus = sv_move3, lambda: True
+# and a run waits for the second in which a test has its hands on the keys: its first click came with Ctrl or Alt down
+for name_, go_ in (("Map chaos", lambda g: roll(g)), ("Alteration", lambda g: alt_go(g, focus=True)), ("Orb spam", lambda g: ess_run(g)), ("Horticrafting", lambda g: horti_go(g))):
+    g = HortiGame("bad 1", "bad 2", HIT, "ruined", item=MAP) if name_ == "Horticrafting" else Game("bad 1", "bad 2", HIT, "ruined", **(dict(name="Orb of Alteration", text=MAGIC_) if name_ == "Alteration" else {}))
+    used_ = lambda: getattr(g, "crafts", 0) + g.orbs
+    a.hands.acquire()
+    t_ = threading.Thread(target=go_, args=(g,), daemon=True)
+    t_.start()
+    time.sleep(0.4)
+    n_ = used_()
+    a.hands.release()
+    t_.join(20)
+    check(n_ == 0 and used_() == 2, f"{name_}: the run begins when a test has let go of the keys ({n_}, {used_()})")
+pg.keyDown, m.game_in_focus, m.TEST_WAIT_S, a._slot_xy, a._check_regex = sv_down3, sv_front3, sv_wait3, sv_xy, sv_rx
+a.vars["focus_guard"].set(sv_guard3)
 # every kind of button has dark colours for the moment the mouse is on it: "Find" had none and turned white, with white text on it
 sv_style, looks_ = ttk.Style, {}
 ttk.Style = type("Style", (W,), {"map": lambda s_, name, **k: looks_.setdefault(name, {}).update(k)})

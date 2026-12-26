@@ -804,6 +804,12 @@ class RateLimited(Exception):
     pass
 
 
+def wait_words(secs):
+    """61 -> '61 seconds', 600 -> '10 minutes'."""
+    secs = max(1, int(secs + 0.999))
+    return f"{secs} second{'' if secs == 1 else 's'}" if secs <= 90 else f"{(secs + 59) // 60} minutes"
+
+
 class TradeClient:
     """The trade site's API, gently: one request at a time, at least `gap` seconds apart, following its
     X-Rate-Limit headers. A long wait or HTTP 429 raises RateLimited."""
@@ -837,7 +843,7 @@ class TradeClient:
     def _req(self, url, body=None, max_wait=60):
         wait = max(self.last + self.gap, self.wait_until) - self.clock()
         if wait > max_wait:
-            raise RateLimited(f"the trade site asks to wait {int(wait)} s")
+            raise RateLimited(f"the trade site asks to wait {wait_words(wait)}")
         if wait > 0:
             self.sleep(wait)
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -856,7 +862,7 @@ class TradeClient:
                     self.wait_until = self.clock() + int((e.headers or {}).get("Retry-After", 60))
                 except ValueError:
                     self.wait_until = self.clock() + 60
-                raise RateLimited("too many price checks: try again in a minute")
+                raise RateLimited(f"too many price checks: the trade site asks to wait {wait_words(self.wait_until - self.clock())}")
             try:
                 why = (json.loads(e.read().decode("utf-8")).get("error") or {}).get("message") or ""
             except Exception:

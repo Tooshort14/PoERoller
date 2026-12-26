@@ -53,14 +53,16 @@ Adds 11(11-15) to 21(22-26) Physical Damage to Attacks
 WORN = item("Dread Loop", "Ruby Ring", "+30% to Fire Resistance", "+75 to maximum Life", "Adds 9 to 15 Physical Damage to Attacks", "+45% to Cold Resistance", implicits=1)
 
 # ----- the numbers in words
-now = {"CombinedDPS": 1000, "TotalEHP": 5000, "Life": 4000, "FireResist": 75, "FireResistMax": 75, "ReqStr": 100, "Str": 120, "ManaUnreserved": 10}
-new = {"CombinedDPS": 1100, "TotalEHP": 4500, "Life": 3900, "FireResist": 61, "FireResistMax": 75, "ReqStr": 100, "Str": 90, "ManaUnreserved": -5}
+now = {"CombinedDPS": 1000, "TotalEHP": 5000, "Life": 4000, "FireResist": 75, "MissingFireResist": 0, "ReqStr": 100, "Str": 120, "ManaUnreserved": 10}
+new = {"CombinedDPS": 1100, "TotalEHP": 4500, "Life": 3900, "FireResist": 61, "MissingFireResist": 14, "ReqStr": 100, "Str": 90, "ManaUnreserved": -5}
 check([round(x, 6) for x in EN.verdict(now, new)] == [10.0, -10.0], "damage and survivability in percent")
 check([EN.percent(x) for x in (None, 0.01, 4.24, -12.0, 1234.5)] == ["unknown", "no change", "+4.2%", "-12.0%", "+1,234%"], "and how they are written")
 check(EN.rows(now, new) == [("Life", 4000, 3900, ""), ("Fire resistance", 75, 61, "%"), ("Strength", 120, 90, "")], "what changes")
 check(EN.warnings(now, new) == ["Your fire resistance falls to 61% (14% under the cap).", "You'd be 10 Strength short for your gear or gems.",
                                 "You'd be 5 mana short for what you reserve: an aura would switch off."], str(EN.warnings(now, new)))
 check(EN.warnings(new, new) == [], "nothing is said about what was so before")
+check(EN.warnings({"FireResist": 80, "MissingFireResist": 0}, {"FireResist": 76, "MissingFireResist": 0}) == ["Your fire resistance falls to 76%, because its maximum gets lower."], "a lower maximum costs something, too")
+check(EN.warnings({"FireResist": 75}, {"FireResist": 61}) == ["Your fire resistance falls to 61%."], "without the engine's word on the maximum nothing is made up")
 check(EN.damage({"MinionDPS": 5, "CombinedDPS": 9}) == 5 and EN.damage({"AverageDamage": 7}) == 7 and EN.damage({}) == 0.0, "which number is the damage")
 check(EN.verdict({}, {"CombinedDPS": 5}) == (None, None), "nothing to compare with: unknown, not 0")
 check(EN.middle("+(100-119) to maximum Life / Regenerate (1.5-2.5) Life per second") == "+110 to maximum Life\nRegenerate 2 Life per second", "a modifier in the middle of its range")
@@ -105,6 +107,36 @@ if real:
           f"an item copied in the game: {EN.rows(r['now'], one['new'])}")
     detailed, _err = asked(en.ask, "item", {"text": DETAILED})
     check(detailed["places"] == r["places"] and detailed["left"] == [], "the detailed copy (Ctrl+Alt+C) gives the same")
+    # the maximum isn't 75 for everybody (found 2026-12-25: the app asked the engine for a number that it doesn't have, and took 75)
+    r, err = asked(en.ask, "item", {"text": item("Hot One", "Ruby Ring", "+1% to maximum Fire Resistance")})
+    one = next(p for p in r["places"] if p["slot"] == "Ring 1")
+    check(f"Your fire resistance falls to {one['new']['FireResist']:.0f}% ({76 - one['new']['FireResist']:.0f}% under the cap)." in EN.warnings(r["now"], one["new"]), f"a ring with +1% to the maximum: {EN.warnings(r['now'], one['new'])}")
+    high, low = (next(p["new"] for p in asked(en.ask, "item", {"text": item("Hot One", "Ruby Ring", "+200% to Fire Resistance", f"+{k}% to maximum Fire Resistance")})[0]["places"] if p["slot"] == "Ring 1") for k in (5, 1))
+    check((high["FireResist"], low["FireResist"]) == (80, 76) and "Your fire resistance falls to 76%, because its maximum gets lower." in EN.warnings(high, low), f"from 80% to 76% ({EN.warnings(high, low)})")
+    # a weapon for both hands takes the off hand away, in the numbers and in the words. So does a bow (Path of Building leaves the shield on there)
+    held = asked(en.load, xml["melee"])[0]["slots"]["Weapon 2"]["name"]
+    for kind, weapon in (("a two-handed sword", "Exquisite Blade"), ("a staff", "Maelstr\u00f6m Staff"), ("a bow", "Thicket Bow")):
+        r, err = asked(en.ask, "item", {"text": item("Big One", weapon, "Adds 100 to 200 Physical Damage", implicits=0)})
+        one = r["places"][0]
+        check([p["slot"] for p in r["places"]] == ["Weapon 1"] and one["off"] == held and (r["now"].get("EffectiveBlockChance") or 0) > 0 and not (one["new"].get("EffectiveBlockChance") or 0),
+              f"{kind}: {held} comes off ({one['off']!r}, block {r['now'].get('EffectiveBlockChance')} -> {one['new'].get('EffectiveBlockChance')})")
+    # a wand only goes with another wand (Path of Building knows that rule for its own drop-downs, not for the numbers): beside a shield it stays
+    def holding(*two):
+        """The melee build with other things in its hands: (main hand, off hand), None leaves what is there."""
+        x = xml["melee"]
+        for id_, base in zip(("1", "2"), two):
+            if base:
+                x = re.sub(rf'(<Item id="{id_}">).*?(</Item>)', lambda mt_: f"{mt_[1]}\nRarity: RARE\nHeld Thing\n{base}\nImplicits: 0\n+60 to maximum Life\n{mt_[2]}", x, flags=re.S)
+        return x
+    for main_, off_, new_, why_ in (("Imbued Wand", "Imbued Wand", "Void Sceptre", "wand"), ("Void Sceptre", "Void Sceptre", "Imbued Wand", "wand"), ("Imbued Wand", "Imbued Wand", "Prophecy Wand", ""),
+                                    ("Void Sceptre", "Void Sceptre", "Platinum Kris", ""), (None, None, "Imbued Wand", "")):
+        was_ = asked(en.load, holding(main_, off_))[0]
+        one = next(p for p in asked(en.ask, "item", {"text": item("New One", new_, "+60 to maximum Life", implicits=0)})[0]["places"] if p["slot"] == "Weapon 1")
+        check("Weapon 2" in was_["slots"] and one["why"] == why_ and bool(one["off"]) == bool(why_), f"{new_} with {off_ or 'a shield'} in the off hand: {one['off']!r}, {one['why']!r}")
+        check(not main_ or (was_["now"]["Life"] - one["new"]["Life"] > 50) == bool(why_), f"... and its life counts or not ({was_['now']['Life']} -> {one['new']['Life']})")
+    asked(en.load, xml["melee"])
+    r, err = asked(en.ask, "item", {"text": item("Small One", "Jewelled Foil", "Adds 10 to 20 Physical Damage", implicits=0)})
+    check(all(p["off"] == "" for p in r["places"]) and r["now"]["EffectiveBlockChance"] == r["places"][0]["new"]["EffectiveBlockChance"], f"a one-handed sword leaves it ({r['places'][0]['off']!r})")
     r, err = asked(en.ask, "item", {"text": COPIED + "\nHas a line that nobody knows\n"})
     check(r["left"] == ["Has a line that nobody knows"], f"a line that isn't counted is named ({r['left']})")
     check(asked(en.ask, "item", {"text": "Rarity: Rare\nThing\nNo Such Base\n"})[0].get("unknown"), "an item it doesn't know")
@@ -374,6 +406,11 @@ two_ = {"now": N, "places": [{"slot": "Ring 1", "old": "Gale Knot, Ruby Ring", "
 fake.answer("item", two_)
 t_ = said(page.box)
 check(t_.index("Ring 2") < t_.index("Ring 1") and "nothing there yet" in t_ and "instead of Gale Knot, Ruby Ring" in t_ and "Damage a hit" in t_, f"the better place comes first ({t_})")
+check([m.instead_of({"slot": "Weapon 1", "old": old_, "off": off_, "why": why_}) for old_, off_, why_ in (("Dusk Edge, Jewelled Foil", "", ""), ("Dusk Edge, Jewelled Foil", "Doom Ward, Titanium Spirit Shield", "hands"),
+      ("", "Doom Ward, Titanium Spirit Shield", "hands"), ("Far Song, Thicket Bow", "Dread Nock, Blunt Arrow Quiver", "quiver"), ("Soul Spell, Imbued Wand", "Soul Goad, Imbued Wand", "wand"), ("", "", ""))]
+      == ["instead of Dusk Edge, Jewelled Foil", "instead of Dusk Edge, Jewelled Foil and Doom Ward, Titanium Spirit Shield (the new weapon needs both hands)", "instead of Doom Ward, Titanium Spirit Shield (the new weapon needs both hands)",
+          "instead of Far Song, Thicket Bow and Dread Nock, Blunt Arrow Quiver (a quiver needs a bow)",
+          "instead of Soul Spell, Imbued Wand and Soul Goad, Imbued Wand (a wand can't be held beside another kind of weapon)", "nothing there yet"], "the page says when the off hand comes off, too")
 check("+20.0%" in t_ and "-10.0%" in t_ and any("Life 4,000 \u2192 4,100" in x for x in t_) and "Path of Building doesn't count: Odd line." in t_, str(t_))
 for r_, err_, want in (({"places": [], "unknown": True}, "", "doesn't know this item"), (None, "boom", "Couldn't calculate it: boom"),
                        (dict(two_, places=[], cluster=True), "", "Cluster jewels aren't compared"), (dict(two_, places=[], type="Flask"), "", "Flasks and tinctures aren't compared"),
@@ -423,9 +460,15 @@ check([(w.opts["text"], w.opts["fg"]) for w in BOX.kids] == WANT and shown(later
 later = page.ask_item(COPIED)
 shown(later)
 pump(lambda: bool(fake.jobs), 5)
-low_ = dict(N, CombinedDPS=1500.0, TotalEHP=4000.0, FireResist=20.0, ColdResist=10.0)
+low_ = dict(N, CombinedDPS=1500.0, TotalEHP=4000.0, FireResist=20.0, MissingFireResist=55.0, ColdResist=10.0, MissingColdResist=65.0)
 fake.answer("item", dict(two_, places=[{"slot": "Helmet", "old": "", "new": low_}], now=dict(N, FireResist=75.0, ColdResist=75.0)))
 check(shown(later) == [("Your build (Helmet): damage +50.0%, survivability -20.0%", m.GREEN), ("Your fire resistance falls to 20% (55% under the cap).", m.ORANGE)], f"with the first warning ({shown(later)})")
+later = page.ask_item(COPIED)
+shown(later)
+pump(lambda: bool(fake.jobs), 5)
+fake.answer("item", dict(two_, places=[{"slot": "Weapon 1", "old": "Dusk Edge, Jewelled Foil", "off": "Doom Ward, Titanium Spirit Shield", "why": "hands", "new": low_}], now=dict(N, FireResist=75.0, ColdResist=75.0)))
+check(shown(later)[1:] == [("Doom Ward, Titanium Spirit Shield comes off, because the new weapon needs both hands.", m.ORANGE), ("Your fire resistance falls to 20% (55% under the cap).", m.ORANGE)],
+      f"... and with what comes off before it ({shown(later)})")
 for r_, err_ in ((None, "boom"), (dict(two_, places=[]), "")):
     later = page.ask_item(COPIED)
     pump(lambda: bool(fake.jobs), 5)

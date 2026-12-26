@@ -289,13 +289,13 @@ a.vars["bc_prices"].set("{}")
 class Busy(Site):
     def search(self, q, league, n=10):
         ASKED.append("x")
-        raise m.TR.RateLimited(500)
+        raise m.TR.RateLimited("the trade site asks to wait 10 minutes")
 
 
 a.trade, real_site = Busy(), a.trade
 ASKED.clear()
 bt.price_stage()
-check(len(ASKED) == 1 and all("long pause" in r[2]["why_buy"] and r[2]["craft"] for r in bt.save_up_rows()), ("it isn't asked again and again, and the crafts are still worked out", ASKED))
+check(len(ASKED) == 1 and all("10 minutes" in r[2]["why_buy"] and r[2]["craft"] for r in bt.save_up_rows()), ("it isn't asked again and again, and the crafts are still worked out", ASKED))
 a.trade = real_site
 a.vars["bc_prices"].set("{}")
 m.run_plan = lambda job, progress=None: bt._price_stop() or quick(job)

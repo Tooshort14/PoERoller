@@ -12,7 +12,7 @@ import random
 import re
 import threading as threads
 import poe1_fast as FM
-m.Slot.AGAIN = 0.4                           # the clock is a pretend one: the real waits
+m.Slot.AGAIN = SHIPPED                       # the clock is a pretend one: the waits that players get
 ok = 0
 GOLD = bytes((115, 175, 224))
 
@@ -1024,6 +1024,38 @@ for page in PAGES_:
                 g_.extra = watch_
             got = go(page, game(page, hits=(15,), at={6: long_one}, lag={6: lag_}), fast=fast_)
             check(got == (True, 15, 15), f"{page}, fast {fast_}: the answer comes after {lag_} s, in a pause of 6 s that began {sec_} s after the click ({'the button' if button_ else 'the key'}): it is counted ({got}, {go.said})")
+# another orb is put on the position in a pause while the run waits for an orb's answer: the look at the stack that tells a missed click from a late answer didn't ask
+# which orb is there, and the next check took its number for the old orb's. Seven of seven Divine Orbs went on the item (found 2026-12-25)
+class Swapped_(Screen):
+    def click(self, *args, button="left", **k):
+        was = self.used
+        super().click(*args, button=button, **k)
+        if self.used > was:
+            self.names[self.name] = self.names.get(self.name, 0) + 1
+
+
+for page in ("map", "alt", "essence"):
+    for fast_ in (False, True)[:1 if page == "essence" else 2]:
+        for sec_, deaf_ in ((.6, (5,)), (.05, ()), (.6, ()), (1.5, (5,))):
+            def other_orb():
+                g_, t0, step_ = GAME[0], Clock.now + sec_, [0]
+
+                def watch_():
+                    t_ = Clock.now - t0
+                    if step_[0] == 0 and t_ >= 0:
+                        step_[0] = 1
+                        a.pause_event.set()
+                    elif step_[0] == 1 and t_ >= 1.5:
+                        step_[0], g_.name, g_.stack = 2, "Divine Orb", 7
+                    elif step_[0] == 2 and t_ >= 3:
+                        step_[0] = 3
+                        a.pause_event.clear()
+                g_.extra = watch_
+            essence_ = page == "essence"
+            g = Swapped_(**dict(PAGES_["chaos" if essence_ else page], **({"name": "Deafening Essence of Greed"} if essence_ else {}), hits=(), deaf=deaf_, at={5: other_orb}))
+            g.about, g.names = f"another orb after a pause {sec_} s after a click (missed: {bool(deaf_)})", {}
+            go("chaos" if essence_ else page, g, fast=fast_, speed=3, **({"chaos": False, "mode": "direct"} if essence_ else {}))
+            check("Divine Orb" not in g.names and g.names and "Divine Orb" in go.said, f"{page}, fast {fast_}: {g.about}: it isn't used ({g.names}, {go.said})")
 # ... pressed while the searches are typed: the game's search box still has the keys then, and nothing could be copied: the run took that for an empty stack.
 # (Each page takes every third moment: it's the same code for all of them.)
 for k_, page in enumerate(PAGES_):

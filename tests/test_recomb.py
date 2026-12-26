@@ -325,6 +325,12 @@ for ci_, cls_ in m.horti_data()["names"].items():
             if other_ or not all(find_.search(f'{{ Prefix Modifier "{n}" (Tier: 1) }}\n1 to #') for n in picked_):
                 wrong_.append((cls_, rx_, sorted(picked_), other_))
 check(f"shortened names match only the picked affixes: {len(wrong_)} of {tried_} regexes don't, e.g. {wrong_[:2]}", len(wrong_), 0, 0)
+# modifiers of Shaper's and Elder's items were missing in that list: critical strike multiplier on a rune dagger was "tru", which is also in "Controlled Destruction"
+# (game data of 3.30.0f, 2026-12-25)
+gems_ = {}
+for cls_, line_ in (("Rune Daggers", "socketed gems are supported by level # controlled destruction support"), ("Wands", "grants level # convocation"), ("Rings", "grants level # herald of ice")):
+    gems_[cls_] = line_ in m.craft_weights()["n"][str(m._craft_cache["classes"].index(cls_))]
+check(f"the names that a short piece must not hit have the gem modifiers, too ({gems_})", float(all(gems_.values())), 1.0, 0)
 # cluster jewels, as the game writes them: "1 Added Passive Skill is Unholy Grace \u2014 Unscalable Value" (16 of 16 notables on the owner's jewels).
 # "Unspeakable Gifts" became "uns", which is in that mark, so a run stopped at any notable (number check 2026-12-23)
 wrong_, unsaid_, tried_ = [], [], 0

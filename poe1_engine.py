@@ -92,7 +92,7 @@ without_table("readAbyssJewelLUT", 3)
 
 local GEAR = { "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Ring 3", "Belt" }
 local KEEP = { "Life", "EnergyShield", "Ward", "Mana", "LifeUnreserved", "ManaUnreserved", "Armour", "Evasion", "FireResist", "ColdResist", "LightningResist", "ChaosResist",
-  "FireResistOverCap", "ColdResistOverCap", "LightningResistOverCap", "ChaosResistOverCap", "FireResistMax", "ColdResistMax", "LightningResistMax", "ChaosResistMax",
+  "FireResistOverCap", "ColdResistOverCap", "LightningResistOverCap", "ChaosResistOverCap", "MissingFireResist", "MissingColdResist", "MissingLightningResist", "MissingChaosResist",
   "TotalEHP", "PhysicalMaximumHitTaken", "FireMaximumHitTaken", "ColdMaximumHitTaken", "LightningMaximumHitTaken", "ChaosMaximumHitTaken", "EffectiveMovementSpeedMod",
   "TotalDPS", "CombinedDPS", "CombinedAvg", "AverageDamage", "AverageHit", "Speed", "CritChance", "HitChance", "Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt",
   "EffectiveBlockChance", "EffectiveSpellBlockChance", "EffectiveSpellSuppressionChance", "LifeRegenRecovery" }
@@ -119,6 +119,15 @@ local function item_of(text)
   local ok, it = pcall(function() local i = new("Item"):Item(text); i:BuildModList(); return i end)
   if not ok or not it or not it.base then return nil end
   return it
+end
+-- why the off hand can't stay beside this weapon, or nil. The rules are those of Path of Building's own drop-downs (ItemsTab:IsItemValidForSlot); its
+-- calculation only knows that a sword, axe, mace or staff for both hands leaves no room
+local function in_the_way(weapon, off)
+  if not weapon.base.weapon or not off or not off.base then return nil end
+  local w, o, kinds = weapon.base.type, off.base.type, data.weaponTypeInfo
+  if o == "Quiver" then return w ~= "Bow" and "quiver" or nil end
+  if not (kinds[w] and kinds[w].oneHand) then return "hands" end
+  return kinds[o] and (w == "Wand") ~= (o == "Wand") and "wand" or nil
 end
 local function open(slot) return slot and not slot.inactive and (not slot.shown or type(slot.shown) ~= "function" or slot.shown()) end
 local function places(it)
@@ -179,8 +188,14 @@ function do_.item(q)
   local calc, base = build.calcsTab:GetMiscCalculator()
   local r = {}
   for _, name in ipairs(places(it)) do
-    local old = worn(name)
-    r[#r + 1] = { slot = name, old = old and old.name or "", new = numbers(calc({ repSlotName = real(name), repItem = it })) }
+    local old, off = worn(name), name == "Weapon 1" and worn("Weapon 2") or nil
+    local hand, held = build.itemsTab.slots[real("Weapon 2")], nil
+    local why = off and in_the_way(it, off)
+    if why then held, hand.selItemId = hand.selItemId, 0 else off = nil end
+    local ok, new = pcall(calc, { repSlotName = real(name), repItem = it })
+    if held then hand.selItemId = held end
+    if not ok then error(new) end
+    r[#r + 1] = { slot = name, old = old and old.name or "", off = off and off.name or "", why = why or "", new = numbers(new) }
   end
   local left = {}
   for _, l in ipairs(it.explicitModLines or {}) do if l.extra and l.line:find("%S") then left[#left + 1] = StripEscapes(l.line) end end
@@ -541,9 +556,9 @@ def warnings(now, new):
     """What the player loses that a percentage hides."""
     out = []
     for k, name in (("Fire", "fire"), ("Cold", "cold"), ("Lightning", "lightning")):
-        cap, r = new.get(k + "ResistMax") or 75, new.get(k + "Resist") or 0
-        if r < cap and r < (now.get(k + "Resist") or 0):
-            out.append(f"Your {name} resistance falls to {r:.0f}% ({cap - r:.0f}% under the cap).")
+        r, under = new.get(k + "Resist") or 0, new.get(f"Missing{k}Resist")
+        if r < (now.get(k + "Resist") or 0):
+            out.append(f"Your {name} resistance falls to {r:.0f}%" + ("." if under is None else f" ({under:.0f}% under the cap)." if under > 0 else ", because its maximum gets lower."))
     for k, name in (("Str", "Strength"), ("Dex", "Dexterity"), ("Int", "Intelligence")):
         short = (new.get("Req" + k) or 0) - (new.get(k) or 0)
         if short > 0 and short > (now.get("Req" + k) or 0) - (now.get(k) or 0):

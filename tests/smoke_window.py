@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from unittest import mock
 
 if sys.platform == "win32" and not os.environ.get("WINDOW_TEST"):
@@ -45,7 +46,7 @@ for name in [x for x in dir(m) if x.endswith(("_FILE", "_CACHE", "_DIR")) and is
     setattr(m, name, os.path.join(HOME, os.path.basename(getattr(m, name))))
 m._http_get = no_net
 m.DEFAULTS["collapsed_cards"] = ""                          # every card open
-SCALE, made, ok = [1.0], tk.Tk.__init__, 0
+SCALE, made, ok, bad = [1.0], tk.Tk.__init__, 0, 0
 
 
 # Windows draws some widgets with a wider edge than other systems: a label is 2 pixels higher and wider there (Tk 8.6, listed on both 2026-12-25).
@@ -66,17 +67,30 @@ tk.Tk.__init__ = scaled
 
 
 def check(good, what):
-    global ok
-    if not good:
-        print("FAIL", what)
-        if "--all" not in sys.argv:
-            os._exit(1)
-    ok += 1
+    global ok, bad
+    if good:
+        ok += 1
+        return
+    print("FAIL", what)
+    bad += 1
+    if "--all" not in sys.argv:
+        os._exit(1)
 
 
 def wait(app, ms=60):
     app.after(ms, app.quit)
     app.mainloop()
+
+
+def calm(app, box):
+    """Waits until nothing in the box moves any more: on a busy computer a page wasn't laid out yet after a fixed time, and looked cut off."""
+    was, end = None, time.time() + 8
+    while time.time() < end:
+        now = [(w.winfo_ismapped(), w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()) for w in all_of(box)]
+        if now == was:
+            return
+        was = now
+        wait(app, 120)
 
 
 def windows(w):
@@ -156,6 +170,7 @@ for SCALE[0] in SCALES:
             page = app.tabs.tab(tid, "text").strip()
             app.tabs.select(tid)
             wait(app, 150)
+            calm(app, app.nametowidget(tid))
             look_over(app, app.nametowidget(tid), f"{page} in a window of {size.split('+')[0]}")
             hole = holes(app.nametowidget(tid))                 # a row of text or buttons fits in between, nothing larger
             check(hole <= 100 * SCALE[0], (f"{SCALE[0]:.0%}", page, "a hole between two cards", hole))
@@ -173,6 +188,53 @@ for SCALE[0] in SCALES:
                 check(not (taken and named), (app.tabs.tab(tid, "text").strip(), "asks for keys that another program has", named))
         check(seen >= (9 if m.SAFE else 1), ("... and for the usual ones when they are free", seen))
         m.keys_taken = free
+        # the list of stash searches showed 14 of its 21 rows, with nothing that said so, and Copy without a pick did nothing at all
+        lib = app.library
+        app.tabs.select(lib)
+        wait(app, 300)
+        unseen = [lib.tree.set(i, "name") for i in lib.tree.get_children() if not lib.tree.bbox(i)]
+        check(len(lib.tree.get_children()) > 14 and not unseen, ("Search regex: every search is in sight", unseen))
+        lib._copy()
+        check("Pick a search" in str(lib.note.cget("text")), ("Search regex: Copy without a pick says what to do", lib.note.cget("text")))
+        # two monitors, the program on the right one: a tip opens beside its button there. Tk only knows the main monitor, so it jumped over to that one
+        if sw >= 2600:
+            half, real_mon = sw // 2, m._monitor
+            m._monitor = lambda x, y: (0, 0, half, sh) if x < half else (half, 0, sw, sh)
+            for at in (half + 300, sw - 60, half - 60, 40):            # in the middle and at the edges
+                t = tk.Toplevel(app)
+                t.overrideredirect(True)
+                t.geometry(f"50x30+{at}+300")
+                b = tk.Label(t, text="?")
+                b.pack()
+                wait(app, 200)
+                tip = m.Tooltip(b, "A tip that is long enough to be wider than what is left beside a button at the edge of the screen.")
+                tip.show()
+                wait(app, 200)
+                left, right = tip.tip.winfo_rootx(), tip.tip.winfo_rootx() + tip.tip.winfo_width()
+                mine = (0, half) if at < half else (half, sw)
+                check(mine[0] <= left and right <= mine[1] and left - 20 <= at + 50 and right + 20 >= at, ("a tip on the monitor of its button", at, (left, right), mine))
+                t.destroy()
+                wait(app, 100)
+            # the same for a window that the app opens: with the app on the second monitor the item regex editor opened on the main one (found 2026-12-25)
+            was = app.geometry()
+            for at, mine in ((half + 200, (half, sw)), (100, (0, half))):
+                app.geometry(f"{app.winfo_width()}x{app.winfo_height()}+{at}+60")
+                wait(app, 400)
+                t = tk.Toplevel(app)
+                m.fit_window(t, 700, 500, 300, 300)
+                wait(app, 300)
+                left, right = t.winfo_rootx(), t.winfo_rootx() + t.winfo_width()
+                check(mine[0] <= left and right <= mine[1], ("a window opens on the monitor of the app", at, (left, right), mine))
+                deep = tk.Toplevel(t)                                 # and a window of that window
+                m.fit_window(deep, 600, 400, 300, 300)
+                wait(app, 300)
+                left, right = deep.winfo_rootx(), deep.winfo_rootx() + deep.winfo_width()
+                check(mine[0] <= left and right <= mine[1], ("a window of a window opens there too", at, (left, right), mine))
+                t.destroy()
+                wait(app, 100)
+            app.geometry(was)
+            wait(app, 300)
+            m._monitor = real_mon
     # the separate windows: on the screen, whole, and not on top of each other
     luck = {"headline": "Hit in 312 Alteration Orbs", "title": "Alteration crafting: +1 to Level of all Fire Skill Gems", "good": True,
             "luck": "Luckier than 78 in 100 players (an estimate)", "sub": "On average it takes 640. This run: 12 minutes."}
@@ -186,6 +248,7 @@ for SCALE[0] in SCALES:
         opened = [w for w in windows(app) if w.winfo_ismapped()]
         check(opened, (f"{SCALE[0]:.0%}", name, "opened"))
         for w in opened:
+            calm(app, w)
             check(w.winfo_rootx() + w.winfo_width() <= sw and w.winfo_rooty() + w.winfo_height() <= sh,
                   (f"{SCALE[0]:.0%}", name, w.title(), "larger than the screen", w.winfo_geometry(), sw, sh))
             look_over(w, w, f"{name}: {w.title()}")
@@ -214,7 +277,8 @@ for SCALE[0] in SCALES:
                 check(lbl.winfo_ismapped() and low <= (end if p in below else line) + 1, (f"{SCALE[0]:.0%}", high, "cut off in the menu", p["text"], low, line, end))
             check(cut(app, lbl) <= 2, (f"{SCALE[0]:.0%}", "wider than the menu", p["text"], cut(app, lbl)))
     app.destroy()
-print("Safe:" if m.SAFE else "Full:", ok, "checks passed on", SCREEN, "at", ", ".join(f"{x:.0%}" for x in SCALES))
+print("Safe:" if m.SAFE else "Full:", ok, "checks passed,", bad, "failed on", SCREEN, "at", ", ".join(f"{x:.0%}" for x in SCALES))
 if not m.SAFE:                                              # and the pages of the Safe version
     import subprocess
-    sys.exit(subprocess.run([sys.executable, os.path.abspath(__file__), *sys.argv[1:]], env=dict(os.environ, POEROLLER_EDITION="safe")).returncode)
+    bad += subprocess.run([sys.executable, os.path.abspath(__file__), *sys.argv[1:]], env=dict(os.environ, POEROLLER_EDITION="safe")).returncode
+sys.exit(1 if bad else 0)

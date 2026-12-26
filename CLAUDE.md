@@ -70,7 +70,7 @@ PoE2 rules, data and prices don't carry over in either direction.
 
 ## Where things are
 
-Everything is in `chaos_map_ui.py` (about 22,500 lines, of which about 5,000 are packed data). Search for the class
+Everything is in `chaos_map_ui.py` (about 33,500 lines, of which about 5,500 are packed data). Search for the class
 and read that part. Skip the insides of `BASELINE_ORIG_B64`, `_CRAFT_DATA_B64`, `_CRAFT_W_B64` and `_HORTI_B64`, and
 search with `grep -nE "..." chaos_map_ui.py | cut -c1-160`.
 

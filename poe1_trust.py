@@ -95,7 +95,7 @@ def site_rows():
 
 def facts(safe):
     """[(good, sentence)]"""
-    first = ((True, "0 clicks and 0 keys pressed. This version never clicks, types or moves your mouse: the part that could isn't in it."),
+    first = ((True, "0 clicks and 0 keys pressed. This version never clicks, types or moves your mouse: the library that the full version does it with isn't in it."),
              (True, "It reads what you copied only after your own key press or button, once each time. It never looks at your screen."),
              (True, "It hears your copy key only while the live helper or a Stash sweep is on.")) if safe else (
              (False, "This version clicks in the game for you, on the pages where you start a run. That goes against Grinding Gear Games' rules "
