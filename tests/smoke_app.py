@@ -2900,13 +2900,21 @@ a.pause_event.clear()
 a.vars["focus_guard"].set(False)
 for hold_ in (True, False):
     HOLD[0] = hold_
-    n = roll(Refuses(*NEVER))
-    msgs_ = drain("rolls")          # roll() reads nothing of the run
-    check(n == 2 and msgs_ and msgs_[-1][1] == 2, f"map: 2 Chaos Orbs used, then 3 clicks that did nothing (orb in hand: {hold_}): {msgs_[-1:]}")
+    n, msgs_ = roll(Refuses(*NEVER)), []
+    while not a.q.empty():          # roll() reads nothing of the run
+        msgs_.append(a.q.get_nowait())
+    rolls_, end_ = [x for x in msgs_ if x[0] == "rolls"], next((x[1] for x in msgs_ if x[0] == "done"), "")
+    check(n == 2 and rolls_ and rolls_[-1][1] == 2, f"map: 2 Chaos Orbs used, then 3 clicks that did nothing (orb in hand: {hold_}): {rolls_[-1:]}")
+    # an item in a remove-only stash tab: the game says "Items in remove-only stash tabs cannot be modified." and nothing happens (in the game, 25 Dec 2026).
+    # The message on each page named every other cause
+    check("remove-only" in end_, f"... and it names a remove-only stash tab as a cause ({end_})")
     n = ess_run(Refuses(*NEVER))
-    check(n == 2 and m.history_load()[-1]["result"] == "STALLED" and m.history_load()[-1]["counts"].get("orb") == 2, f"orb spam: 2 used ({hold_}, {m.history_load()[-1]})")
+    last_ = m.history_load()[-1]
+    check(n == 2 and last_["result"] == "STALLED" and last_["counts"].get("orb") == 2 and "remove-only" in last_["detail"], f"orb spam: 2 used ({hold_}, {last_})")
     n = ess_run(Refuses(*NEVER, good=0, name="Orb of Scouring", orb=(30, 30)), chaos=False, mode="scour", ess=(70, 70))
-    check(n == 0 and m.history_load()[-1]["result"] == "STALLED" and not m.history_load()[-1]["counts"].get("scour"), f"essence: no Orb of Scouring used ({hold_}, {m.history_load()[-1]})")
+    last_ = m.history_load()[-1]
+    check(n == 0 and last_["result"] == "STALLED" and not last_["counts"].get("scour") and "remove-only" in last_["detail"], f"essence: no Orb of Scouring used ({hold_}, {last_})")
+check("remove-only" in m.CRAFT_WHY["STALLED"], "the Alteration page says it too")
 HOLD[0] = False
 
 

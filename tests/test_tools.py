@@ -91,6 +91,11 @@ CASH = "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\n
 got = [S.search_name(x) for x in (ADV, MAGIC, CASH, "", "Rarity: Rare")]
 check(got == ["Doom Loop", "Virile Coral Ring of the Magma", "Divine Orb", "", ""], f"names {got}")
 check([S.top_tiers(ADV), S.top_tiers(ADV, 2), S.top_tiers(MAGIC)] == [1, 2, 0], "how many top tiers")
+# the game writes "Tier: 1" on a modifier that has one tier only as well: every one of a map, nearly every one of a jewel (seen on the owner's items, 25 Dec 2026).
+# rungs: how many tiers each modifier has, in the item's order (None = not known). One that can't be worse is no reason to keep an item
+check([S.top_tiers(ADV, 1, [13, 8]), S.top_tiers(ADV, 1, [13, 1]), S.top_tiers(ADV, 2, [2, 8]), S.top_tiers(ADV, 2, [None, None]), S.top_tiers(ADV, 2, [0, 0]), S.top_tiers(ADV, 2, [])]
+      == [1, 0, 1, 2, 0, 2], "a tier counts when there are lower ones")
+check(S.sweep_row(ADV, None, 5, 1, 1, None, [13, 8])["why"] == "1 x tier 1" and not S.sweep_row(ADV, None, 5, 1, 1, None, [13, 1])["keep"], "... in the sweep too")
 row = S.sweep_row(CASH, 600.0, 5)
 check(row["keep"] and row["why"] == "worth about 600 chaos" and row["label"] == "Divine Orb x3", f"{row}")
 check(not S.sweep_row(CASH, 600.0, 0)["keep"] and not S.sweep_row(CASH, None, 5)["keep"] and not S.sweep_row(CASH, 4.0, 5)["keep"], "only what is known to be worth it")

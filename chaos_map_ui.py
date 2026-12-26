@@ -980,8 +980,21 @@ def keys_taken(shift, user32=None, error=None):
 
 
 def copy_name():
-    """The keys that the player copies an item with, for Safe: not the ones that another program has."""
+    """The keys that the player copies an item with: not the ones that another program has."""
     return "Ctrl+C" if keys_taken(False) else "Ctrl+Alt+C"
+
+
+def with_copy_keys(text):
+    """A text that asks the player to copy an item with Ctrl+Alt+C, with the keys that work on this PC."""
+    keys = copy_name() if "Ctrl+Alt+C" in text else "Ctrl+Alt+C"
+    return text if keys == "Ctrl+Alt+C" else text.replace(", not plain Ctrl+C", "").replace("Ctrl+Alt+C", keys)
+
+
+def keys_label(parent, text, cls=ttk.Label, **kw):
+    """A label with such a text. The keys are looked up each time it comes on the screen: another program can take them at any time."""
+    lab = cls(parent, text=with_copy_keys(text), **kw)
+    lab.bind("<Map>", lambda e: lab.config(text=with_copy_keys(text)), add="+")
+    return lab
 
 
 def press_copy(adv, ok=None):
@@ -1820,11 +1833,12 @@ def check_copied(regex, key=None, need=0, names=False):
     except Exception:
         text = ""
     if not re.search(r"^-{8}\s*$", text, re.M):
-        return "There is no item on the clipboard. Hover it in the game, press Ctrl+Alt+C, then this button.", ORANGE
+        return with_copy_keys("There is no item on the clipboard. Hover it in the game, press Ctrl+Alt+C, then this button."), ORANGE
     if names and not has_adv_text(text) and not re.search(r"^Rarity: Normal\s*$", text, re.M):
         if re.search(r"^Unidentified\s*$", text, re.M):
             return "This item isn't identified. Identify it, copy it again, then press this button.", ORANGE
-        return ("There are no names of modifiers in this copy, so it can't be checked. If you pressed Ctrl+C, press Ctrl+Alt+C "
+        return (COPY_NAMELESS if keys_taken(False) else
+                "There are no names of modifiers in this copy, so it can't be checked. If you pressed Ctrl+C, press Ctrl+Alt+C "
                 "instead, then this button."), ORANGE
     try:
         terms, raw = parse_terms(regex, key) if key else parse_terms(regex)
@@ -2955,11 +2969,13 @@ CRAFT_ACTION_TITLE = {
     "regal_check": "Regal, check final regex (miss = restart)",
     "regal_exalt_check": "Regal + Exalt, check final regex (miss = restart)",
 }
+# "Items in remove-only stash tabs cannot be modified.", says the game, and nothing happens to the item (PoE1 3.30.0f, 25 Dec 2026)
+REMOVE_ONLY = "the item is in a remove-only stash tab, where no orb works"
 # what to do next, by the status the run ended with
 CRAFT_WHY = {
     "STALLED": "Nothing changed on the item several times in a row. Usual causes: out of that orb, a click that "
-               "missed, or the game window lost focus. Check the orb stack, run Test positions, and keep the "
-               "game window in front.",
+               f"missed, the game window lost focus, or {REMOVE_ONLY}. Check the orb stack, run Test positions, and "
+               "keep the game window in front.",
     "LIMIT": "The item used up its Max for an orb without matching. Raise that Max (or the odds are low for the "
              "chosen stats) and start again.",
     "EMPTY": "Nothing was copied from the item spot. Check the position and that the item is there, then run "
@@ -8476,8 +8492,8 @@ class EssenceTab(HortiTab):
                     if after == text:
                         stalls += 1
                         if stalls >= cfg["stall"]:
-                            finish("STALLED", RED, "The item is not changing. Out of Scouring orbs or the "
-                                                   "click is missing. Check your cursor.")
+                            finish("STALLED", RED, f"The item is not changing. Out of Scouring orbs, the click is missing, or {REMOVE_ONLY}. "
+                                                   "Check your cursor.")
                             return
                     else:
                         stalls = 0
@@ -8564,9 +8580,9 @@ class EssenceTab(HortiTab):
                     if stalls >= cfg["stall"]:
                         orb = st["orb_name"] or "orb"
                         finish("STALLED", RED, (f"The {orb} did nothing. Out of {orb_plural(orb)}, the item is not "
-                                                "Rare, or a missed click.") if chaos else
+                                                f"Rare, a missed click, or {REMOVE_ONLY}.") if chaos else
                                                ("The essence did nothing. Out of essences, the wrong "
-                                                "essence tier for this item, or a missed click."))
+                                                f"essence tier for this item, a missed click, or {REMOVE_ONLY}."))
                         return
                 else:
                     stalls = 0
@@ -8589,10 +8605,9 @@ def helper_card(app, parent, kind):
     """Safe: what the live helper is, with its button."""
     card, f = app._card(parent, "LIVE HELPER")
     f.columnconfigure(0, weight=1)
-    ttk.Label(f, style="Muted.TLabel", wraplength=grown(760), justify="left",
-              text="You craft, it watches. After each orb press Ctrl+Alt+C on the item: a small window over the game, and a voice, say what you got and "
-                   "what comes next. Copy an orb before you use it, and it says if that's the right one. It reads what you copied, once for each "
-                   "press, and nothing else.").grid(row=1, column=0, sticky="w")
+    keys_label(f, "You craft, it watches. After each orb press Ctrl+Alt+C on the item: a small window over the game, and a voice, say what you got and "
+                  "what comes next. Copy an orb before you use it, and it says if that's the right one. It reads what you copied, once for each "
+                  "press, and nothing else.", style="Muted.TLabel", wraplength=grown(760), justify="left").grid(row=1, column=0, sticky="w")
     ttk.Button(f, text="Open the live helper", style="Accent.TButton", command=lambda: app.open_helper(kind)).grid(row=2, column=0, sticky="w", pady=(8, 0))
     return card
 
@@ -8626,8 +8641,8 @@ class SafeCraftTab(ttk.Frame):
         self.note.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
         c2, f2 = app._card(root, "IS IT DONE?")
         c2.grid(row=2, column=0, sticky="ew")
-        ttk.Label(f2, style="Muted.TLabel", wraplength=grown(760), justify="left",
-                  text="Craft in the game, hover the item, press Ctrl+Alt+C, then press this button.").grid(row=1, column=0, sticky="w")
+        keys_label(f2, "Craft in the game, hover the item, press Ctrl+Alt+C, then press this button.", style="Muted.TLabel", wraplength=grown(760),
+                   justify="left").grid(row=1, column=0, sticky="w")
         ttk.Button(f2, text="Check the copied item", style="Accent.TButton", command=self.check_item).grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.said = tk.Label(f2, text="", bg=CARD, fg=MUTED, font=("Segoe UI Semibold", 11), anchor="w", justify="left", wraplength=grown(760))
         self.said.grid(row=3, column=0, sticky="w", pady=(8, 0))
@@ -9514,8 +9529,7 @@ class HortiOddsWindow(tk.Toplevel):
         except Exception:
             text = ""
         if not text or len(text) > 20000:
-            messagebox.showinfo("Paste item", "Copy an item in the game first (hover it and press "
-                                              "Ctrl+Alt+C), then press Paste item.", parent=self)
+            messagebox.showinfo("Paste item", with_copy_keys("Copy an item in the game first (hover it and press Ctrl+Alt+C), then press Paste item."), parent=self)
             return
         _, ench = craft_data()
         res = craft_match_item(text, self.by_class, ench, self.cls_var.get(), "")
@@ -12985,8 +12999,8 @@ class App(tk.Tk):
                 if item and item["rarity"] in ("Rare", "Unique", "Magic") and self.vars["pc_damage"].get():
                     res["damage"] = self.damage.ask_item(txt)
                 if not item:
-                    res = {"name": "No item", "error": "There is no item on the clipboard. Hover an item in the game, press Ctrl+Alt+C, "
-                                                       "then this key." if SAFE else
+                    res = {"name": "No item", "error": with_copy_keys("There is no item on the clipboard. Hover an item in the game, press Ctrl+Alt+C, "
+                                                                      "then this key.") if SAFE else
                                                        COPY_HINT[0] or
                                                        "No item text came back. Hover an item in the game and try "
                                                        "again (it uses Ctrl+Alt+C). " + price_key_hint(
@@ -13735,7 +13749,7 @@ class App(tk.Tk):
                         "notmap": ("That is not a map, so no orb was used. Gear is rerolled on the Essence / Chaos "
                                    "page.", RED),
                         "corrupted": ("Map is corrupted and cannot be rerolled.", RED),
-                        "stall": ("Item not changing. Out of chaos orbs or clicks missing. "
+                        "stall": (f"Item not changing. Out of chaos orbs, clicks missing, or {REMOVE_ONLY}. "
                                   "Check your cursor.", RED),
                         "lost": ("The map disappeared from its slot while rolling. It was probably picked up "
                                  "because the chaos orb stack ran out. Check your cursor and your chaos.", RED),
@@ -18367,31 +18381,16 @@ def _craft_sigs(r):
     return [tuple(craft_norm_stat(p) for p in t[0].split(" / ")) for t in craft_all(r)]
 
 
-def craft_match_item(text, by_class, ench, cur_cls, cur_ench=""):
-    """Finds the list rows that a copied item's modifiers correspond to (Ctrl+C or Ctrl+Alt+C text).
-    Returns {"cls", "enchant", "rows", "fractured" (the rows whose { heading } says so), "mods"}."""
-    lines = [l.rstrip() for l in without_help(text)]
-    low = (text or "").lower()
-    cls = cur_cls
-    m = re.search(r"^Item Class:\s*(.+)$", text or "", re.M)
-    want_cls = m.group(1).strip().lower() if m else ""
-    cm = re.search(r"\b(large|medium|small) cluster jewel", low)
-    if cm:
-        cls = f"{cm.group(1).title()} Cluster Jewels"
-    elif want_cls:
-        for c in by_class:
-            if c.lower() == want_cls or c.lower().rstrip("s") == want_cls.rstrip("s"):
-                cls = c
-                break
-    if cls not in by_class:
-        cls = cur_cls
-    mods = []                         # (side, name or None, [stat lines], fractured) from Ctrl+Alt+C headers
-    hdr = re.compile(r'^\{\s*([\w ]*?)(Prefix|Suffix) Modifier(?: "([^"]+)")?')
-    cur = None
-    for l in lines:
+_MOD_HEAD = re.compile(r'^\{\s*([^"}]*?)(Prefix|Suffix) Modifier(?: "([^"]+)")?')            # "Rare-only Suffix Modifier" on maps, "Fractured Prefix Modifier"
+
+
+def craft_headings(text):
+    """[(side, name or None, [stat lines], fractured)] of the prefixes and suffixes on a Ctrl+Alt+C copy, in the item's order."""
+    mods, cur = [], None
+    for l in without_help(text):
         t = l.strip()
         if t.startswith("{"):
-            h = hdr.match(t)
+            h = _MOD_HEAD.match(t)
             cur = (h.group(2)[0], h.group(3), [], "fractured" in h.group(1).lower()) if h else None
             if cur:
                 mods.append(cur)
@@ -18399,6 +18398,43 @@ def craft_match_item(text, by_class, ench, cur_cls, cur_ench=""):
             cur = None
         elif cur is not None and t:
             cur[2].append(t)
+    return mods
+
+
+def craft_list_class(text, by_class):
+    """The list's name for the kind of item that was copied, "" when the list doesn't have it (a map, a contract)."""
+    cm = re.search(r"\b(large|medium|small) cluster jewel", (text or "").lower())
+    if cm:
+        return next((c for c in by_class if c == f"{cm.group(1).title()} Cluster Jewels"), "")
+    m = re.search(r"^Item Class:\s*(.+)$", text or "", re.M)
+    want = m.group(1).strip().lower() if m else ""
+    return next((c for c in by_class if want and c.lower().rstrip("s") == want.rstrip("s")), "")
+
+
+def craft_mod_rows(rows, side, name, lines):
+    """The rows of the list that a modifier of a copied item can be: by its name, and by its stat lines where the list has them."""
+    cands = [r for r in rows if not side or side == r[3]]
+    if name:
+        cands = [r for r in cands if any(name.lower() == (t[2] or "").lower() for t in craft_all(r))]
+    sig = tuple(craft_norm_stat(x) for x in lines)
+    return ([r for r in cands if sig in _craft_sigs(r)] if lines else []) or (cands if name else [])
+
+
+def modifier_rungs(text):
+    """How many tiers each prefix and suffix of a copied item has on that kind of item, in the item's order. None = not in the list.
+    An item of a kind that the list doesn't have, like a map: 0 for each."""
+    by_class = craft_data()[0]
+    rows = by_class.get(craft_list_class(text, by_class))
+    return [0 if rows is None else max((int(r[5]) for r in craft_mod_rows(rows, side, name, lines)), default=None)
+            for side, name, lines, _fractured in craft_headings(text)]
+
+
+def craft_match_item(text, by_class, ench, cur_cls, cur_ench=""):
+    """Finds the list rows that a copied item's modifiers correspond to (Ctrl+C or Ctrl+Alt+C text).
+    Returns {"cls", "enchant", "rows", "fractured" (the rows whose { heading } says so), "mods"}."""
+    lines = [l.rstrip() for l in without_help(text)]
+    cls = craft_list_class(text, by_class) or cur_cls
+    mods = craft_headings(text)
     plain = {craft_norm_stat(l) for l in lines if l.strip() and not l.strip().startswith(("{", "-"))}
     regular_first = lambda rs: sorted(rs, key=lambda r: r[2] != "Regular")
 
@@ -18407,12 +18443,7 @@ def craft_match_item(text, by_class, ench, cur_cls, cur_ench=""):
         out, locked = [], []
         if mods:
             for sd, nm, ls, fr in mods:
-                cands = [r for r in rows if not sd or sd == r[3]]
-                if nm:
-                    cands = [r for r in cands if any(nm.lower() == (t[2] or "").lower() for t in craft_all(r))]
-                sig = tuple(craft_norm_stat(x) for x in ls)
-                narrow = [r for r in cands if sig in _craft_sigs(r)] if ls else []
-                pick = narrow or (cands if nm else [])
+                pick = craft_mod_rows(rows, sd, nm, ls)
                 if pick:
                     out.append(regular_first(pick)[0])
                     locked += out[-1:] if fr else []
@@ -20823,7 +20854,7 @@ def plan_next_steps(best, tab_hint="", money=None, hnames=None, infl=""):
                         "rolled while the item keeps that influence.")
     if tab_hint:
         steps.insert(0, tab_hint)
-    return steps
+    return [with_copy_keys(x) for x in steps]
 
 
 def planner_prices(league="", get=None):
@@ -21370,11 +21401,11 @@ class RecombTab(ttk.Frame):
         _hd.grid(row=0, column=0, sticky="w")
         sec_label(_hd, "plan").pack(anchor="w")
         ttk.Label(_hd, text="Recombinator", style="Head.TLabel").pack(anchor="w")
-        ttk.Label(root, style="Sub.TLabel", wraplength=grown(800), justify="left",
-                  text="Combine two items in the Recombinator (Unpredictable mode). Paste both items (hover each in "
-                       "game and press Ctrl+Alt+C, then the Paste button), tick the modifiers you want to keep, and "
-                       "it shows the chance the result has them and which approach is worth trying. Odds are "
-                       "community measurements, not game data.").grid(row=1, column=0, sticky="w", pady=(0, 12))
+        keys_label(root, "Combine two items in the Recombinator (Unpredictable mode). Paste both items (hover each in "
+                         "game and press Ctrl+Alt+C, then the Paste button), tick the modifiers you want to keep, and "
+                         "it shows the chance the result has them and which approach is worth trying. Odds are "
+                         "community measurements, not game data.",
+                   style="Sub.TLabel", wraplength=grown(800), justify="left").grid(row=1, column=0, sticky="w", pady=(0, 12))
         c1, f1 = app._card(root, "THE TWO ITEMS")
         c1.grid(row=2, column=0, sticky="ew", pady=(0, 12))
         f1.columnconfigure(0, weight=1)
@@ -21746,9 +21777,8 @@ class RecombTab(ttk.Frame):
             text = ""
         mods = recomb_parse_item(text) if text and len(text) < 20000 else []
         if not mods:
-            messagebox.showinfo("Paste item", "Copy an item in the game first (hover it and press Ctrl+Alt+C, not plain "
-                                              "Ctrl+C), then press the Paste button. No modifiers were found in the "
-                                              "clipboard.", parent=self)
+            messagebox.showinfo("Paste item", with_copy_keys("Copy an item in the game first (hover it and press Ctrl+Alt+C, not plain Ctrl+C), then press the "
+                                                             "Paste button. No modifiers were found in the clipboard."), parent=self)
             return
         self._own_slots[which] = slots_base(text)
         self.rows[:] = [r for r in self.rows if r["item"].get() != which]
@@ -22488,6 +22518,7 @@ class PriceTab(ttk.Frame):
         sec_label(hd, "market").pack(anchor="w")
         ttk.Label(hd, text="Price check", style="Head.TLabel").pack(anchor="w")
         self.sub = ttk.Label(hd, style="Sub.TLabel", text="")
+        self.sub.bind("<Map>", lambda e: self.refresh(), add="+")          # see keys_label
         self.sub.pack(anchor="w")
         left = tk.Frame(root, bg=BG)
         left.grid(row=1, column=0, sticky="nw", padx=(0, 14))
@@ -22638,7 +22669,7 @@ class PriceTab(ttk.Frame):
     def refresh(self):
         k = hk_show(self.app.xhk.get("price", "")) or "not set"
         self.key_lbl.config(text=k)
-        self.sub.config(text=(f"Hover an item in the game, copy it with Ctrl+Alt+C, then press {k}." if SAFE else
+        self.sub.config(text=(with_copy_keys(f"Hover an item in the game, copy it with Ctrl+Alt+C, then press {k}.") if SAFE else
                               f"Hover an item in the game and press {k}.") + " Shows what the same item sells for now, "
                              "and a price for your Merchant's Tab.")
 
@@ -24406,7 +24437,7 @@ class LiveHelper(tk.Toplevel):
         self.kind, self.seen, self.last_next, self.using, self.other = kind, "", None, None, ""
         self.uses, self.augs, self.finished, self.got = 0, 0, False, None
         self.kind_var.set(next(t for k, t, *_x in self.KINDS if k == kind))
-        self.status.config(text=self.HOW.replace("Ctrl+Alt+C", copy_name()), fg=MUTED)
+        self.status.config(text=with_copy_keys(self.HOW), fg=MUTED)
         self.verdict.config(text="")
         self.switch.pack_forget()
         self._show(self.goal(), None, "Copy your item first.")
@@ -24600,7 +24631,7 @@ class SweepTab(ttk.Frame):
         c0.pack(fill="x", pady=(0, 12))
         for i, text in enumerate(("1. Press Start.", "2. In the game, point at each item and press Ctrl+Alt+C. The answer shows at your mouse.",
                                   "3. Press Done, and paste the search in the stash's search box.")):
-            tk.Label(f0, text=text, bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=grown(320)).grid(
+            keys_label(f0, text, tk.Label, bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=grown(320)).grid(
                 row=1 + i, column=0, columnspan=2, sticky="w", pady=(0, 6))
         self.btn = ttk.Button(f0, text="\u25b6 Start", style="Start.TButton", command=self.toggle)
         self.btn.grid(row=5, column=0, sticky="ew", padx=(0, 6), pady=(4, 0))
@@ -24624,7 +24655,8 @@ class SweepTab(ttk.Frame):
         ttk.Label(f1, text="Or it matches").grid(row=4, column=0, sticky="w", pady=(8, 0))
         ttk.Entry(f1, textvariable=v["sw_regex"], width=24, font=("Consolas", 10)).grid(row=4, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(8, 0))
         ttk.Label(f1, style="Muted.TLabel", wraplength=grown(320), justify="left",
-                  text="One of these is enough; 0 or empty switches one off. Prices are poe.ninja's for currency, essences, fragments, cards and the "
+                  text="One of these is enough; 0 or empty switches one off. A modifier that has only one tier doesn't count: nearly all on jewels, "
+                       "and all on maps. Prices are poe.ninja's for currency, essences, fragments, cards and the "
                        "like (an estimate). Rares and uniques have none until you press Price the rest.").grid(
             row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
         for k in ("sw_min_chaos", "sw_min_top", "sw_tier2", "sw_regex"):
@@ -24721,10 +24753,11 @@ class SweepTab(ttk.Frame):
         if any(r["text"] == text for r in self.rows) and not orb_stack(text)[0]:
             self.app.overlay.tag("Already read", MUTED)
             return
-        row = ST.sweep_row(text, None, **self._rules())
+        rules = dict(self._rules(), rungs=modifier_rungs(text))
+        row = ST.sweep_row(text, None, **rules)
         price = self._price(row["item"])
         if price is not None:
-            row = ST.sweep_row(text, price, **self._rules())
+            row = ST.sweep_row(text, price, **rules)
         self.rows.append(row)
         self._fill()
         if row["keep"]:
@@ -24736,7 +24769,7 @@ class SweepTab(ttk.Frame):
     def judge_again(self):
         """The rules or a price changed: every item gets a new answer, nothing has to be copied again."""
         rules = self._rules()
-        self.rows = [ST.sweep_row(r["text"], r["price"], **rules) for r in self.rows]
+        self.rows = [ST.sweep_row(r["text"], r["price"], rungs=modifier_rungs(r["text"]), **rules) for r in self.rows]
         self._fill()
 
     def _fill(self):
@@ -26647,7 +26680,7 @@ class DamageTab(ttk.Frame):
         text = clip_text()
         if "Rarity:" not in text:
             self._empty(self.box)
-            self._line(self.box, "There is no item on the clipboard. Hover one in the game, press Ctrl+Alt+C, then press this button.", ORANGE)
+            self._line(self.box, with_copy_keys("There is no item on the clipboard. Hover one in the game, press Ctrl+Alt+C, then press this button."), ORANGE)
             return
         self._compare(text)
 
@@ -27012,7 +27045,8 @@ class PlannerTab(ttk.Frame):
         self.fl_box = ttk.Combobox(fr, textvariable=self.fl_var, state="readonly", width=34, values=self._filters())
         self.fl_box.pack(side="left", padx=(8, 0))
         self.fl_box.bind("<Button-1>", lambda e: self.fl_box.config(values=self._filters()))
-        Tooltip(self.fl_box, "The filter files in the game's folder (Documents, My Games, Path of Exile), and the filters you follow on the website. "
+        Tooltip(self.fl_box, "The filter files in the game's folder (Documents, My Games, Path of Exile), and the filters you follow on the website: "
+                             "each is listed once you have picked it in the game (Options, Game, Item Filter). "
                              "Yours is never changed: the copy is \"<name> + RollsOfExile1\".")
         tipped(fr, ttk.Button, "Writes the copy with the base and item level above. Press it again after you picked another base.",
                text="Write filter", style="Accent.TButton", command=self.write_filter).pack(side="left", padx=(10, 0))
@@ -27434,7 +27468,7 @@ class PlannerTab(ttk.Frame):
         except Exception:
             text = ""
         if not text.strip():
-            self.item_lbl.config(text="Copy the item in the game first (hover it and press Ctrl+Alt+C).")
+            self.item_lbl.config(text=with_copy_keys("Copy the item in the game first (hover it and press Ctrl+Alt+C)."))
             return
         self.item_box.delete("1.0", "end")
         self.item_box.insert("1.0", text)
@@ -28637,8 +28671,7 @@ class CraftRegexEditor(tk.Toplevel):
         except Exception:
             text = ""
         if not text or len(text) > 20000:
-            messagebox.showinfo("Paste item", "Copy an item in the game first (hover it and press "
-                                              "Ctrl+Alt+C), then press Paste item.", parent=self)
+            messagebox.showinfo("Paste item", with_copy_keys("Copy an item in the game first (hover it and press Ctrl+Alt+C), then press Paste item."), parent=self)
             return
         res = craft_match_item(text, self.by_class, self.ench, self.cls, self.enchant)
         if not res["rows"]:

@@ -245,19 +245,23 @@ def keeper_searches(rows, limit=BOX):
     return out
 
 
-def top_tiers(text, worst=1):
-    """How many modifiers of a Ctrl+Alt+C copy are tier 1 (worst=2: tier 1 or 2). 0 for a plain copy: it doesn't say."""
-    return sum(1 for t in re.findall(r"^\{[^}\n]*(?:Prefix|Suffix) Modifier[^}\n]*\(Tier: (\d+)\)", str(text or ""), re.M) if int(t) <= worst)
+def top_tiers(text, worst=1, rungs=()):
+    """How many modifiers of a Ctrl+Alt+C copy are tier 1 (worst=2: tier 1 or 2). 0 for a plain copy: it doesn't say. rungs: how many tiers
+    each modifier has on this kind of item, in the item's order (None = not known). The last of its tiers doesn't count: the game writes
+    "Tier: 1" on every modifier of a map and on nearly every one of a jewel, because they have no other."""
+    tiers = [int(t or 0) for t in re.findall(r"^\{[^}\n]*(?:Prefix|Suffix) Modifier(?:[^}\n]*\(Tier: (\d+)\))?", str(text or ""), re.M)]
+    last = list(rungs) + [None] * len(tiers)
+    return sum(1 for t, n in zip(tiers, last) if 0 < t <= worst and (n is None or t < n))
 
 
-def sweep_row(text, price, min_chaos=0.0, min_top=0, worst=1, matches=None):
+def sweep_row(text, price, min_chaos=0.0, min_top=0, worst=1, matches=None, rungs=()):
     """One copied item of a sweep: {"text", "item", "name", "label", "price", "keep", "why"}. price: chaos for the whole stack, None when
-    it isn't known. A keeper is worth min_chaos, or a rare with min_top top modifiers, or matches the player's own search."""
+    it isn't known. A keeper is worth min_chaos, or a rare with min_top top modifiers (rungs: see top_tiers), or matches the player's own search."""
     item = TR.parse_item(text)
     why = []
     if price is not None and min_chaos > 0 and price >= min_chaos:
         why.append(f"worth about {price:,.{0 if price >= 10 else 1}f} chaos")
-    top = top_tiers(text, worst) if item and item.get("rarity") == "Rare" else 0
+    top = top_tiers(text, worst, rungs) if item and item.get("rarity") == "Rare" else 0
     if min_top > 0 and top >= min_top:
         why.append(f"{top} x tier 1" + (" or 2" if worst > 1 else ""))
     if matches and matches(text):

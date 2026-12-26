@@ -65,7 +65,17 @@ a.vars["c_regex"].set('"to maximum life" "to fire res"')
 m.keys_taken = lambda shift: True
 a.open_helper("alt")
 check(any("press Ctrl+C on your item" in str(t) for t in SHOWN) and not any("press Ctrl+Alt+C on your item" in str(t) for t in SHOWN), f"the keys that work are named {SHOWN}")
+# ... and so does everything else that asks him to copy an item (his Map regex page still said Ctrl+Alt+C, 25 Dec 2026)
+check(m.with_copy_keys("press Ctrl+Alt+C on it") == "press Ctrl+C on it" and m.with_copy_keys("(hover it and press Ctrl+Alt+C, not plain Ctrl+C)") == "(hover it and press Ctrl+C)", "the keys in a text")
+CLIP[0] = ""
+check("press Ctrl+C, then" in m.check_copied('"x"')[0], f"no item: {m.check_copied(chr(34) + 'x' + chr(34))[0]}")
+CLIP[0] = "Item Class: Rings\r\nRarity: Rare\r\nDoom Loop\r\nOpal Ring\r\n--------\r\n+72 to maximum Life\r\n"
+check(m.check_copied('"x"', names=True)[0] == m.COPY_NAMELESS, "a copy without the names of the modifiers: what is in the way")
+steps_ = m.plan_next_steps({"cat": "Essences", "title": "Use Chaos Orbs", "p": .5, "exp": 2.0})
+check(any("(Ctrl+C)" in x for x in steps_) and not any("Ctrl+Alt+C" in x for x in steps_), f"the planner's steps ({steps_})")
 m.keys_taken = lambda shift: False
+check(m.with_copy_keys("press Ctrl+Alt+C") == "press Ctrl+Alt+C" and "press Ctrl+Alt+C instead" in m.check_copied('"x"', names=True)[0], "as always when nobody has them")
+CLIP[0] = ""
 a.open_helper("alt")
 check(any("press Ctrl+Alt+C on your item" in str(t) for t in SHOWN), "as always when nobody has them")
 h = a.helper
@@ -212,6 +222,32 @@ a._copied(two), a._copied(one)
 check([r["keep"] for r in sw.rows] == [True, False, True, False] and "2 x tier 1" in sw.rows[2]["why"], f"{[(r['label'], r['why']) for r in sw.rows]}")
 a._copied(two)
 check(TAGS[-1] == "Already read" and len(sw.rows) == 4, "the same item twice")
+# "Tier: 1" is on every modifier of a map and on nearly every one of a jewel, because they have no other: any rare one was a keeper (the owner's items,
+# 25 Dec 2026). Modifiers that also come worse count: an abyss jewel's, a ring's
+SOUL = ("Item Class: Jewels\nRarity: Rare\nSoul Star\nCrimson Jewel\n--------\nItem Level: 73\n--------\n{ Prefix Modifier \"Judging\" (Tier: 1) \u2014 Damage, Attack }\n"
+        "15(14-16)% increased Damage with Staves\n(Warstaves are considered Staves)\n{ Prefix Modifier \"Armoured\" (Tier: 1) \u2014 Defences, Armour }\n18(14-18)% increased Armour\n"
+        "{ Suffix Modifier \"of Strength\" (Tier: 1) \u2014 Attribute }\n+16(12-16) to Strength\n{ Suffix Modifier \"of Zealousness\" (Tier: 1) \u2014 Damage, Elemental, Fire }\n"
+        "+6(6-8)% to Fire Damage over Time Multiplier\n--------\nPlace into an allocated Jewel Socket on the Passive Skill Tree.\n--------\nCorrupted\n")
+CINDER = ("Item Class: Maps\nRarity: Rare\nCinder Vector\nMap (Tier 16)\n--------\nMonster Pack Size: +35% (augmented)\n--------\nItem Level: 83\n--------\n"
+          "{ Prefix Modifier \"Savage\" (Tier: 1) \u2014 Damage }\n24(22-25)% increased Monster Damage\n{ Rare-only Suffix Modifier \"of the Woods\" (Tier: 1) }\n"
+          "Area contains the Viridian Wildwood\n{ Suffix Modifier \"of Drought\" (Tier: 1) }\nPlayers gain 50% reduced Flask Charges\n")
+BROOD = ("Item Class: Jewels\nRarity: Rare\nBrood Glimmer\nLarge Cluster Jewel\n--------\nItem Level: 79\n--------\nAdds 8 Passive Skills (enchant)\n--------\n"
+         "{ Prefix Modifier \"Potent\" (Tier: 2) }\nAdded Small Passive Skills have 25% increased Effect\n{ Prefix Modifier \"Notable\" (Tier: 1) \u2014 Mana, Attack, Speed }\n"
+         "1 Added Passive Skill is Fuel the Fight \u2014 Unscalable Value\n{ Suffix Modifier \"of the Sky\" (Tier: 2) \u2014 Attribute }\nAdded Small Passive Skills also grant: +3 to All Attributes\n")
+MORBID = ("Item Class: Abyss Jewels\nRarity: Rare\nMorbid Sphere\nHypnotic Eye Jewel\n--------\nAbyss\n--------\nItem Level: 83\n--------\n{ Prefix Modifier \"Stalwart\" (Tier: 1) \u2014 Life }\n"
+          "+38(36-40) to maximum Life\n{ Suffix Modifier \"of Order\" (Tier: 1) \u2014 Chaos, Resistance }\n+10(7-13)% to Chaos Resistance\n")
+check([m.modifier_rungs(x) for x in (SOUL, CINDER, BROOD, MORBID, two, "")] == [[1, 1, 1, 1], [0, 0, 0], [2, 1, 3], [4, 1], [8, 8], []],
+      f"how many tiers each modifier has: {[m.modifier_rungs(x) for x in (SOUL, CINDER, BROOD, MORBID, two, '')]}")
+check(m.modifier_rungs(two.replace("of the Magma", "of Nothing Known")) == [None, 8], "a modifier that isn't in the list")
+for text_ in (SOUL, CINDER, BROOD, MORBID):
+    a._copied(text_)
+    check(TAGS[-1].startswith("No") and not sw.rows[-1]["keep"], f"{sw.rows[-1]['label']}: no keeper ({sw.rows[-1]['why']})")
+a.vars["sw_min_top"].set(1), sw.judge_again()
+check([r["keep"] for r in sw.rows[4:]] == [False, False, False, True] and sw.rows[-1]["why"] == "1 x tier 1", f"an abyss jewel with the best life ({[(r['label'], r['why']) for r in sw.rows[4:]]})")
+a.vars["sw_min_top"].set(2), a.vars["sw_tier2"].set(True), sw.judge_again()
+check([r["keep"] for r in sw.rows[4:]] == [False] * 4, f"tier 2 of 2 is the worst: it doesn't count ({[(r['label'], r['why']) for r in sw.rows[4:]]})")
+a.vars["sw_tier2"].set(False)
+del sw.rows[4:]
 a.vars["sw_min_top"].set(1)
 sw.judge_again()
 check([r["keep"] for r in sw.rows] == [True, False, True, True], "another rule judges what was read already")

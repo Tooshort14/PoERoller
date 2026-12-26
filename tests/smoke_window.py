@@ -3,6 +3,7 @@
 # Where there is no screen the test says so and stops. On Windows it only runs when asked for (set WINDOW_TEST=1): it opens real windows for some
 # minutes, and somebody may be playing. Run: python tests/smoke_window.py [--all: go on after a failure]
 import os
+import re
 import sys
 import tempfile
 from unittest import mock
@@ -159,6 +160,19 @@ for SCALE[0] in SCALES:
             hole = holes(app.nametowidget(tid))                 # a row of text or buttons fits in between, nothing larger
             check(hole <= 100 * SCALE[0], (f"{SCALE[0]:.0%}", page, "a hole between two cards", hole))
     app.geometry(normal)
+    if SCALE[0] == SCALES[0]:                               # another program can take Ctrl+Alt+C at any time: a page that is opened then asks for the keys that work
+        asks = lambda: [str(w.cget("text")) for w in all_of(app.nametowidget(app.tabs.select())) if w.winfo_class() in ("Label", "TLabel") and w.winfo_ismapped()]
+        free, seen = m.keys_taken, 0
+        for taken in (True, False):
+            m.keys_taken = lambda shift: taken
+            for tid in app.tabs.tabs():
+                app.tabs.select(tid)
+                wait(app, 250)
+                named = [t for t in asks() if re.search(r"(press|with) Ctrl\+Alt\+C", t)]
+                seen += len(named)
+                check(not (taken and named), (app.tabs.tab(tid, "text").strip(), "asks for keys that another program has", named))
+        check(seen >= (9 if m.SAFE else 1), ("... and for the usual ones when they are free", seen))
+        m.keys_taken = free
     # the separate windows: on the screen, whole, and not on top of each other
     luck = {"headline": "Hit in 312 Alteration Orbs", "title": "Alteration crafting: +1 to Level of all Fire Skill Gems", "good": True,
             "luck": "Luckier than 78 in 100 players (an estimate)", "sub": "On average it takes 640. This run: 12 minutes."}

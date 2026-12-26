@@ -24,12 +24,18 @@ BOTH_WAYS = ("armour", "evasion", "energy shield", "maximum life", "maximum mana
 # what to say
 # ---------------------------------------------------------------------------------------------------------------
 def plain_stat(line):
-    """'+92(90-99) to maximum Life' -> 'maximum Life', the way a person says it."""
+    """'+92(90-99) to maximum Life' -> 'maximum Life', the way a person says it. A number of the item itself keeps it:
+    'Monster Pack Size: +35% (augmented)' -> 'Monster Pack Size 35%'. A cluster jewel's notable goes by its name."""
     s = re.sub(r"\(-?[\d.]+--?[\d.]+\)", "", str(line or "")).strip()
     s = re.sub(r" \((?:implicit|crafted|fractured|enchant|augmented)\)", "", s)
+    s = re.sub(r" \u2014 Unscalable Value$", "", s)
+    own = re.fullmatch(r"([A-Z][^:]*): \+?([\d.,-]+%?)", s)
+    if own:
+        return " ".join(own.groups())
+    s = re.sub(r"^(?:1 Added Passive Skill is |Added Small Passive Skills also grant: )", "", s)
     s = re.sub(r"^Adds [\d.]+ to [\d.]+ ", "added ", s)
     s = re.sub(r"^[+-]?[\d.]+%? (?:to|of) (?=\S)", "", s)
-    s = re.sub(r"\s*[+-]?[\d.]+%?\s*", " ", s).strip()
+    s = re.sub(r"\s*[+-]?[\d.]+%?(?: of\b)?\s*", " ", s).strip()
     m = re.match(r"(?:increased|more) (.+)", s)
     if m and not m.group(1).lower().startswith(BOTH_WAYS):
         s = m.group(1)
@@ -38,21 +44,24 @@ def plain_stat(line):
 
 def mods_of(text):
     """[{"side", "name", "tier", "lines"}] of the modifiers on a copied item: from the headings of Ctrl+Alt+C, or one line each from a
-    plain copy (no sides, names or tiers there)."""
+    plain copy (no sides, names or tiers there). tier 0: none, or one that says nothing (a map's modifiers and the notables of a
+    cluster jewel are always tier 1)."""
     out, now = [], None
     lines = [ln.strip() for ln in str(text or "").replace("\r", "").split("\n")]
+    a_map = "Item Class: Maps" in lines
     if any(re.match(r"\{.*Modifier", ln) for ln in lines):
         for ln in lines:
             if ln.startswith("{"):
                 name, tier = re.search(r'"([^"]+)"', ln), re.search(r"\(Tier: (\d+)\)", ln)
                 side = next((s for s in ("Prefix", "Suffix") if s + " Modifier" in ln), "")
-                now = {"side": side, "name": name.group(1) if name else "", "tier": int(tier.group(1)) if tier else 0, "lines": []}
+                now = {"side": side, "name": name.group(1) if name else "", "tier": int(tier.group(1)) if tier and not a_map else 0, "lines": []}
                 if side:
                     out.append(now)
             elif ln.startswith("--------") or not ln:
                 now = None
             elif now is not None and not ln.startswith("("):
                 now["lines"].append(ln)
+                now["tier"] *= not ln.startswith("1 Added Passive Skill is ")
         return out
     parts = "\n".join(lines).split("--------")
     at = next((i for i, p in enumerate(parts) if re.search(r"^Item Level:", p, re.M)), None)
@@ -65,9 +74,11 @@ def mods_of(text):
 
 def judge(terms, text, need, prep, floors=None):
     """What a copied item has of the wanted terms: {"met": [indices], "total", "need", "bad": an avoided one is on it, "done",
-    "by": {index: its modifier or None (the base, an implicit)}}. terms: Term objects, prep: the text cleaned up for them. floors:
-    {term: the lowest tier that counts}, for a copy that shows tiers."""
+    "by": {index: its modifier, or the item's own line (an implicit, a map's pack size) in the same form, None for its name and base}}.
+    terms: Term objects, prep: the text cleaned up for them. floors: {term: the lowest tier that counts}, for a copy that shows tiers."""
     wanted, mods = [t for t in terms if not t.neg], mods_of(text)
+    own = prep(text).split("\n")
+    own = own[next((i for i, ln in enumerate(own) if ln.startswith("--------")), -1) + 1:]
     met, by = [], {}
     for i, t in enumerate(wanted):
         if t.search(text):
@@ -76,7 +87,8 @@ def judge(terms, text, need, prep, floors=None):
             good = [m for m in mine if not worst or not m["tier"] or m["tier"] <= worst]
             if good or not mine:
                 met.append(i)
-                by[i] = good[0] if good else None
+                line = "" if good else next((ln.strip() for ln in own if ln.strip() and t.search(ln)), "")
+                by[i] = good[0] if good else {"side": "", "name": "", "tier": 0, "lines": [line]} if line else None
     need = need if 0 < need < len(wanted) else len(wanted)
     bad = any(t.neg and not t.search(text) for t in terms)
     return {"met": met, "total": len(wanted), "need": need, "bad": bad, "done": bool(terms) and not bad and len(met) >= need, "by": by}
